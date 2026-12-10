@@ -3,7 +3,9 @@
 ## Purpose
 
 Development contract for agents working in this repository. For what the project
-is and how it is used, see [README](README.md).
+is and how it is used, see [README](README.md); for local development setup,
+database migrations, and running tests, see
+[Local Development](docs/local-development.md).
 
 By default an agent does not modify this repository's [AGENTS.md](AGENTS.md) or
 its [skills](.agents/skills/). Where that is necessary, ask the user first.
