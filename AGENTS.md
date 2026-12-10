@@ -2,44 +2,59 @@
 
 ## Purpose
 
-Portable agent skills that encode how work is done here: reading directory
-conventions, running a development iteration, reviewing a change, simplifying
-code before it merges.
+Development contract for agents working in this repository. For what the project
+is and how it is used, see [README](README.md).
 
-A skill is a procedure an agent follows, not a library it calls. This repository
-holds no runtime, no importable package, and no product code — a change that
-needs a dependency, a build step, or a published package belongs elsewhere.
+By default an agent does not modify this repository's [AGENTS.md](AGENTS.md) or
+its [skills](.agents/skills/). Where that is necessary, ask the user first.
 
 ## Layout
 
-- `.agents/skills/` — skills, one directory per skill. The only place they live.
-- Root holds repository furniture only: this file, ignore rules, scratch notes.
-  Nothing that a directory below could own belongs there.
+Only top-level directories are listed here. Read the `AGENTS.md` inside each
+directory before working in it.
 
-## Skill conventions
+- [apps/](apps/AGENTS.md) — independently runnable or deployable applications; no shared libraries
+- [packages/](packages/AGENTS.md) — internal libraries shared across multiple apps; no standalone services
+- [docs/](docs/AGENTS.md) — repository-level architecture and design documents; no code or agent skills
+- [.agents/](.agents/AGENTS.md) — agent skills and workspace customizations; no product code
 
-- Skills are discovered one level below `.agents/skills`; a nested `SKILL.md` is
-  invisible to the loader.
-- The directory name is the skill name: kebab-case, `af-` prefix for project
-  skills.
-- Frontmatter: `name`, `description` (the trigger), `whenToUse`.
-- Body in English, imperative, addressed to the agent that follows it.
-- No vendor coupling: never name an agent product, editor, model, or Git host as
-  a requirement. Describe the capability and provide a fallback.
+## Skills
 
-## Scripts
+Read the `SKILL.md` that matches the task, and read the references it points to
+only when needed. Do not chain skills into a mandatory sequence; invoke what the
+work actually requires.
 
-Python 3 standard library only, or POSIX `sh`. Fail with an actionable message
-and distinct exit codes. Do not write a script for what a two-line shell command
-already does.
+| When | Skill |
+|---|---|
+| Deciding which directory a new file belongs in, or about to touch a file or directory | [af-project-conventions](.agents/skills/af-project-conventions/SKILL.md) |
+| Architecture decisions, keeping the architecture document true, adopting a new technology | [af-architecture](.agents/skills/af-architecture/SKILL.md) |
+| Reviewing code before a merge; before closing an iteration | [af-code-review](.agents/skills/af-code-review/SKILL.md) |
+| Tidying structure and naming after code has changed | [af-code-simplifier](.agents/skills/af-code-simplifier/SKILL.md) |
+| Committing; fixing a commit message | [af-git](.agents/skills/af-git/SKILL.md) |
+| Running a goal-driven stretch of work isolated from the main line; assigning a session's work to an iteration | [af-iterator](.agents/skills/af-iterator/SKILL.md) |
 
-## Adapted third-party work
+## Rules
 
-Keep the upstream license verbatim as `<name>/LICENSE`, and record upstream
-location, copyright, and local changes in `<name>/NOTICE.md`. Provenance is
-history, never a runtime requirement.
+### 1. No patch-style additions. Fix the problem, rewrite the passage.
 
-## Verification
+- **Requirement:** when a plan, design, or piece of code is found to be flawed,
+  incomplete, or in need of adjustment, change and restructure it directly, so it
+  reads as one coherent, complete, natural expression.
+- **Prohibited:** appending a correction on top of a wrong statement or a stale
+  assumption — keeping the old text and adding "the user corrected this, so it is
+  now x" beside it, or "note: the above is obsolete, the real answer is y".
+- **Example:**
+  - **Wrong:** `Store sessions in local memory. Note: the user has confirmed multi-instance deployment is required, so this should use Redis instead.`
+  - **Right:** `Store sessions in Redis, so multiple instances share them and expiry is centralized.`
 
-There is no test suite: exercise the change. Run the script against a scratch
-repository, cover at least one failure path, and report what you ran.
+### 2. Hold the line on readability and design quality
+
+- **Requirement:** readability, structural clarity, and design quality are both
+  the means to getting the work done and the point of the engineering itself.
+- **Prohibited:** trading away craft to hit a deadline or to get something running
+  — giant functions, hardcoded patches, copy-pasted logic, vague names, and broken
+  layering or abstraction boundaries are all out of bounds.
+- **Standard:** every change keeps a single responsibility, clear logic, and sharp
+  boundaries. When a local change makes the surrounding structure worse, straighten
+  it or extract what belongs elsewhere, rather than leaving the complexity for
+  someone else to maintain.
