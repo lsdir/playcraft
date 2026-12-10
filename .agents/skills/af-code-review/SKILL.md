@@ -6,7 +6,7 @@ description: >
   audited, or when an iteration is being closed. Runs four independent review
   passes over the same diff, validates every candidate finding, and reports only
   issues that survive a confidence threshold, with the project's own `AGENTS.md`
-  rules treated as first-class review criteria.
+  rules and `af-design` specifications treated as first-class review criteria.
 whenToUse: A diff needs review before merge, or an iteration is at its closing gate.
 ---
 
@@ -51,8 +51,12 @@ stop and say so rather than inventing findings.
   whose shared conventions live outside the repository. Repeat it for more.
 - `--format json` when you need to drive the rest programmatically.
 
-Read the conventions list. Those files are review criteria, not background: a
-diff that violates a rule its own directory declares is a finding.
+Read the conventions list. Also list project design specifications when
+`.agents/skills/af-design/scripts/list-specs.py` exists, and include the specs
+whose scope matches the changed files (`ui` for frontend/UI changes, `feature`
+for backend/service/feature changes). Both `AGENTS.md` files and matching design
+specs are review criteria, not background: a diff that violates a rule they
+declare is a finding.
 
 To review a pull request that is not checked out locally, fetch it into a local
 ref first and review that ref — the reviewer never needs to talk to the hosting
@@ -88,8 +92,9 @@ diff for defects, then for security, then for behaviour. Say in the report that
 the review was single-agent.
 
 Each reviewer starts with no context, so every prompt must carry: the repository
-root, the exact diff command, the change range, the applicable `AGENTS.md` paths,
-the never-flag list, and the output format.
+root, the exact diff command, the change range, the applicable `AGENTS.md` and
+matching `af-design/specs/*.md` paths, the never-flag list, and the output
+format.
 
 Where the runtime offers a model choice, give the mechanical lanes (conventions,
 self-contained defects) the cheaper model and the security and behaviour lanes
@@ -115,12 +120,16 @@ If you are unsure whether an issue is real, drop it. A false positive costs more
 than a missed nit.
 ```
 
-### Reviewer 1 — project conventions
+### Reviewer 1 — project conventions and design specifications
 
 Read every applicable `AGENTS.md` file (only those whose directory contains the
-changed file, or an ancestor of it). Flag a violation only when you can quote the
-exact rule and the exact line that breaks it. A rule from `pkg2/AGENTS.md` does
-not apply to `pkg1/`.
+changed file, or an ancestor of it) and every matching design specification
+under `.agents/skills/af-design/specs/`. Flag a violation only when you can
+quote the exact rule (naming its file) and the exact line that breaks it — for
+example, misplaced directories, parenthetical explanatory labels in UI copy,
+hardcoded colors breaking dark mode, client-side fake pagination, or in-memory
+server state violating multi-instance rules. A rule from `pkg2/AGENTS.md` does not
+apply to `pkg1/`, and a `ui`-only spec does not apply to unrelated backend code.
 
 ### Reviewer 2 — defects visible in the diff
 
@@ -157,7 +166,7 @@ A reviewer claims this problem in <root>:
 Your job is to prove it wrong. Open the actual files and check:
 - Does the flagged line exist at that revision and do what the claim says?
 - Is the problematic path reachable, or guarded elsewhere?
-- Does the relevant AGENTS.md rule actually govern this file?
+- Does the relevant AGENTS.md rule or af-design spec actually govern this file?
 - Is this introduced by the reviewed range, or pre-existing?
 Reply with one line: CONFIRMED or REFUTED, then one sentence of justification.
 ```
