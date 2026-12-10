@@ -10,12 +10,14 @@ its [skills](.agents/skills/). Where that is necessary, ask the user first.
 
 ## Layout
 
-Only top-level directories are listed here. Read the `AGENTS.md` inside each
-directory before working in it.
+Read the `AGENTS.md` inside each directory before working in it.
 
 - [apps/](apps/AGENTS.md) — independently runnable or deployable applications; no shared libraries
+  - [apps/api/](apps/api/AGENTS.md) — Fastify control plane (REST/HTTP API, auth & RBAC, internal callbacks, container orchestration)
+  - [apps/web/](apps/web/AGENTS.md) — React + Ant Design web console (static SPA)
+  - [apps/runtime/](apps/runtime/AGENTS.md) — container entrypoint for executing function invocations
 - [packages/](packages/AGENTS.md) — internal libraries shared across multiple apps; no standalone services
-- [docs/](docs/AGENTS.md) — repository-level architecture and design documents; no code or agent skills
+- `docs/` — repository-level architecture and design documents; no code or agent skills
 - [.agents/](.agents/AGENTS.md) — agent skills and workspace customizations; no product code
 
 ## Skills
@@ -28,6 +30,7 @@ work actually requires.
 |---|---|
 | Deciding which directory a new file belongs in, or about to touch a file or directory | [af-project-conventions](.agents/skills/af-project-conventions/SKILL.md) |
 | Architecture decisions, keeping the architecture document true, adopting a new technology | [af-architecture](.agents/skills/af-architecture/SKILL.md) |
+| Designing UI pages, interaction flows, or product features against project design specs | [af-design](.agents/skills/af-design/SKILL.md) |
 | Reviewing code before a merge; before closing an iteration | [af-code-review](.agents/skills/af-code-review/SKILL.md) |
 | Tidying structure and naming after code has changed | [af-code-simplifier](.agents/skills/af-code-simplifier/SKILL.md) |
 | Committing; fixing a commit message | [af-git](.agents/skills/af-git/SKILL.md) |

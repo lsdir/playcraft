@@ -7,6 +7,6 @@ Code shared across two or more apps does not belong here; extract it to `package
 
 ## Layout
 
-- `api/` — Fastify control plane (REST/HTTP API, internal callbacks, container orchestration)
-- `web/` — React + Ant Design web console (static SPA)
-- `runtime/` — container entrypoint for executing functions
+- [api/](api/AGENTS.md) — Fastify control plane (REST/HTTP API, auth & RBAC, internal callbacks, container orchestration)
+- [web/](web/AGENTS.md) — React + Ant Design web console (static SPA)
+- [runtime/](runtime/AGENTS.md) — container entrypoint for executing function invocations
