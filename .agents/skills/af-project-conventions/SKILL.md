@@ -13,10 +13,9 @@ whenToUse: A task is about to create, edit, move, or delete a file in a
 
 # AF Project Conventions
 
-An `AGENTS.md` file records what a directory is for and how it is laid out. It
-is a contract between the people who own that directory and any agent working
-in it. Two things follow: work inside the directory must satisfy it, and the
-file itself is not yours to edit.
+An `AGENTS.md` file records what a directory is for, what may enter it, and how
+it is laid out. Work inside a directory must satisfy the chain of `AGENTS.md`
+files above it.
 
 Your runtime may already have loaded the `AGENTS.md` files above the working
 directory on its own. That covers the path you started in, not every directory
@@ -65,84 +64,110 @@ It binds the work.
 
 ## Check that new content belongs there
 
-The two things an `AGENTS.md` records are the module's purpose and its directory
-layout, with each directory's role. Both answer placement questions, so use them
-actively rather than as background.
+An `AGENTS.md` records a directory's purpose, admission boundary, and layout.
+Use all three actively to settle placement before writing code.
 
-Before adding a file, moving one, or introducing a new subdirectory, state where
-it goes and why that directory's recorded role covers it. If a directory is
-described narrowly, a new file that does not fit that description belongs
-somewhere else even when it is convenient to put it there.
-
-When nothing in the chain settles placement, say what is ambiguous and ask.
-Installing a new directory is a structural decision, not a formatting one: it
-changes the layout the file documents, so it needs the same care as a rule
-change. Do not invent a directory because an existing one is a poor fit.
-
-Do not silently restructure a directory that already has one. Avoid renames,
-splits, and wholesale relocations unless the task asks for them; a local change
-should stay local.
-
-If the chain leaves gaps that block correct work - a missing entry for a
-directory you must add files to - report the gap rather than guessing what the
-owner would have written.
+- Before adding a file, moving one, or introducing a new subdirectory, state
+  where it goes and why that directory's recorded role covers it. If a directory
+  is described narrowly, a new file that does not fit belongs elsewhere even
+  when putting it there feels convenient.
+- When nothing in the chain settles placement, say what is ambiguous and ask.
+  Installing a new directory is a structural decision: do not invent one just
+  because an existing directory is a poor fit.
+- When a task introduces new top-level or module-boundary directories (for
+  example initializing a new workspace layout or adding a distinct top-level
+  module), proactively propose updating the parent `AGENTS.md` and adding a
+  child `AGENTS.md` for each new module boundary in the same pass so the
+  hierarchy does not fall behind the tree.
+- Do not silently restructure a directory that already has conventions. Avoid
+  renames, splits, and wholesale relocations unless the task asks for them; a
+  local change should stay local.
+- If the chain leaves gaps that block correct work — a missing entry for a
+  directory you must add files to — report the gap rather than guessing what the
+  owner would have written.
 
 ## Protect `AGENTS.md`
 
-Only a human engineer may approve a change to `AGENTS.md`. The agent never edits
-it, creates it, renames it, or deletes it on its own, and never treats a task
-instruction such as "update the docs" or "fix the conventions" as blanket
-approval.
+The user always has first priority.
 
-When a convention change is genuinely needed, prepare it as a proposal:
+- **Explicit user instruction**: When the user directly asks to create, edit, or
+  reorganize an `AGENTS.md`, follow their instruction directly. Only pause to
+  confirm if the target scope or structural boundary is genuinely ambiguous.
+- **Agent-initiated changes**: Never create, edit, rename, or delete an
+  `AGENTS.md` on your own, and never treat a vague task instruction such as
+  "update the docs" or "fix the conventions" as blanket approval to alter
+  conventions.
 
-1. Name the exact file and the exact lines that change.
-2. Show the diff.
-3. Give the reason the existing text is wrong or incomplete.
-4. State what the change would allow or forbid that it does not today.
+When proposing an agent-initiated change to `AGENTS.md`, present:
 
-Then stop and wait for explicit approval of that specific diff. Approval for one
-file or one edit does not extend to the rest of the tree, to later edits, or to
-related files. After approval, apply exactly what was approved.
+1. The exact file and section changing (or the new file path).
+2. The proposed diff or content.
+3. Why the existing text is incomplete or inaccurate, and what boundary the
+   change establishes.
 
-Creating an `AGENTS.md` where none exists follows the same gate: propose the
-file, the sections it will contain, and why that directory needs one.
+Wait for approval of that proposal, then apply what was approved.
+
+## Authoring `AGENTS.md`
+
+Every `AGENTS.md` is read when working in its subtree, so keep it short and
+high-signal.
+
+### Divide by module boundary (progressive disclosure)
+
+Each `AGENTS.md` describes its own level of abstraction and stops at child
+module boundaries:
+
+- When a subdirectory is a distinct module or domain with its own layout and
+  admission rules (such as `apps/`, `packages/`, `docs/`, `.agents/`), state its
+  purpose and boundary in the parent `AGENTS.md` and link to its child
+  `AGENTS.md`. Do not expand its internals in the parent file — readers open the
+  child `AGENTS.md` only when they work in that subtree.
+- Inside a single cohesive module that does not need child `AGENTS.md` files,
+  listing nested directories when helpful is fine. The goal is sensible module
+  boundaries, not a rigid depth cap.
+- Record **directories, not files**. A file explains itself once opened; a
+  directory is what needs an explicit purpose, admission boundary, and role.
+  Write each entry so it answers "would a new file or directory go here?".
+
+### Consistent structure across levels
+
+Root and directory `AGENTS.md` files share the same core structure so every
+level reads consistently:
+
+- `## Purpose` *(required)* — what this repository or directory is responsible
+  for, its admission boundary, and what explicitly does not belong in it (and
+  where that belongs instead).
+- `## Layout` *(required)* — directory roles and boundaries within this scope
+  (link to `<subdir>/AGENTS.md` when a subdirectory is its own module boundary).
+- `## Rules` *(optional)* — engineering, writing, or operational rules that
+  apply to this scope (repository-wide at the root; subtree-specific in a child
+  directory when needed).
+
+The repository root `AGENTS.md` may add repository-wide sections on top of this
+shared core — such as `## Skills` for workflow and skill routing — without
+changing the common sections.
+
+```markdown
+# <repository or directory name>
+
+## Purpose
+
+What this scope is responsible for, its admission boundary, and what explicitly
+does not belong in it.
+
+## Layout
+
+- `<subdir>/` — role and admission boundary (link to `<subdir>/AGENTS.md` if it
+  is its own module boundary)
+
+## Rules
+
+(Optional) Rules that govern work inside this scope.
+```
 
 ## Keep the report honest
 
 When a task finishes, state which conventions were applied and where the chain
-was silent. Report a placement decision you made on your own. Report any point
-where you had to ask, and what the answer was.
-
-Do not claim compliance you did not check. Reading a chain costs little;
-asserting that a change satisfies one you never opened is the failure this
-skill exists to prevent.
-
-## Sections an `AGENTS.md` should contain
-
-This file is read at the start of every task, so its length is a cost every agent
-pays. Keep it short enough to be worth reading. Two sections are required; add
-others only when they change a decision.
-
-```markdown
-# <directory or module name>
-
-## Purpose
-
-What this module or directory is responsible for, where its boundary lies, and
-what explicitly does not belong in it.
-
-## Layout
-
-- `src/` - what lives here
-- `src/parser/` - what lives here
-- `tests/` - what lives here, and whether tests sit here or beside their sources
-```
-
-Record **directories, not files**. A file explains itself: its name, its header,
-and its contents are one read away, and listing it charges every future reader for
-information that was already available. A directory is the level that is genuinely
-not self-evident — why it exists, what belongs in it, and what must not.
-
-Write each entry so it answers "would a new file go here?". A bare list of
-directory names does not.
+was silent. Report any placement decision you made on your own and any point
+where you had to ask. Do not claim compliance with an `AGENTS.md` you did not
+read.
