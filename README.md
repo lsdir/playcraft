@@ -34,7 +34,7 @@ natural language intent
 executable function   ← readable, reviewable before it runs
         │  registered
         ▼
-callable tool         ← the agent calls it by name
+callable interface    ← callers discover and invoke it by name
         │  invoked
         ▼
 remote execution      ← plain code runs, the run is recorded
@@ -43,16 +43,16 @@ remote execution      ← plain code runs, the run is recorded
 The reasoning happens once, at authoring time. Execution is plain code running
 remotely.
 
-That makes the tool surface dynamic. A conventional MCP server publishes a fixed
-list of tools at startup. Here the server grows at runtime: a new intent becomes a
-new tool, without redeploying anything.
+That makes the callable surface dynamic. A conventional tool service publishes a
+fixed set of capabilities at startup. Here the exposure layer grows at runtime:
+a new intent becomes a new callable function, without redeploying anything.
 
-| | A conventional MCP server | agentic-function |
+| | A conventional static tool service | agentic-function |
 |---|---|---|
-| Tool surface | Fixed at startup | Grows as intents are expressed |
-| Tool author | A developer | Generated, reviewed as code |
-| Execution | Whatever the server does | A stored, inspectable script |
-| Changing it | Redeploy the server | Edit the function |
+| Callable surface | Fixed at startup | Grows as intents are expressed |
+| Function author | A developer | Generated, reviewed as code |
+| Execution | Built-in server logic | A stored, inspectable script |
+| Changing it | Redeploy the service | Update or version the function |
 | Workflow cost | A chain of model round-trips | One call, plus one-time authoring |
 
 ## What this buys a team
@@ -64,8 +64,8 @@ new tool, without redeploying anything.
 - **Operability.** Generated functions are ordinary code: diff them, review
   them, version them, instrument them, roll them back, fix the branch that broke
   last Tuesday.
-- **Lower token spend.** A recurring workflow costs one tool call instead of a
-  chain of reasoning steps. The saving scales with how often it repeats.
+- **Lower token spend.** A recurring workflow costs one call instead of a chain
+  of reasoning steps. The saving scales with how often it repeats.
 
 ## Who it is for
 
@@ -80,7 +80,7 @@ execution layer to behave like infrastructure rather than improvisation:
 ## Who it is not for
 
 - one-off exploratory tasks, where authoring a function costs more than the work
-- workflows already served by a single deterministic tool call
+- workflows already served by a single deterministic call
 - settings where nobody owns the running system — generated code still needs an
   owner
 
@@ -89,8 +89,8 @@ execution layer to behave like infrastructure rather than improvisation:
 - **Intent** — what the agent wants done, expressed in natural language.
 - **Function** — the executable script that intent compiles into; the unit the
   platform stores, exposes, and runs.
-- **Dynamic MCP** — the property that the callable tool surface grows at runtime
-  instead of being fixed when the server starts.
+- **Exposure layer** — the simple interface through which callers discover and
+  invoke functions as the catalog grows at runtime.
 - **Execution layer** — the platform's role: run functions remotely, on behalf of
   an agent, with a record of what ran.
 
@@ -98,3 +98,5 @@ execution layer to behave like infrastructure rather than improvisation:
 
 Read [`AGENTS.md`](AGENTS.md) before changing anything. It defines the layout,
 the skill conventions, and how changes are verified.
+
+The architecture baseline is in [`docs/architecture.md`](docs/architecture.md).
