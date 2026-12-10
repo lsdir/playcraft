@@ -30,9 +30,16 @@ packages/
 
 ### 控制面（`apps/api`）
 
-- **HTTP 框架**：**Fastify**
+- **HTTP 框架**：**Fastify**（配合 **`@fastify/cookie`** 处理 HttpOnly 会话
+  Cookie，**`@fastify/multipart`** 处理文件上传）
 - **数据库**：**PostgreSQL**，通过 **`pg`（`node-postgres`）** + **Drizzle ORM**
   访问
+- **共享短态存储**：**Redis**，通过 **`ioredis`** 接入（承载多实例共享限流及
+  后续分布式短态协作）
+- **对象存储**：S3 兼容协议（本地开发与自托管默认采用 Apache 2.0 的
+  **RustFS**），通过抽象 `ObjectStorage` 接口与 **`@aws-sdk/client-s3`** 接入
+- **图像处理**：**`sharp`**（在写入对象存储前对用户头像等上传图片进行方向纠正、
+  剥离 EXIF、降分辨率缩放与重编码压缩）
 - **Schema 校验**：**Ajv**（校验函数输入与输出的 JSON Schema）
 - **静态检查**：**TypeScript Compiler API**（发布前校验语法与允许的 `import`）
 - **容器调度**：抽象 `SandboxRuntime` 接口，一期通过 **`dockerode`** 对接
@@ -41,7 +48,8 @@ packages/
 ### Web 控制台（`apps/web`）
 
 - **框架与构建**：**React 19** + **Vite**（纯静态 SPA）
-- **UI 组件**：**Ant Design（`antd`）**
+- **UI 组件**：**Ant Design（`antd`）** + **`@ant-design/pro-components`** +
+  **`@ant-design/icons`**
 - **路由**：**React Router**
 - **接口与状态管理**：**TanStack Query**
 - **代码与 Diff 视图**：**Monaco Editor**

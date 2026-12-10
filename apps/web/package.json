@@ -10,6 +10,8 @@
   },
   "dependencies": {
     "@af/shared": "workspace:*",
+    "@ant-design/icons": "^6.3.4",
+    "@ant-design/pro-components": "^2.8.10",
     "@monaco-editor/react": "^4.7.0",
     "@tanstack/react-query": "^5.72.0",
     "antd": "^5.24.0",

@@ -1,0 +1,61 @@
+import { type AuthUser, type PermissionCode, isSystemAdmin } from "@af/shared";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { type ReactNode, createContext, useContext } from "react";
+import { fetchCurrentUser, logout as logoutApi } from "../api/auth.ts";
+
+export const AUTH_ME_QUERY_KEY = ["auth", "me"] as const;
+
+export interface AuthContextValue {
+  readonly user: AuthUser | null;
+  readonly isLoading: boolean;
+  setUser(user: AuthUser | null): void;
+  hasPermission(code: PermissionCode): boolean;
+  logout(): Promise<void>;
+}
+
+const AuthContext = createContext<AuthContextValue | null>(null);
+
+export function AuthProvider({ children }: { children: ReactNode }) {
+  const queryClient = useQueryClient();
+  const query = useQuery({
+    queryKey: AUTH_ME_QUERY_KEY,
+    queryFn: fetchCurrentUser,
+    retry: false,
+  });
+
+  const user = query.data ?? null;
+
+  const value: AuthContextValue = {
+    user,
+    isLoading: query.isLoading,
+    setUser(nextUser) {
+      queryClient.setQueryData(AUTH_ME_QUERY_KEY, nextUser);
+    },
+    hasPermission(code) {
+      if (!user) return false;
+      if (isSystemAdmin(user.username)) return true;
+      return user.permissions.includes(code);
+    },
+    async logout() {
+      try {
+        await logoutApi();
+      } finally {
+        await queryClient.cancelQueries();
+        queryClient.setQueryData(AUTH_ME_QUERY_KEY, null);
+        queryClient.removeQueries({
+          predicate: (q) => q.queryKey[0] !== "auth",
+        });
+      }
+    },
+  };
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+}
+
+export function useAuth(): AuthContextValue {
+  const ctx = useContext(AuthContext);
+  if (!ctx) {
+    throw new Error("useAuth must be used inside AuthProvider");
+  }
+  return ctx;
+}

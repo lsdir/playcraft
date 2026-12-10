@@ -1,0 +1,91 @@
+const REDACTED_VALUE = "******";
+const MAX_DEPTH = 8;
+const MAX_STRING_LENGTH = 4096;
+
+const GLOBAL_SENSITIVE_KEYS: ReadonlySet<string> = new Set([
+  "password",
+  "currentpassword",
+  "newpassword",
+  "temporarypassword",
+  "passwordhash",
+  "token",
+  "sessiontoken",
+  "accesstoken",
+  "refreshtoken",
+  "secret",
+  "secretkey",
+  "cookie",
+  "authorization",
+  "apikey",
+]);
+
+export function redactPayload(
+  value: unknown,
+  extraSensitiveKeys?: readonly string[],
+): unknown | null {
+  if (value === undefined || value === null) return null;
+  if (Buffer.isBuffer(value) || value instanceof Uint8Array) return null;
+
+  const sensitiveKeys = buildSensitiveKeySet(extraSensitiveKeys);
+  return sanitizeValue(value, sensitiveKeys, 0);
+}
+
+function buildSensitiveKeySet(
+  extraKeys?: readonly string[],
+): ReadonlySet<string> {
+  if (!extraKeys || extraKeys.length === 0) {
+    return GLOBAL_SENSITIVE_KEYS;
+  }
+  const merged = new Set(GLOBAL_SENSITIVE_KEYS);
+  for (const key of extraKeys) {
+    const normalized = key.trim().toLowerCase();
+    if (normalized) merged.add(normalized);
+  }
+  return merged;
+}
+
+function sanitizeValue(
+  value: unknown,
+  sensitiveKeys: ReadonlySet<string>,
+  depth: number,
+): unknown {
+  if (value === null || value === undefined) return null;
+  if (depth >= MAX_DEPTH) return "[TRUNCATED]";
+
+  if (typeof value === "string") {
+    return value.length > MAX_STRING_LENGTH
+      ? `${value.slice(0, MAX_STRING_LENGTH)}...[TRUNCATED]`
+      : value;
+  }
+  if (typeof value === "number") {
+    return Number.isFinite(value) ? value : null;
+  }
+  if (typeof value === "boolean") {
+    return value;
+  }
+  if (value instanceof Date) {
+    return value.toISOString();
+  }
+  if (Buffer.isBuffer(value) || value instanceof Uint8Array) {
+    return "[BINARY]";
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => sanitizeValue(item, sensitiveKeys, depth + 1));
+  }
+  if (typeof value === "object") {
+    const result: Record<string, unknown> = {};
+    for (const [key, entry] of Object.entries(
+      value as Record<string, unknown>,
+    )) {
+      if (entry === undefined || typeof entry === "function") continue;
+      if (sensitiveKeys.has(key.toLowerCase())) {
+        result[key] = REDACTED_VALUE;
+      } else {
+        result[key] = sanitizeValue(entry, sensitiveKeys, depth + 1);
+      }
+    }
+    return result;
+  }
+
+  return null;
+}

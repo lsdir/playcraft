@@ -31,9 +31,18 @@ Development and verification tooling:
 
 ### Control plane (`apps/api`)
 
-- **HTTP framework**: **Fastify**
+- **HTTP framework**: **Fastify** (with **`@fastify/cookie`** for HttpOnly
+  session cookies and **`@fastify/multipart`** for file uploads)
 - **Database**: **PostgreSQL**, accessed with **`pg` (`node-postgres`)** and
   **Drizzle ORM**
+- **Shared ephemeral state**: **Redis**, accessed via **`ioredis`** (distributed
+  rate limiting and multi-instance ephemeral coordination)
+- **Object storage**: S3-compatible storage (**RustFS**, Apache 2.0, for local
+  development and self-hosting), accessed behind an `ObjectStorage` interface
+  via **`@aws-sdk/client-s3`**
+- **Image processing**: **`sharp`** (resizes, auto-orients, strips EXIF
+  metadata, and encodes uploaded images such as user avatars before writing to
+  object storage)
 - **Schema validation**: **Ajv** (JSON Schema validation for function inputs and
   outputs)
 - **Static check**: **TypeScript Compiler API** (pre-publish syntax and import
@@ -44,7 +53,8 @@ Development and verification tooling:
 ### Web console (`apps/web`)
 
 - **Framework & build**: **React 19** + **Vite** (built as a static SPA)
-- **UI**: **Ant Design (`antd`)**
+- **UI**: **Ant Design (`antd`)** with **`@ant-design/pro-components`** and
+  **`@ant-design/icons`**
 - **Routing**: **React Router**
 - **Data fetching**: **TanStack Query**
 - **Code & diff viewer**: **Monaco Editor**

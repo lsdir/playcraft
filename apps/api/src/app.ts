@@ -1,12 +1,71 @@
 import type { HealthResponse } from "@af/shared";
+import cookie from "@fastify/cookie";
+import multipart from "@fastify/multipart";
 import Fastify, { type FastifyInstance } from "fastify";
+import { createAuthGuards } from "./auth/guards.ts";
+import type { LoginRateLimiter } from "./auth/rate-limit.ts";
+import type { AuthService } from "./auth/service.ts";
+import { sendErrorHandler } from "./errors.ts";
+import { registerOperationLogHooks } from "./operation-log/plugin.ts";
+import type { OperationLogRepository } from "./operation-log/repository.ts";
+import { registerAuthRoutes } from "./routes/auth.ts";
+import { registerOperationLogRoutes } from "./routes/operation-logs.ts";
+import { registerRoleRoutes } from "./routes/roles.ts";
+import { registerUserRoutes } from "./routes/users.ts";
 
-export function buildApp(): FastifyInstance {
-  const app = Fastify({ logger: true });
+export interface BuildAppOptions {
+  readonly authService?: AuthService;
+  readonly loginRateLimiter?: LoginRateLimiter;
+  readonly operationLogRepository?: OperationLogRepository;
+  readonly isProduction?: boolean;
+  readonly logger?: boolean;
+}
+
+export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
+  const app = Fastify({ logger: options.logger ?? true });
+
+  app.setErrorHandler(sendErrorHandler);
+  app.decorateRequest("authUser", undefined);
+  app.decorateRequest("sessionId", undefined);
+  void app.register(cookie);
+  void app.register(multipart, {
+    limits: {
+      fileSize: 2 * 1024 * 1024,
+      files: 1,
+    },
+  });
+
+  if (options.operationLogRepository) {
+    registerOperationLogHooks(app, options.operationLogRepository);
+  }
 
   app.get("/health", async (): Promise<HealthResponse> => {
     return { status: "ok" };
   });
+
+  if (options.authService) {
+    const guards = createAuthGuards(options.authService);
+    registerAuthRoutes(app, {
+      authService: options.authService,
+      guards,
+      isProduction: options.isProduction ?? false,
+      loginRateLimiter: options.loginRateLimiter,
+    });
+    registerUserRoutes(app, {
+      authService: options.authService,
+      guards,
+    });
+    registerRoleRoutes(app, {
+      authService: options.authService,
+      guards,
+    });
+    if (options.operationLogRepository) {
+      registerOperationLogRoutes(app, {
+        operationLogRepository: options.operationLogRepository,
+        guards,
+      });
+    }
+  }
 
   return app;
 }

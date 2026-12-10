@@ -1,19 +1,78 @@
-import { Layout, Typography } from "antd";
-
-const { Header, Content } = Layout;
-const { Title, Paragraph } = Typography;
+import { Navigate, Route, Routes } from "react-router";
+import {
+  RequireAuth,
+  RequireGuest,
+  RequirePermission,
+} from "./auth/RouteGuards.tsx";
+import { AdminLayout } from "./components/AdminLayout.tsx";
+import { ChangePasswordPage } from "./pages/ChangePasswordPage.tsx";
+import { HomePage } from "./pages/HomePage.tsx";
+import { LoginPage } from "./pages/LoginPage.tsx";
+import { OperationLogsPage } from "./pages/OperationLogsPage.tsx";
+import { ProfilePage } from "./pages/ProfilePage.tsx";
+import { RolesPage } from "./pages/RolesPage.tsx";
+import { UsersPage } from "./pages/UsersPage.tsx";
 
 export function App() {
   return (
-    <Layout style={{ minHeight: "100vh" }}>
-      <Header style={{ display: "flex", alignItems: "center" }}>
-        <Title level={4} style={{ color: "#fff", margin: 0 }}>
-          agentic-function
-        </Title>
-      </Header>
-      <Content style={{ padding: 24 }}>
-        <Paragraph>Console initialized.</Paragraph>
-      </Content>
-    </Layout>
+    <Routes>
+      <Route
+        path="/login"
+        element={
+          <RequireGuest>
+            <LoginPage />
+          </RequireGuest>
+        }
+      />
+      <Route
+        path="/change-password"
+        element={
+          <RequireAuth allowResetPassword>
+            <ChangePasswordPage />
+          </RequireAuth>
+        }
+      />
+
+      <Route
+        path="/"
+        element={
+          <RequireAuth>
+            <AdminLayout />
+          </RequireAuth>
+        }
+      >
+        <Route index element={<HomePage />} />
+        <Route path="profile" element={<ProfilePage />} />
+        <Route path="admin" element={<HomePage />} />
+        <Route
+          path="admin/users"
+          element={
+            <RequirePermission permission="user:read">
+              <UsersPage />
+            </RequirePermission>
+          }
+        />
+        <Route
+          path="admin/roles"
+          element={
+            <RequirePermission permission="role:read">
+              <RolesPage />
+            </RequirePermission>
+          }
+        />
+        <Route
+          path="admin/operation-logs"
+          element={
+            <RequirePermission permission="operation_log:read">
+              <OperationLogsPage />
+            </RequirePermission>
+          }
+        />
+        <Route path="users" element={<Navigate to="/admin/users" replace />} />
+        <Route path="roles" element={<Navigate to="/admin/roles" replace />} />
+      </Route>
+
+      <Route path="*" element={<Navigate to="/" replace />} />
+    </Routes>
   );
 }
