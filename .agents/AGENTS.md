@@ -9,3 +9,4 @@ user approval.
 ## Layout
 
 - `skills/` — project skills, one directory per skill (`<skill-name>/SKILL.md`)
+- `iterations/` — archived summaries of closed iterations (`<yyyymmdd>-<name>.md`)
