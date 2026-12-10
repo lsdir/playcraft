@@ -1,0 +1,87 @@
+**English** | [简体中文](architecture.zh-CN.md)
+
+# Architecture
+
+This document records the agreed language, repository layout, technology stack,
+and core runtime boundaries for `agentic-function`. It is a design baseline;
+implementation details not yet settled are intentionally left out.
+
+## Language and repository layout
+
+The project uses **TypeScript** throughout on **Node.js 24 LTS**, organized as a
+**pnpm Workspace** monorepo:
+
+```text
+apps/
+  api/          Control plane (REST/HTTP API, internal callback, container orchestration)
+  web/          Web console (static SPA)
+  runtime/      Container entrypoint for executing functions
+packages/
+  shared/       Shared TypeScript types and contracts
+```
+
+Development and verification tooling:
+
+- **Package manager**: `pnpm`
+- **Type checking**: `tsc --noEmit`
+- **Testing**: `Vitest`
+- **Linting and formatting**: `Biome`
+
+## Technology stack
+
+### Control plane (`apps/api`)
+
+- **HTTP framework**: **Fastify**
+- **Database**: **PostgreSQL**, accessed with **`pg` (`node-postgres`)** and
+  **Drizzle ORM**
+- **Schema validation**: **Ajv** (JSON Schema validation for function inputs and
+  outputs)
+- **Static check**: **TypeScript Compiler API** (pre-publish syntax and import
+  checks)
+- **Container integration**: Abstract `SandboxRuntime` interface, targeting the
+  **Docker Engine API** via **`dockerode`** initially
+
+### Web console (`apps/web`)
+
+- **Framework & build**: **React 19** + **Vite** (built as a static SPA)
+- **UI**: **Ant Design (`antd`)**
+- **Routing**: **React Router**
+- **Data fetching**: **TanStack Query**
+- **Code & diff viewer**: **Monaco Editor**
+
+### Function runtime (`apps/runtime`)
+
+- Functions run directly on **Node.js 24 LTS** using its natively supported
+  erasable TypeScript subset, with no compile step per invocation.
+- Third-party packages are not installed at runtime; packages approved by the
+  platform are pre-baked into the base runtime container image.
+
+## Core boundaries
+
+```text
+  caller / web console
+          │  REST/HTTP API
+          ▼
+  ┌────────────────────────────┐       SQL + LISTEN/NOTIFY       ┌────────────┐
+  │ Control Plane (Fastify)    │ ◀─────────────────────────────▶ │ PostgreSQL │
+  └───────┬───────────▲────────┘                                 └────────────┘
+          │ Docker API│ callback (single-use token)
+          ▼           │
+  ┌────────────────────────────┐       Egress Proxy (allowlist)
+  │ Isolated Container         │ ──────────────────────────────▶ External Services
+  │ (runtime.ts + function.ts) │
+  └────────────────────────────┘
+```
+
+- **Storage**: PostgreSQL is the single source of truth for functions, versions,
+  and execution records, and coordinates completion notifications via
+  `LISTEN/NOTIFY`.
+- **Exposure**: The control plane exposes functions through a simple REST/HTTP
+  API supporting both synchronous waiting for short runs and asynchronous status
+  retrieval for long-running functions.
+- **Isolation & execution**: Each invocation runs in a dedicated short-lived
+  container with read-only root filesystem and resource limits. Containers never
+  connect directly to PostgreSQL; external network access passes through a
+  controlled Egress Proxy, and `runtime.ts` posts execution results back to the
+  control plane with a single-use run token. A background Reaper handles crashed
+  or timed-out containers.
