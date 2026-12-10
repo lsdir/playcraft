@@ -1,6 +1,9 @@
 const REDACTED_VALUE = "******";
 const MAX_DEPTH = 8;
-const MAX_STRING_LENGTH = 4096;
+const MAX_STRING_LENGTH = 2048;
+const MAX_ARRAY_ITEMS = 50;
+const MAX_OBJECT_KEYS = 100;
+const MAX_TOTAL_BYTES = 16 * 1024;
 
 const GLOBAL_SENSITIVE_KEYS: ReadonlySet<string> = new Set([
   "password",
@@ -27,7 +30,17 @@ export function redactPayload(
   if (Buffer.isBuffer(value) || value instanceof Uint8Array) return null;
 
   const sensitiveKeys = buildSensitiveKeySet(extraSensitiveKeys);
-  return sanitizeValue(value, sensitiveKeys, 0);
+  const sanitized = sanitizeValue(value, sensitiveKeys, 0);
+  if (sanitized === null) return null;
+
+  const serialized = JSON.stringify(sanitized);
+  if (serialized && Buffer.byteLength(serialized, "utf8") > MAX_TOTAL_BYTES) {
+    return {
+      _truncated: true,
+      maxBytes: MAX_TOTAL_BYTES,
+    };
+  }
+  return sanitized;
 }
 
 function buildSensitiveKeySet(
@@ -70,14 +83,26 @@ function sanitizeValue(
     return "[BINARY]";
   }
   if (Array.isArray(value)) {
-    return value.map((item) => sanitizeValue(item, sensitiveKeys, depth + 1));
+    const items = value
+      .slice(0, MAX_ARRAY_ITEMS)
+      .map((item) => sanitizeValue(item, sensitiveKeys, depth + 1));
+    if (value.length > MAX_ARRAY_ITEMS) {
+      items.push(`[TRUNCATED ${value.length - MAX_ARRAY_ITEMS} ITEMS]`);
+    }
+    return items;
   }
   if (typeof value === "object") {
     const result: Record<string, unknown> = {};
+    let keyCount = 0;
     for (const [key, entry] of Object.entries(
       value as Record<string, unknown>,
     )) {
       if (entry === undefined || typeof entry === "function") continue;
+      if (keyCount >= MAX_OBJECT_KEYS) {
+        result._truncatedKeys = true;
+        break;
+      }
+      keyCount += 1;
       if (sensitiveKeys.has(key.toLowerCase())) {
         result[key] = REDACTED_VALUE;
       } else {

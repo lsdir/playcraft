@@ -41,4 +41,20 @@ describe("redactPayload", () => {
     expect(redactPayload(Buffer.from("binary-data"))).toBeNull();
     expect(redactPayload(undefined)).toBeNull();
   });
+
+  it("caps oversized arrays, key counts, and total serialized JSON size", () => {
+    const largeArray = Array.from({ length: 80 }, (_, i) => i);
+    const cappedArray = redactPayload(largeArray) as unknown[];
+    expect(cappedArray).toHaveLength(51);
+    expect(cappedArray[50]).toBe("[TRUNCATED 30 ITEMS]");
+
+    const hugeObject: Record<string, string> = {};
+    for (let i = 0; i < 40; i += 1) {
+      hugeObject[`k${i}`] = "x".repeat(600);
+    }
+    expect(redactPayload(hugeObject)).toEqual({
+      _truncated: true,
+      maxBytes: 16 * 1024,
+    });
+  });
 });

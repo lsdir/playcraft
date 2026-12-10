@@ -37,6 +37,16 @@ export function buildCleanSearchParams(
   return next;
 }
 
+function hasControlChar(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function resolveSafeRedirect(state: unknown): string {
   if (!state || typeof state !== "object") return "/";
   const from = (state as { from?: unknown }).from;
@@ -44,6 +54,8 @@ export function resolveSafeRedirect(state: unknown): string {
     typeof from !== "string" ||
     !from.startsWith("/") ||
     from.startsWith("//") ||
+    from.includes("\\") ||
+    hasControlChar(from) ||
     from.startsWith("/login")
   ) {
     return "/";

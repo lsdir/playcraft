@@ -56,7 +56,11 @@ export function registerOperationLogHooks(
     const meta = request.auditResponseMeta;
     const userId = request.authUser?.id ?? null;
     const username =
-      request.authUser?.username || extractAttemptedUsername(request) || "";
+      request.authUser?.username ||
+      (audit.action === "auth.login"
+        ? extractAttemptedUsername(request)
+        : "") ||
+      "";
     const rawPath = request.url.split("?")[0] ?? request.url;
     const userAgent =
       typeof request.headers["user-agent"] === "string"

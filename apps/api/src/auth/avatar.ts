@@ -3,6 +3,7 @@ import { AppError } from "../errors.ts";
 
 export const AVATAR_MAX_BYTES = 2 * 1024 * 1024;
 export const AVATAR_MAX_DIMENSION = 512;
+export const AVATAR_MAX_INPUT_PIXELS = 16_000_000;
 export const AVATAR_WEBP_QUALITY = 80;
 
 export interface NormalizedAvatar {
@@ -27,7 +28,10 @@ export async function normalizeAvatarImage(
   }
 
   try {
-    const body = await sharp(buffer, { failOn: "error" })
+    const body = await sharp(buffer, {
+      failOn: "error",
+      limitInputPixels: AVATAR_MAX_INPUT_PIXELS,
+    })
       .rotate()
       .resize(AVATAR_MAX_DIMENSION, AVATAR_MAX_DIMENSION, {
         fit: "cover",

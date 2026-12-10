@@ -6,7 +6,7 @@ import {
 } from "./rate-limit.ts";
 
 describe("InMemoryLoginRateLimiter", () => {
-  it("blocks after exceeding per-account failures and resets after window or success", async () => {
+  it("blocks after exceeding per-account limit and resets after window or success", async () => {
     let now = 1_000_000;
     const limiter = new InMemoryLoginRateLimiter({
       windowMs: 60_000,
@@ -16,31 +16,32 @@ describe("InMemoryLoginRateLimiter", () => {
     });
 
     for (let i = 0; i < 3; i += 1) {
-      expect(await limiter.check("127.0.0.1", "alice")).toEqual({
+      expect(await limiter.consume("127.0.0.1", "alice")).toEqual({
         allowed: true,
       });
-      await limiter.recordFailure("127.0.0.1", "alice");
     }
 
-    const blocked = await limiter.check("127.0.0.1", "alice");
+    const blocked = await limiter.consume("127.0.0.1", "alice");
     expect(blocked.allowed).toBe(false);
     if (!blocked.allowed) {
       expect(blocked.retryAfterSeconds).toBe(60);
     }
 
-    expect(await limiter.check("127.0.0.1", "bob")).toEqual({ allowed: true });
-
-    now += 61_000;
-    expect(await limiter.check("127.0.0.1", "alice")).toEqual({
+    expect(await limiter.consume("127.0.0.1", "bob")).toEqual({
       allowed: true,
     });
 
-    await limiter.recordFailure("127.0.0.1", "alice");
-    await limiter.recordFailure("127.0.0.1", "alice");
+    now += 61_000;
+    expect(await limiter.consume("127.0.0.1", "alice")).toEqual({
+      allowed: true,
+    });
+
+    await limiter.consume("127.0.0.1", "alice");
     await limiter.recordSuccess("127.0.0.1", "alice");
-    await limiter.recordFailure("127.0.0.1", "alice");
-    await limiter.recordFailure("127.0.0.1", "alice");
-    expect(await limiter.check("127.0.0.1", "alice")).toEqual({
+    expect(await limiter.consume("127.0.0.1", "alice")).toEqual({
+      allowed: true,
+    });
+    expect(await limiter.consume("127.0.0.1", "alice")).toEqual({
       allowed: true,
     });
   });
@@ -52,29 +53,29 @@ describe("InMemoryLoginRateLimiter", () => {
       maxAttemptsPerAccount: 10,
     });
 
-    await limiter.recordFailure("10.0.0.1", "u1");
-    await limiter.recordFailure("10.0.0.1", "u2");
-    await limiter.recordFailure("10.0.0.1", "u3");
-    await limiter.recordFailure("10.0.0.1", "u4");
+    await limiter.consume("10.0.0.1", "u1");
+    await limiter.consume("10.0.0.1", "u2");
+    await limiter.consume("10.0.0.1", "u3");
+    await limiter.consume("10.0.0.1", "u4");
 
-    expect((await limiter.check("10.0.0.1", "u5")).allowed).toBe(false);
-    expect((await limiter.check("10.0.0.2", "u5")).allowed).toBe(true);
+    expect((await limiter.consume("10.0.0.1", "u5")).allowed).toBe(false);
+    expect((await limiter.consume("10.0.0.2", "u5")).allowed).toBe(true);
   });
 });
 
 describe("RedisLoginRateLimiter", () => {
-  it("evaluates atomic sliding-window keys and clears account bucket on success", async () => {
+  it("evaluates atomic consume script with bounded hashed keys and clears account bucket on success", async () => {
     const evalCalls: Array<{
-      key: string;
-      args: (string | number)[];
+      numkeys: number;
+      keys: string[];
     }> = [];
     const deletedKeys: string[] = [];
 
     const fakeRedis: RateLimitRedisClient = {
-      async eval(_script, _numkeys, ...args) {
-        const key = String(args[0]);
-        evalCalls.push({ key, args });
-        if (key.includes(":account:10.0.0.1:blocked")) {
+      async eval(_script, numkeys, ...args) {
+        const keys = args.slice(0, numkeys).map(String);
+        evalCalls.push({ numkeys, keys });
+        if (keys.some((k) => k.endsWith(":blocked"))) {
           return [0, 42];
         }
         return [1, 0];
@@ -92,24 +93,16 @@ describe("RedisLoginRateLimiter", () => {
       now: () => 2_000_000,
     });
 
-    expect(await limiter.check("10.0.0.1", "alice")).toEqual({ allowed: true });
-    expect(await limiter.check("10.0.0.1", "blocked")).toEqual({
-      allowed: false,
-      retryAfterSeconds: 42,
+    const hugeUsername = "a".repeat(5000);
+    expect(await limiter.consume("10.0.0.1", hugeUsername)).toEqual({
+      allowed: true,
     });
+    expect(evalCalls[0]?.numkeys).toBe(2);
+    expect(evalCalls[0]?.keys[0]).toBe("af:ratelimit:login:ip:10.0.0.1");
+    expect(evalCalls[0]?.keys[1]?.length).toBeLessThan(80);
 
-    await limiter.recordFailure("10.0.0.1", "alice");
-    expect(
-      evalCalls.some((c) => c.key === "af:ratelimit:login:ip:10.0.0.1"),
-    ).toBe(true);
-    expect(
-      evalCalls.some(
-        (c) => c.key === "af:ratelimit:login:account:10.0.0.1:alice",
-      ),
-    ).toBe(true);
-
-    await limiter.recordSuccess("10.0.0.1", "alice");
-    expect(deletedKeys).toEqual(["af:ratelimit:login:account:10.0.0.1:alice"]);
+    await limiter.recordSuccess("10.0.0.1", hugeUsername);
+    expect(deletedKeys).toEqual([evalCalls[0]?.keys[1] ?? ""]);
   });
 
   it("fails open and notifies onError when Redis is unreachable", async () => {
@@ -129,11 +122,10 @@ describe("RedisLoginRateLimiter", () => {
       },
     });
 
-    expect(await limiter.check("127.0.0.1", "alice")).toEqual({
+    expect(await limiter.consume("127.0.0.1", "alice")).toEqual({
       allowed: true,
     });
-    await limiter.recordFailure("127.0.0.1", "alice");
     await limiter.recordSuccess("127.0.0.1", "alice");
-    expect(errors).toHaveLength(3);
+    expect(errors).toHaveLength(2);
   });
 });

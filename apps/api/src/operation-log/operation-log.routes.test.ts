@@ -213,6 +213,20 @@ describe("operation logs declarative audit hooks and query endpoint", () => {
       expect(allowed.statusCode).toBe(200);
       expect(allowed.json().total).toBe(1);
       expect(allowed.json().items[0].action).toBe("role.create");
+
+      // 9. Unauthenticated logout with spoofed username in body must not record spoofed username.
+      await app.inject({
+        method: "POST",
+        url: "/api/auth/logout",
+        payload: { username: "admin" },
+      });
+      const logoutLogsRes = await app.inject({
+        method: "GET",
+        url: "/api/admin/operation-logs?action=auth.logout",
+        headers: { cookie: adminCookie },
+      });
+      expect(logoutLogsRes.statusCode).toBe(200);
+      expect(logoutLogsRes.json().items[0].username).toBe("");
     } finally {
       await app.close();
     }

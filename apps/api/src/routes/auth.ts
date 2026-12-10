@@ -46,7 +46,7 @@ export function registerAuthRoutes(
       const username = typeof body.username === "string" ? body.username : "";
 
       if (loginRateLimiter) {
-        const decision = await loginRateLimiter.check(clientIp, username);
+        const decision = await loginRateLimiter.consume(clientIp, username);
         if (!decision.allowed) {
           reply.header("Retry-After", String(decision.retryAfterSeconds));
           throw new AppError(
@@ -57,29 +57,17 @@ export function registerAuthRoutes(
         }
       }
 
-      try {
-        const result = await authService.login(body);
-        request.authUser = result.user;
-        if (loginRateLimiter) {
-          await loginRateLimiter.recordSuccess(clientIp, username);
-        }
-        reply.setCookie(
-          SESSION_COOKIE_NAME,
-          result.sessionToken,
-          buildSessionCookieOptions(result.expiresAt, isProduction),
-        );
-        return { user: result.user };
-      } catch (error) {
-        if (
-          loginRateLimiter &&
-          error instanceof AppError &&
-          (error.code === "INVALID_CREDENTIALS" ||
-            error.code === "ACCOUNT_DISABLED")
-        ) {
-          await loginRateLimiter.recordFailure(clientIp, username);
-        }
-        throw error;
+      const result = await authService.login(body);
+      request.authUser = result.user;
+      if (loginRateLimiter) {
+        await loginRateLimiter.recordSuccess(clientIp, username);
       }
+      reply.setCookie(
+        SESSION_COOKIE_NAME,
+        result.sessionToken,
+        buildSessionCookieOptions(result.expiresAt, isProduction),
+      );
+      return { user: result.user };
     },
   );
 

@@ -1,37 +1,46 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 const DEFAULT_WINDOW_MS = 15 * 60 * 1000;
 const DEFAULT_MAX_ATTEMPTS_PER_IP = 30;
 const DEFAULT_MAX_ATTEMPTS_PER_ACCOUNT = 10;
 const DEFAULT_KEY_PREFIX = "af:ratelimit:login";
+const MAX_IP_SEGMENT_LENGTH = 64;
 
-const CHECK_SLIDING_WINDOW_LUA = `
-local key = KEYS[1]
-local now = tonumber(ARGV[1])
-local windowMs = tonumber(ARGV[2])
-local limit = tonumber(ARGV[3])
-local cutoff = now - windowMs
-redis.call('ZREMRANGEBYSCORE', key, '-inf', cutoff)
-local count = redis.call('ZCARD', key)
-if count < limit then
-  return {1, 0}
-end
-local oldest = redis.call('ZRANGE', key, 0, 0, 'WITHSCORES')
-local oldestScore = tonumber(oldest[2]) or now
-local retryAfterMs = math.max(1000, oldestScore + windowMs - now)
-return {0, math.ceil(retryAfterMs / 1000)}
-`;
-
-const RECORD_FAILURE_LUA = `
-local key = KEYS[1]
+const CONSUME_SLIDING_WINDOW_LUA = `
 local now = tonumber(ARGV[1])
 local windowMs = tonumber(ARGV[2])
 local member = ARGV[3]
 local cutoff = now - windowMs
-redis.call('ZREMRANGEBYSCORE', key, '-inf', cutoff)
-redis.call('ZADD', key, now, member)
-redis.call('PEXPIRE', key, windowMs)
-return 1
+
+local ipKey = KEYS[1]
+local ipLimit = tonumber(ARGV[4])
+redis.call('ZREMRANGEBYSCORE', ipKey, '-inf', cutoff)
+local ipCount = redis.call('ZCARD', ipKey)
+if ipCount >= ipLimit then
+  local oldest = redis.call('ZRANGE', ipKey, 0, 0, 'WITHSCORES')
+  local oldestScore = tonumber(oldest[2]) or now
+  local retryAfterMs = math.max(1000, oldestScore + windowMs - now)
+  return {0, math.ceil(retryAfterMs / 1000)}
+end
+
+local accountKey = KEYS[2]
+if accountKey then
+  local accountLimit = tonumber(ARGV[5])
+  redis.call('ZREMRANGEBYSCORE', accountKey, '-inf', cutoff)
+  local accountCount = redis.call('ZCARD', accountKey)
+  if accountCount >= accountLimit then
+    local oldest = redis.call('ZRANGE', accountKey, 0, 0, 'WITHSCORES')
+    local oldestScore = tonumber(oldest[2]) or now
+    local retryAfterMs = math.max(1000, oldestScore + windowMs - now)
+    return {0, math.ceil(retryAfterMs / 1000)}
+  end
+  redis.call('ZADD', accountKey, now, member)
+  redis.call('PEXPIRE', accountKey, windowMs)
+end
+
+redis.call('ZADD', ipKey, now, member)
+redis.call('PEXPIRE', ipKey, windowMs)
+return {1, 0}
 `;
 
 export interface LoginRateLimiterOptions {
@@ -48,8 +57,7 @@ export type RateLimitDecision =
   | { readonly allowed: false; readonly retryAfterSeconds: number };
 
 export interface LoginRateLimiter {
-  check(ip: string, username: string): Promise<RateLimitDecision>;
-  recordFailure(ip: string, username: string): Promise<void>;
+  consume(ip: string, username: string): Promise<RateLimitDecision>;
   recordSuccess(ip: string, username: string): Promise<void>;
 }
 
@@ -85,55 +93,47 @@ export class RedisLoginRateLimiter implements LoginRateLimiter {
     this.#onError = options.onError;
   }
 
-  async check(ip: string, username: string): Promise<RateLimitDecision> {
-    const now = this.#now();
-    const ipKey = this.#buildIpKey(ip);
-
-    try {
-      const ipDecision = await this.#checkKey(ipKey, this.#maxPerIp, now);
-      if (!ipDecision.allowed) {
-        return ipDecision;
-      }
-
-      const accountKey = this.#buildAccountKey(ip, username);
-      if (!accountKey) {
-        return { allowed: true };
-      }
-
-      return await this.#checkKey(accountKey, this.#maxPerAccount, now);
-    } catch (error) {
-      this.#onError?.(error);
-      return { allowed: true };
-    }
-  }
-
-  async recordFailure(ip: string, username: string): Promise<void> {
+  async consume(ip: string, username: string): Promise<RateLimitDecision> {
     const now = this.#now();
     const member = `${now}:${randomUUID()}`;
     const ipKey = this.#buildIpKey(ip);
     const accountKey = this.#buildAccountKey(ip, username);
 
     try {
-      await this.#redis.eval(
-        RECORD_FAILURE_LUA,
-        1,
-        ipKey,
-        now,
-        this.#windowMs,
-        member,
-      );
-      if (accountKey) {
-        await this.#redis.eval(
-          RECORD_FAILURE_LUA,
-          1,
-          accountKey,
-          now,
-          this.#windowMs,
-          member,
-        );
+      const raw = (
+        accountKey
+          ? await this.#redis.eval(
+              CONSUME_SLIDING_WINDOW_LUA,
+              2,
+              ipKey,
+              accountKey,
+              now,
+              this.#windowMs,
+              member,
+              this.#maxPerIp,
+              this.#maxPerAccount,
+            )
+          : await this.#redis.eval(
+              CONSUME_SLIDING_WINDOW_LUA,
+              1,
+              ipKey,
+              now,
+              this.#windowMs,
+              member,
+              this.#maxPerIp,
+            )
+      ) as [number, number];
+
+      if (Number(raw?.[0]) === 1) {
+        return { allowed: true };
       }
+      return {
+        allowed: false,
+        retryAfterSeconds: Math.max(1, Number(raw?.[1] ?? 1)),
+      };
     } catch (error) {
       this.#onError?.(error);
+      return { allowed: true };
     }
   }
 
@@ -147,37 +147,14 @@ export class RedisLoginRateLimiter implements LoginRateLimiter {
     }
   }
 
-  async #checkKey(
-    key: string,
-    limit: number,
-    now: number,
-  ): Promise<RateLimitDecision> {
-    const raw = (await this.#redis.eval(
-      CHECK_SLIDING_WINDOW_LUA,
-      1,
-      key,
-      now,
-      this.#windowMs,
-      limit,
-    )) as [number, number];
-
-    if (Number(raw?.[0]) === 1) {
-      return { allowed: true };
-    }
-    return {
-      allowed: false,
-      retryAfterSeconds: Math.max(1, Number(raw?.[1] ?? 1)),
-    };
-  }
-
   #buildIpKey(ip: string): string {
-    return `${this.#keyPrefix}:ip:${normalizeSegment(ip)}`;
+    return `${this.#keyPrefix}:ip:${normalizeIpSegment(ip)}`;
   }
 
   #buildAccountKey(ip: string, username: string): string | null {
-    const normalizedUser = username.trim().toLowerCase();
-    if (!normalizedUser) return null;
-    return `${this.#keyPrefix}:account:${normalizeSegment(ip)}:${normalizedUser}`;
+    const userHash = hashUsername(username);
+    if (!userHash) return null;
+    return `${this.#keyPrefix}:account:${normalizeIpSegment(ip)}:${userHash}`;
   }
 }
 
@@ -201,9 +178,9 @@ export class InMemoryLoginRateLimiter implements LoginRateLimiter {
     this.#now = options.now ?? Date.now;
   }
 
-  async check(ip: string, username: string): Promise<RateLimitDecision> {
+  async consume(ip: string, username: string): Promise<RateLimitDecision> {
     const now = this.#now();
-    const ipKey = normalizeSegment(ip);
+    const ipKey = normalizeIpSegment(ip);
     const ipDecision = this.#checkBucket(
       this.#ipBuckets,
       ipKey,
@@ -215,30 +192,25 @@ export class InMemoryLoginRateLimiter implements LoginRateLimiter {
     }
 
     const accountKey = buildLocalAccountKey(ipKey, username);
-    if (!accountKey) {
-      return { allowed: true };
-    }
-    return this.#checkBucket(
-      this.#accountBuckets,
-      accountKey,
-      this.#maxPerAccount,
-      now,
-    );
-  }
-
-  async recordFailure(ip: string, username: string): Promise<void> {
-    const now = this.#now();
-    const ipKey = normalizeSegment(ip);
-    this.#appendTimestamp(this.#ipBuckets, ipKey, now);
-
-    const accountKey = buildLocalAccountKey(ipKey, username);
     if (accountKey) {
+      const accountDecision = this.#checkBucket(
+        this.#accountBuckets,
+        accountKey,
+        this.#maxPerAccount,
+        now,
+      );
+      if (!accountDecision.allowed) {
+        return accountDecision;
+      }
       this.#appendTimestamp(this.#accountBuckets, accountKey, now);
     }
+
+    this.#appendTimestamp(this.#ipBuckets, ipKey, now);
+    return { allowed: true };
   }
 
   async recordSuccess(ip: string, username: string): Promise<void> {
-    const ipKey = normalizeSegment(ip);
+    const ipKey = normalizeIpSegment(ip);
     const accountKey = buildLocalAccountKey(ipKey, username);
     if (accountKey) {
       this.#accountBuckets.delete(accountKey);
@@ -283,12 +255,20 @@ export class InMemoryLoginRateLimiter implements LoginRateLimiter {
   }
 }
 
-function normalizeSegment(raw: string): string {
-  return raw.trim().toLowerCase() || "unknown";
+function normalizeIpSegment(raw: string): string {
+  const normalized = raw.trim().toLowerCase();
+  if (!normalized) return "unknown";
+  return normalized.slice(0, MAX_IP_SEGMENT_LENGTH);
+}
+
+function hashUsername(username: string): string | null {
+  const normalizedUser = username.trim().toLowerCase();
+  if (!normalizedUser) return null;
+  return createHash("sha256").update(normalizedUser).digest("hex").slice(0, 32);
 }
 
 function buildLocalAccountKey(ipKey: string, username: string): string | null {
-  const normalizedUser = username.trim().toLowerCase();
-  if (!normalizedUser) return null;
-  return `${ipKey}:${normalizedUser}`;
+  const userHash = hashUsername(username);
+  if (!userHash) return null;
+  return `${ipKey}:${userHash}`;
 }
