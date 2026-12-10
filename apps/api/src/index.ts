@@ -1,8 +1,96 @@
+import { Redis } from "ioredis";
 import { buildApp } from "./app.ts";
+import { bootstrapAuthData } from "./auth/bootstrap.ts";
+import { RedisLoginRateLimiter } from "./auth/rate-limit.ts";
+import { PgAuthRepository } from "./auth/repository.ts";
+import { AuthService } from "./auth/service.ts";
+import { loadConfig } from "./config.ts";
+import { createDatabase } from "./db/client.ts";
+import { PgOperationLogRepository } from "./operation-log/repository.ts";
+import { S3ObjectStorage } from "./storage/object-storage.ts";
 
-const host = process.env.HOST ?? "0.0.0.0";
-const port = Number(process.env.PORT ?? 3000);
+const config = loadConfig();
+const { db, pool } = createDatabase(config.databaseUrl);
 
-const app = buildApp();
+const loggerRef: {
+  warn?: (obj: unknown, msg: string) => void;
+  info?: (msg: string) => void;
+} = {};
+let redisUnavailableLogged = false;
 
-await app.listen({ host, port });
+const redis = new Redis(config.redisUrl, {
+  maxRetriesPerRequest: 1,
+  enableOfflineQueue: false,
+  retryStrategy(times) {
+    return Math.min(times * 500, 10_000);
+  },
+});
+
+redis.on("error", (error) => {
+  if (!redisUnavailableLogged) {
+    redisUnavailableLogged = true;
+    loggerRef.warn?.(
+      { err: error },
+      "Redis connection unavailable; retrying in background",
+    );
+  }
+});
+
+redis.on("ready", () => {
+  if (redisUnavailableLogged) {
+    redisUnavailableLogged = false;
+    loggerRef.info?.("Redis connection restored");
+  }
+});
+
+const authRepository = new PgAuthRepository(db);
+const operationLogRepository = new PgOperationLogRepository(db);
+const objectStorage = new S3ObjectStorage(config.s3);
+
+await bootstrapAuthData(authRepository);
+
+const authService = new AuthService(
+  authRepository,
+  config.sessionTtlDays,
+  objectStorage,
+);
+
+const loginRateLimiter = new RedisLoginRateLimiter(redis, {
+  onError(error) {
+    loggerRef.warn?.({ err: error }, "Redis login rate limiter error");
+  },
+});
+
+const app = buildApp({
+  authService,
+  loginRateLimiter,
+  operationLogRepository,
+  isProduction: config.isProduction,
+});
+
+loggerRef.warn = (obj, msg) => app.log.warn(obj, msg);
+loggerRef.info = (msg) => app.log.info(msg);
+
+try {
+  await objectStorage.ensureBucket();
+} catch (error) {
+  app.log.warn(
+    { err: error },
+    "Object storage bucket initialization deferred until S3 endpoint is reachable",
+  );
+}
+
+const shutdown = async () => {
+  await app.close();
+  redis.disconnect();
+  await pool.end();
+};
+
+process.on("SIGINT", () => {
+  void shutdown().finally(() => process.exit(0));
+});
+process.on("SIGTERM", () => {
+  void shutdown().finally(() => process.exit(0));
+});
+
+await app.listen({ host: config.host, port: config.port });
