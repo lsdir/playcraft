@@ -16,6 +16,8 @@ export const OPERATION_LOG_ACTIONS = [
   "role.create",
   "role.update",
   "role.delete",
+  "job.update",
+  "job.trigger",
 ] as const;
 
 export type OperationLogAction = (typeof OPERATION_LOG_ACTIONS)[number];

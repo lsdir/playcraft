@@ -9,14 +9,17 @@ import { sendErrorHandler } from "./errors.ts";
 import { registerOperationLogHooks } from "./operation-log/plugin.ts";
 import type { OperationLogRepository } from "./operation-log/repository.ts";
 import { registerAuthRoutes } from "./routes/auth.ts";
+import { registerJobRoutes } from "./routes/jobs.ts";
 import { registerOperationLogRoutes } from "./routes/operation-logs.ts";
 import { registerRoleRoutes } from "./routes/roles.ts";
 import { registerUserRoutes } from "./routes/users.ts";
+import type { SchedulerService } from "./scheduler/service.ts";
 
 export interface BuildAppOptions {
   readonly authService?: AuthService;
   readonly loginRateLimiter?: LoginRateLimiter;
   readonly operationLogRepository?: OperationLogRepository;
+  readonly schedulerService?: SchedulerService;
   readonly isProduction?: boolean;
   readonly logger?: boolean;
 }
@@ -62,6 +65,12 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     if (options.operationLogRepository) {
       registerOperationLogRoutes(app, {
         operationLogRepository: options.operationLogRepository,
+        guards,
+      });
+    }
+    if (options.schedulerService) {
+      registerJobRoutes(app, {
+        schedulerService: options.schedulerService,
         guards,
       });
     }

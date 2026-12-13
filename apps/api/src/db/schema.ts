@@ -1,4 +1,11 @@
-import type { OperationLogOutcome, UserStatus } from "@af/shared";
+import type {
+  JobRunStatus,
+  JobTriggerType,
+  OperationLogOutcome,
+  ScheduleConfig,
+  ScheduleType,
+  UserStatus,
+} from "@af/shared";
 import {
   boolean,
   index,
@@ -122,5 +129,59 @@ export const operationLogs = pgTable(
     index("operation_logs_action_idx").on(table.action),
     index("operation_logs_username_idx").on(table.username),
     index("operation_logs_outcome_idx").on(table.outcome),
+  ],
+);
+
+export const scheduledJobs = pgTable("scheduled_jobs", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  code: varchar("code", { length: 64 }).notNull().unique(),
+  name: varchar("name", { length: 128 }).notNull(),
+  description: text("description").notNull().default(""),
+  scheduleType: varchar("schedule_type", { length: 16 })
+    .$type<ScheduleType>()
+    .notNull(),
+  scheduleConfig: jsonb("schedule_config").$type<ScheduleConfig>().notNull(),
+  enabled: boolean("enabled").notNull().default(true),
+  lastRunAt: timestamp("last_run_at", { withTimezone: true }),
+  lastStatus: varchar("last_status", { length: 16 })
+    .$type<JobRunStatus | "">()
+    .notNull()
+    .default(""),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+});
+
+export const scheduledJobLogs = pgTable(
+  "scheduled_job_logs",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    jobId: uuid("job_id")
+      .notNull()
+      .references(() => scheduledJobs.id, { onDelete: "cascade" }),
+    jobCode: varchar("job_code", { length: 64 }).notNull(),
+    triggerType: varchar("trigger_type", { length: 16 })
+      .$type<JobTriggerType>()
+      .notNull(),
+    status: varchar("status", { length: 16 }).$type<JobRunStatus>().notNull(),
+    workerId: varchar("worker_id", { length: 128 }).notNull().default(""),
+    startedAt: timestamp("started_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+    durationMs: integer("duration_ms"),
+    summary: jsonb("summary"),
+    errorMessage: text("error_message").notNull().default(""),
+  },
+  (table) => [
+    index("scheduled_job_logs_job_id_started_at_idx").on(
+      table.jobId,
+      table.startedAt,
+    ),
+    index("scheduled_job_logs_started_at_idx").on(table.startedAt),
+    index("scheduled_job_logs_status_idx").on(table.status),
   ],
 );

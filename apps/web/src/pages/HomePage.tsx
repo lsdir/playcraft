@@ -17,6 +17,10 @@ export function HomePage() {
     return <Navigate to="/admin/roles" replace />;
   }
 
+  if (hasPermission("job:read")) {
+    return <Navigate to="/admin/jobs" replace />;
+  }
+
   if (hasPermission("operation_log:read")) {
     return <Navigate to="/admin/operation-logs" replace />;
   }

@@ -292,6 +292,8 @@ export function UsersPage() {
       title: t("users.col.actions"),
       valueType: "option",
       key: "option",
+      fixed: "right",
+      width: 140,
       render: (_, record) => {
         const isSelf = currentUser?.id === record.id;
         const isActive = record.status === "active";
@@ -386,6 +388,7 @@ export function UsersPage() {
         actionRef={actionRef}
         formRef={searchFormRef}
         columns={columns}
+        scroll={{ x: "max-content" }}
         search={{ labelWidth: "auto" }}
         params={{
           username: urlQuery.username,

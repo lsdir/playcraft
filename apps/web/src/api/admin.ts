@@ -6,13 +6,18 @@ import type {
   CreateUserResponse,
   ListOperationLogsQuery,
   ListRolesQuery,
+  ListScheduledJobLogsQuery,
+  ListScheduledJobsQuery,
   ListUsersQuery,
   OperationLogItem,
   PaginatedResult,
   PermissionDefinition,
   ResetPasswordResponse,
   RoleItem,
+  ScheduledJobItem,
+  ScheduledJobLogItem,
   UpdateRoleRequest,
+  UpdateScheduledJobRequest,
   UpdateUserRequest,
 } from "@af/shared";
 import { apiRequest } from "./client.ts";
@@ -155,5 +160,64 @@ export async function fetchOperationLogs(
   });
   return apiRequest<PaginatedResult<OperationLogItem>>(
     `/api/admin/operation-logs${suffix}`,
+  );
+}
+
+export async function fetchScheduledJobs(
+  query: ListScheduledJobsQuery = {},
+): Promise<PaginatedResult<ScheduledJobItem>> {
+  const suffix = buildQuerySuffix({
+    code: query.code,
+    name: query.name,
+    scheduleType: query.scheduleType,
+    enabled: query.enabled === undefined ? undefined : String(query.enabled),
+    page: query.page,
+    pageSize: query.pageSize,
+  });
+  return apiRequest<PaginatedResult<ScheduledJobItem>>(
+    `/api/admin/jobs${suffix}`,
+  );
+}
+
+export async function updateScheduledJob(
+  jobId: string,
+  payload: UpdateScheduledJobRequest,
+): Promise<ScheduledJobItem> {
+  const data = await apiRequest<{ job: ScheduledJobItem }>(
+    `/api/admin/jobs/${jobId}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    },
+  );
+  return data.job;
+}
+
+export async function triggerScheduledJob(
+  jobId: string,
+): Promise<ScheduledJobItem> {
+  const data = await apiRequest<{ job: ScheduledJobItem }>(
+    `/api/admin/jobs/${jobId}/trigger`,
+    {
+      method: "POST",
+    },
+  );
+  return data.job;
+}
+
+export async function fetchScheduledJobLogs(
+  jobId: string,
+  query: ListScheduledJobLogsQuery = {},
+): Promise<PaginatedResult<ScheduledJobLogItem>> {
+  const suffix = buildQuerySuffix({
+    triggerType: query.triggerType,
+    status: query.status,
+    from: query.from,
+    to: query.to,
+    page: query.page,
+    pageSize: query.pageSize,
+  });
+  return apiRequest<PaginatedResult<ScheduledJobLogItem>>(
+    `/api/admin/jobs/${jobId}/logs${suffix}`,
   );
 }

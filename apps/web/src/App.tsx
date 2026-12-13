@@ -7,6 +7,7 @@ import {
 import { AdminLayout } from "./components/AdminLayout.tsx";
 import { ChangePasswordPage } from "./pages/ChangePasswordPage.tsx";
 import { HomePage } from "./pages/HomePage.tsx";
+import { JobsPage } from "./pages/JobsPage.tsx";
 import { LoginPage } from "./pages/LoginPage.tsx";
 import { OperationLogsPage } from "./pages/OperationLogsPage.tsx";
 import { ProfilePage } from "./pages/ProfilePage.tsx";
@@ -57,6 +58,14 @@ export function App() {
           element={
             <RequirePermission permission="role:read">
               <RolesPage />
+            </RequirePermission>
+          }
+        />
+        <Route
+          path="admin/jobs"
+          element={
+            <RequirePermission permission="job:read">
+              <JobsPage />
             </RequirePermission>
           }
         />

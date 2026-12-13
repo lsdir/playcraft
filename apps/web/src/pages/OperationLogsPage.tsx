@@ -230,6 +230,7 @@ export function OperationLogsPage() {
       title: t("opLogs.col.actions"),
       valueType: "option",
       key: "option",
+      fixed: "right",
       width: 80,
       render: (_, record) => [
         <Button
@@ -264,6 +265,7 @@ export function OperationLogsPage() {
         actionRef={actionRef}
         formRef={searchFormRef}
         columns={columns}
+        scroll={{ x: "max-content" }}
         search={{ labelWidth: "auto" }}
         params={{
           action: urlQuery.action,

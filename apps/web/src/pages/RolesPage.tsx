@@ -250,6 +250,8 @@ export function RolesPage() {
       title: t("roles.col.actions"),
       valueType: "option",
       key: "option",
+      fixed: "right",
+      width: 140,
       render: (_, record) => {
         const moreItems: MenuProps["items"] = [
           {
@@ -300,6 +302,7 @@ export function RolesPage() {
         actionRef={actionRef}
         formRef={searchFormRef}
         columns={columns}
+        scroll={{ x: "max-content" }}
         search={{ labelWidth: "auto" }}
         params={{
           code: urlQuery.code,

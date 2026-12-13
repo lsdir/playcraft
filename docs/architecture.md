@@ -36,7 +36,11 @@ Development and verification tooling:
 - **Database**: **PostgreSQL**, accessed with **`pg` (`node-postgres`)** and
   **Drizzle ORM**
 - **Shared ephemeral state**: **Redis**, accessed via **`ioredis`** (distributed
-  rate limiting and multi-instance ephemeral coordination)
+  rate limiting, job queue coordination, and multi-instance state)
+- **Distributed job scheduling**: **BullMQ** on Redis behind a `JobScheduler`
+  interface for decentralized cron, fixed-interval, one-shot delayed, and manual
+  jobs, with PostgreSQL (`scheduled_jobs` / `scheduled_job_logs`) as the durable
+  source of truth for definitions and execution history
 - **Object storage**: S3-compatible storage (**RustFS**, Apache 2.0, for local
   development and self-hosting), accessed behind an `ObjectStorage` interface
   via **`@aws-sdk/client-s3`**

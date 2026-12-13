@@ -34,8 +34,11 @@ packages/
   Cookie，**`@fastify/multipart`** 处理文件上传）
 - **数据库**：**PostgreSQL**，通过 **`pg`（`node-postgres`）** + **Drizzle ORM**
   访问
-- **共享短态存储**：**Redis**，通过 **`ioredis`** 接入（承载多实例共享限流及
-  后续分布式短态协作）
+- **共享短态存储**：**Redis**，通过 **`ioredis`** 接入（承载多实例共享限流、
+  任务队列协调及分布式短态协作）
+- **分布式定时调度**：基于 Redis 的 **BullMQ**，通过抽象 `JobScheduler` 接口实现
+  去中心化的 Cron、固定间隔、一次性延时与手动触发任务，并以 PostgreSQL
+  （`scheduled_jobs` / `scheduled_job_logs`）作为任务定义与执行历史的持久真相源
 - **对象存储**：S3 兼容协议（本地开发与自托管默认采用 Apache 2.0 的
   **RustFS**），通过抽象 `ObjectStorage` 接口与 **`@aws-sdk/client-s3`** 接入
 - **图像处理**：**`sharp`**（在写入对象存储前对用户头像等上传图片进行方向纠正、
