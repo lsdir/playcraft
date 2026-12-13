@@ -14,34 +14,54 @@ whenToUse: A change is implemented but its structure, naming, or nesting still
 
 # AF Code Simplifier
 
-Simplification is a refactor with a hard constraint: the observable behaviour
-stays identical. Every edit either makes the code easier to read or it does not
-belong here.
+Simplification is a refactor with a hard constraint: observable behaviour stays
+identical. Every edit must make the code materially easier to read, and the
+pass itself must stay lean — inspect only what is needed to judge and verify a
+real improvement.
 
 ## Two rules that override everything else
 
 1. **Preserve functionality.** Same inputs, same outputs, same side effects, same
    errors, same ordering. If a simplification would change any of that, stop and
    report it instead of applying it.
-2. **Stay inside the change.** Refine what this task touched. A file may contain
-   pre-existing ugliness that has nothing to do with the current work; leave it
-   alone unless the user asks for a broader pass.
+2. **Stay inside the change.** Refine only what this task touched. Leave
+   pre-existing ugliness alone unless the user asks for a broader pass.
 
 ## Where the standards come from
 
-The applicable `AGENTS.md` files are the source of truth for style, naming, and
-structure — the ones governing each file in the change, not a generic opinion
-about how code should look. Read that chain before editing; where it is silent,
-match the surrounding file exactly.
+The applicable `AGENTS.md` files for the touched directories are the source of
+truth for style, naming, and structure. Read only the `AGENTS.md` chain covering
+the candidate files; where it is silent, match the surrounding file.
 
-Upstream guidance in this area tends to encode one stack's preferences (module
-system, arrow functions versus `function`, React component patterns). Treat that
-kind of list as illustrative only. In this project, an `AGENTS.md` rule wins; a
-rule you remember from somewhere else does not apply.
+## Execution budget & context isolation
 
-## Find the change set first
+A simplification pass should normally complete in **3–4 turns**. Avoid turning
+a small cleanup into a high-token audit:
 
-Work from a diff, not from memory. The scope is what actually changed:
+- **Isolate from heavy sessions.** When invoked inside a long conversation (for
+  example, while closing an iteration), delegate the pass to a fresh subagent
+  with write access rather than running it in the main thread. Pass only the
+  working directory, diff base (e.g. `main...HEAD`), and relevant `AGENTS.md`
+  paths; have it return only the concise final report.
+- **Skip low-value files up front.** Before reading any code, filter out files
+  that rarely benefit from structural simplification: lockfiles, generated
+  files, SQL migrations, i18n/locale dictionaries, pure type/DTO or barrel
+  files, config/JSON/Markdown, and trivial diffs (< ~15 lines with no
+  branching). If nothing remains, stop immediately and report that no
+  simplification is needed.
+- **Diff first, targeted reads second.** Inspect candidate hunks via
+  `git diff -U5 -- <files>` first. Read surrounding code **only** for hunks
+  that show a concrete smell — read the enclosing function (by line range) and
+  grep/read its direct callers only when a refactor could affect them. Never
+  load an entire large file end to end when only one function changed.
+- **Batch edits and verify once.** Apply all independent simplifications for a
+  file in a single batched edit call (and across independent files in
+  parallel). Run the verification suite **once** after all edits are applied,
+  re-running only if a check fails.
+
+## Find and triage the change set
+
+Work from a diff, not from memory:
 
 ```bash
 git status --short
@@ -50,79 +70,73 @@ git diff --cached --stat            # staged
 git diff --stat <trunk>...HEAD      # a branch, e.g. main...HEAD
 ```
 
-If the project ships a change-set tool, use it instead of assembling these by
-hand. If the change is not committed and not staged, list the files that were
-written in this session and confirm the list before starting.
+Drop non-candidate files from the list, then inspect the remaining hunks with
+`git diff -U5 -- <candidate-files>`.
 
 ## What to improve
 
-Read for the things a reviewer would stumble over:
+Act only on high-signal readability issues a reviewer would stumble over:
 
-- nesting that hides the main path — invert early returns to flatten it
-- names that describe mechanism instead of meaning
-- dead branches, unused parameters, redundant intermediate variables
-- duplicated logic that has diverged only cosmetically
-- comments that restate the code where the reader needed to know *why*
-- multi-condition conditionals that read better as a switch or a table
+- deep nesting that hides the main path — invert early returns to flatten it
+- duplicated logic in the diff that has diverged only cosmetically
+- dead branches, unused parameters, or redundant intermediate variables
+- multi-condition conditionals that read clearer as a switch or lookup table
 - needless abstraction with a single caller and no second use in sight
+- names that obscure meaning, or comments that merely restate the code
 
-Prefer explicit over clever. A dense one-liner that saves three lines and costs a
-minute of reading is not a simplification.
+Prefer explicit over clever. Skip cosmetic micro-churn that does not
+meaningfully improve how a reader follows the code.
 
 ## What not to do
 
 - Do not restructure beyond the change's footprint.
 - Do not rename public API, change signatures, or reorder exports.
 - Do not reformat untouched lines; unrelated diff noise hides the real change.
-- Do not delete a comment unless you are sure it says nothing useful, and never
-  delete one recording a constraint, a workaround, or a reason.
-- Do not merge unrelated concerns into one function to reduce the function count.
-- Do not trade clarity for fewer lines: nested ternaries, chained one-liners,
-  and implicit control flow are all regressions.
+- Do not delete a comment that records a constraint, workaround, or rationale.
+- Do not merge unrelated concerns into one function to reduce function count.
+- Do not trade clarity for fewer lines (nested ternaries, dense one-liners, or
+  implicit control flow are regressions).
 
 ## Process
 
-1. Establish the change set and read the governing `AGENTS.md` chain.
-2. Read each changed file end to end, not only the changed lines — a
-   simplification that ignores its callers is how behaviour changes slip in.
-3. Apply one coherent simplification at a time.
-4. After each, confirm the behaviour is unchanged by reasoning about the
-   branches, then verify as described below.
-5. Stop when the remaining problems are pre-existing or would need a behaviour
-   change.
+1. **Triage (1 turn):** Run `--stat` to get the changed files, filter out
+   low-value files, read the applicable `AGENTS.md` files and `git diff -U5`
+   for the remaining candidates. If no concrete smells appear, stop here.
+2. **Targeted context (1 turn, only if needed):** For each real smell, read
+   only the enclosing function/block (line-ranged) and any direct callers
+   needed to confirm behaviour is preserved.
+3. **Batched edits (1 turn):** Plan all safe simplifications, verify branch
+   equivalence mentally, and apply them in batched per-file edits (in parallel
+   across files).
+4. **Single verification (1 turn):** Run tests, typecheck, and lint for the
+   touched packages once. Fix or revert if anything fails.
 
 ## Verify
 
-Run the project's checks for the touched code: its tests, its type checker, its
-linter. If the project has none, say so and describe what you inspected by hand
-instead of claiming the work is verified.
+Run the project's checks for the touched code (tests, type checker, linter)
+scoped to affected packages when possible. If the project has no automated
+checks, say so and state what was verified by hand.
 
-A refactor that passes no tests is unverified, not correct.
+A refactor that passes no checks is unverified, not correct.
 
 ## Report
 
 State, briefly:
 
-- the files touched and the shape of each simplification
-- the check you ran and its result
-- anything you deliberately left alone, and why
-- any place where a real simplification would change behaviour — that is a
-  finding for the user, not an edit
-
-Do not describe every renamed variable. Report the changes that alter how a
-reader understands the code.
+- the files touched and the shape of each simplification (or that no changes
+  were needed)
+- the check run and its result
+- anything deliberately left alone, and why
+- any place where a real simplification would change behaviour (as a finding,
+  not an edit)
 
 ## When this runs inside an iteration
 
 `af-iterator` offers this pass while closing an iteration, before the review
-step. It is optional: the pass runs only when the user asks for it, and an
-iteration may close without one.
-
-When it does run, the order matters — reviewing code that is about to be
-restructured wastes the review, and restructuring code that was just reviewed
-invalidates its findings. That is why the offer comes first and the pass is
-recorded as an action on the iteration's document, so the record shows whether
-the structure was cleaned before the merge.
+step. It is optional: it runs only when the user asks for it, and should be
+delegated to a fresh subagent so it does not carry or bloat the iteration's
+main conversation context. Record the outcome as an action on the iteration's
+document.
 
 ## Attribution
 
