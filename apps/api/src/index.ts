@@ -7,6 +7,10 @@ import { AuthService } from "./auth/service.ts";
 import { loadConfig } from "./config.ts";
 import { createDatabase } from "./db/client.ts";
 import { PgOperationLogRepository } from "./operation-log/repository.ts";
+import { registerBuiltinJobs } from "./scheduler/builtin-jobs.ts";
+import { BullMqJobScheduler } from "./scheduler/engine.ts";
+import { PgScheduledJobRepository } from "./scheduler/repository.ts";
+import { SchedulerService } from "./scheduler/service.ts";
 import { S3ObjectStorage } from "./storage/object-storage.ts";
 
 const config = loadConfig();
@@ -45,6 +49,7 @@ redis.on("ready", () => {
 
 const authRepository = new PgAuthRepository(db);
 const operationLogRepository = new PgOperationLogRepository(db);
+const scheduledJobRepository = new PgScheduledJobRepository(db);
 const objectStorage = new S3ObjectStorage(config.s3);
 
 await bootstrapAuthData(authRepository);
@@ -54,6 +59,18 @@ const authService = new AuthService(
   config.sessionTtlDays,
   objectStorage,
 );
+
+const jobScheduler = new BullMqJobScheduler({
+  redisUrl: config.redisUrl,
+  onError(error, context) {
+    loggerRef.warn?.({ err: error }, context);
+  },
+});
+const schedulerService = new SchedulerService(
+  scheduledJobRepository,
+  jobScheduler,
+);
+registerBuiltinJobs(schedulerService, authService);
 
 const loginRateLimiter = new RedisLoginRateLimiter(redis, {
   onError(error) {
@@ -65,11 +82,21 @@ const app = buildApp({
   authService,
   loginRateLimiter,
   operationLogRepository,
+  schedulerService,
   isProduction: config.isProduction,
 });
 
 loggerRef.warn = (obj, msg) => app.log.warn(obj, msg);
 loggerRef.info = (msg) => app.log.info(msg);
+
+try {
+  await schedulerService.start();
+} catch (error) {
+  app.log.warn(
+    { err: error },
+    "Distributed scheduler initialization deferred until Redis is reachable",
+  );
+}
 
 try {
   await objectStorage.ensureBucket();
@@ -82,6 +109,7 @@ try {
 
 const shutdown = async () => {
   await app.close();
+  await schedulerService.close();
   redis.disconnect();
   await pool.end();
 };

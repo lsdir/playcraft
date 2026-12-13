@@ -48,6 +48,20 @@ export const PERMISSION_CATALOG = [
     label: "查看操作日志",
     description: "查看后台操作日志与请求详情",
   },
+  {
+    code: "job:read",
+    group: "job",
+    groupLabel: "定时任务",
+    label: "查看定时任务",
+    description: "查看定时任务配置与执行日志",
+  },
+  {
+    code: "job:write",
+    group: "job",
+    groupLabel: "定时任务",
+    label: "管理定时任务",
+    description: "编辑调度配置、启停任务与手动触发执行",
+  },
 ] as const;
 
 export type PermissionCode = (typeof PERMISSION_CATALOG)[number]["code"];

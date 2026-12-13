@@ -15,6 +15,13 @@
       "when": 1765370000000,
       "tag": "0001_operation_logs",
       "breakpoints": false
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1765468000000,
+      "tag": "0002_scheduled_jobs",
+      "breakpoints": false
     }
   ]
 }

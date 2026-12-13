@@ -2,6 +2,7 @@ import {
   FileSearchOutlined,
   LogoutOutlined,
   SafetyCertificateOutlined,
+  ScheduleOutlined,
   SettingOutlined,
   UserOutlined,
 } from "@ant-design/icons";
@@ -35,6 +36,13 @@ export function AdminLayout() {
       path: "/admin/roles",
       name: t("menu.roles"),
       icon: <SafetyCertificateOutlined />,
+    });
+  }
+  if (hasPermission("job:read")) {
+    adminChildren.push({
+      path: "/admin/jobs",
+      name: t("menu.jobs"),
+      icon: <ScheduleOutlined />,
     });
   }
   if (hasPermission("operation_log:read")) {
