@@ -98,6 +98,7 @@ export function AdminLayout() {
   return (
     <ProLayout
       title={t("app.title")}
+      logo="/logo.svg"
       layout="mix"
       navTheme={mode === "dark" ? "realDark" : "light"}
       fixSiderbar

@@ -65,6 +65,7 @@ export function LoginPage() {
         }}
       >
         <LoginForm<LoginRequest>
+          logo="/logo.svg"
           title={t("app.title")}
           subTitle={t("app.subtitle")}
           submitter={{
