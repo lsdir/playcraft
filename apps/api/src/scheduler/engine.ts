@@ -20,7 +20,10 @@ export type JobDispatchExecutor = (
 ) => Promise<void>;
 
 export interface JobScheduler {
-  start(executor: JobDispatchExecutor): Promise<void>;
+  start(
+    executor: JobDispatchExecutor,
+    onReady?: () => Promise<void>,
+  ): Promise<void>;
   syncJob(job: ScheduledJobItem): Promise<void>;
   getNextRunTimes(
     jobs: readonly ScheduledJobItem[],
@@ -46,6 +49,7 @@ export interface BullMqJobSchedulerOptions {
 
 const DEFAULT_QUEUE_NAME = "af-scheduled-jobs";
 const DEFAULT_CONCURRENCY = 4;
+const QUEUE_COMMAND_TIMEOUT_MS = 5_000;
 const DEFAULT_JOB_OPTS = {
   removeOnComplete: 50,
   removeOnFail: 100,
@@ -60,6 +64,8 @@ export class BullMqJobScheduler implements JobScheduler {
   #workerConnection?: Redis;
   #queue?: Queue<JobDispatchPayload>;
   #worker?: Worker<JobDispatchPayload>;
+  #queueConnectedOnce = false;
+  #needsReconnectSync = false;
 
   constructor(options: BullMqJobSchedulerOptions) {
     this.#redisUrl = options.redisUrl;
@@ -68,10 +74,28 @@ export class BullMqJobScheduler implements JobScheduler {
     this.#onError = options.onError;
   }
 
-  async start(executor: JobDispatchExecutor): Promise<void> {
+  async start(
+    executor: JobDispatchExecutor,
+    onReady?: () => Promise<void>,
+  ): Promise<void> {
     if (this.#queue && this.#worker) return;
 
-    this.#queueConnection = this.#createRedisConnection("queue");
+    this.#queueConnection = this.#createRedisConnection("queue", {
+      onReady: () => {
+        if (!this.#queueConnectedOnce) {
+          this.#queueConnectedOnce = true;
+          if (!this.#needsReconnectSync) return;
+        }
+        this.#needsReconnectSync = false;
+        void onReady?.().catch((error) => {
+          this.#needsReconnectSync = true;
+          this.#onError?.(error, "BullMQ reconnect resync error");
+        });
+      },
+      onDisconnect: () => {
+        this.#needsReconnectSync = true;
+      },
+    });
     this.#workerConnection = this.#createRedisConnection("worker");
 
     this.#queue = new Queue<JobDispatchPayload>(this.#queueName, {
@@ -98,9 +122,10 @@ export class BullMqJobScheduler implements JobScheduler {
 
   async syncJob(job: ScheduledJobItem): Promise<void> {
     const queue = this.#requireQueue();
-    await this.#clearExistingSchedules(queue, job.code);
 
     if (!job.enabled) {
+      await queue.removeJobScheduler(job.code);
+      await this.#removeOnceJob(queue, job.code);
       return;
     }
 
@@ -111,6 +136,8 @@ export class BullMqJobScheduler implements JobScheduler {
     };
 
     if (job.scheduleType === "once") {
+      await queue.removeJobScheduler(job.code);
+      await this.#removeOnceJob(queue, job.code);
       const cfg = job.scheduleConfig as OnceScheduleConfig;
       const delay = Math.max(0, Date.parse(cfg.runAt) - Date.now());
       await queue.add(job.code, baseData, {
@@ -120,6 +147,8 @@ export class BullMqJobScheduler implements JobScheduler {
       });
       return;
     }
+
+    await this.#removeOnceJob(queue, job.code);
 
     const repeatOpts =
       job.scheduleType === "cron"
@@ -237,16 +266,23 @@ export class BullMqJobScheduler implements JobScheduler {
     this.#queueConnection = undefined;
   }
 
-  #createRedisConnection(role: string): Redis {
+  #createRedisConnection(
+    role: "queue" | "worker",
+    hooks?: { onReady?: () => void; onDisconnect?: () => void },
+  ): Redis {
     let errorLogged = false;
+    const isWorker = role === "worker";
     const conn = new Redis(this.#redisUrl, {
-      maxRetriesPerRequest: null,
-      enableReadyCheck: false,
+      maxRetriesPerRequest: isWorker ? null : 1,
+      enableReadyCheck: !isWorker,
+      commandTimeout: isWorker ? undefined : QUEUE_COMMAND_TIMEOUT_MS,
+      connectTimeout: QUEUE_COMMAND_TIMEOUT_MS,
       retryStrategy(times) {
         return Math.min(times * 500, 10_000);
       },
     });
     conn.on("error", (error) => {
+      hooks?.onDisconnect?.();
       if (!errorLogged) {
         errorLogged = true;
         this.#onError?.(error, `BullMQ ${role} Redis connection error`);
@@ -254,26 +290,28 @@ export class BullMqJobScheduler implements JobScheduler {
     });
     conn.on("ready", () => {
       errorLogged = false;
+      hooks?.onReady?.();
     });
     return conn;
   }
 
-  async #clearExistingSchedules(
+  async #removeOnceJob(
     queue: Queue<JobDispatchPayload>,
     jobCode: string,
   ): Promise<void> {
+    const existingOnce = await queue.getJob(buildOnceJobId(jobCode));
+    if (!existingOnce) return;
+
+    const state = await existingOnce.getState();
+    if (state === "active") return;
+
     try {
-      await queue.removeJobScheduler(jobCode);
-    } catch {
-      // No existing repeatable scheduler for this code.
-    }
-    try {
-      const existingOnce = await queue.getJob(buildOnceJobId(jobCode));
-      if (existingOnce) {
-        await existingOnce.remove();
+      await existingOnce.remove();
+    } catch (error) {
+      if (error instanceof Error && /locked/i.test(error.message)) {
+        return;
       }
-    } catch {
-      // Ignore if job is already active or removed.
+      throw error;
     }
   }
 
@@ -285,8 +323,8 @@ export class BullMqJobScheduler implements JobScheduler {
   }
 }
 
-function buildOnceJobId(jobCode: string): string {
-  return `once:${jobCode}`;
+export function buildOnceJobId(jobCode: string): string {
+  return `once__${jobCode.replaceAll(":", "_")}`;
 }
 
 /**

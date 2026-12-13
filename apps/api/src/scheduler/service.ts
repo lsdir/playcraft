@@ -5,6 +5,7 @@ import {
   type JobTriggerType,
   type ListScheduledJobLogsQuery,
   type ListScheduledJobsQuery,
+  type OnceScheduleConfig,
   type PaginatedResult,
   type ScheduleConfig,
   type ScheduleType,
@@ -78,10 +79,19 @@ export class SchedulerService {
       });
     }
 
-    await this.#scheduler.start(async (dispatch) => {
-      await this.executeDispatch(dispatch);
-    });
+    await this.#scheduler.start(
+      async (dispatch) => {
+        await this.executeDispatch(dispatch);
+      },
+      async () => {
+        await this.syncAllRegisteredJobs();
+      },
+    );
 
+    await this.syncAllRegisteredJobs();
+  }
+
+  async syncAllRegisteredJobs(): Promise<void> {
     const jobs = await this.#repo.listAllJobs();
     for (const job of jobs) {
       if (this.#handlers.has(job.code)) {
@@ -259,8 +269,11 @@ export class SchedulerService {
     });
     await this.#repo.markJobLastRun(job.id, "running", startedAt);
 
-    const disableAfterRun =
+    const wasScheduledOnce =
       job.scheduleType === "once" && dispatch.triggerType === "scheduled";
+    const originalRunAt = wasScheduledOnce
+      ? (job.scheduleConfig as OnceScheduleConfig).runAt
+      : undefined;
 
     let status: "success" | "failure" = "success";
     let summary: Record<string, unknown> | null = null;
@@ -280,6 +293,15 @@ export class SchedulerService {
       status = "failure";
       errorMessage = error instanceof Error ? error.message : String(error);
       caughtError = error;
+    }
+
+    let disableAfterRun = false;
+    if (wasScheduledOnce) {
+      const latest = await this.#repo.findJobById(job.id);
+      disableAfterRun =
+        latest !== null &&
+        latest.scheduleType === "once" &&
+        (latest.scheduleConfig as OnceScheduleConfig).runAt === originalRunAt;
     }
 
     const finishedAt = new Date();

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { buildOnceJobId } from "./engine.ts";
 import { parseScheduleType, validateScheduleConfig } from "./validation.ts";
 
 describe("scheduler validation", () => {
@@ -85,5 +86,10 @@ describe("scheduler validation", () => {
     expect(() =>
       validateScheduleConfig("once", { runAt: "not-a-date" }),
     ).toThrow();
+  });
+
+  it("builds BullMQ-safe once jobIds without colons", () => {
+    expect(buildOnceJobId("session.cleanup")).toBe("once__session.cleanup");
+    expect(buildOnceJobId("ns:task")).not.toContain(":");
   });
 });
