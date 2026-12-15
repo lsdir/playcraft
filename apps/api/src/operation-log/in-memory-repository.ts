@@ -21,6 +21,7 @@ export class InMemoryOperationLogRepository implements OperationLogRepository {
     const now = new Date();
     this.#records.push({
       id: randomUUID(),
+      tenantId: input.tenantId,
       action: input.action,
       userId: input.userId,
       username: input.username,
@@ -48,6 +49,10 @@ export class InMemoryOperationLogRepository implements OperationLogRepository {
 
     const matched = this.#records
       .filter((item) => {
+        const tenantMatched =
+          item.tenantId === filter.tenantId ||
+          (Boolean(filter.includeNullTenant) && item.tenantId === null);
+        if (!tenantMatched) return false;
         if (filter.action && item.action !== filter.action) return false;
         if (usernameQ && !item.username.toLowerCase().includes(usernameQ)) {
           return false;

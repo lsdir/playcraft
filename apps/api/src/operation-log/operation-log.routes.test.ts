@@ -199,10 +199,10 @@ describe("operation logs declarative audit hooks and query endpoint", () => {
       const roleId = roleRes.json().role.id as string;
 
       await app.inject({
-        method: "PUT",
-        url: `/api/admin/users/${auditeeId}/roles`,
+        method: "POST",
+        url: "/api/admin/members",
         headers: { cookie: adminCookie },
-        payload: { roleIds: [roleId] },
+        payload: { userId: auditeeId, roleIds: [roleId] },
       });
 
       const allowed = await app.inject({

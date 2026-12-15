@@ -1,4 +1,5 @@
 import type { PermissionCode, UserStatus } from "./permissions.js";
+import type { TenantRef } from "./tenant.js";
 
 export interface RoleRef {
   id: string;
@@ -13,6 +14,9 @@ export interface AuthUser {
   avatar: string;
   status: UserStatus;
   resetPassword: boolean;
+  tenantId: string | null;
+  currentTenant: TenantRef | null;
+  tenants: TenantRef[];
   roles: RoleRef[];
   permissions: PermissionCode[];
 }

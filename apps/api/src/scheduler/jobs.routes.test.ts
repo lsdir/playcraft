@@ -104,6 +104,7 @@ describe("scheduled jobs routes and execution", () => {
         adminId,
         hashSessionToken("stale-session-token"),
         new Date(Date.now() - 60_000),
+        null,
       );
 
       const triggerRes = await app.inject({

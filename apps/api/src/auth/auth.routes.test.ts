@@ -180,7 +180,7 @@ describe("auth and RBAC routes", () => {
 
       const forbiddenRes = await app.inject({
         method: "GET",
-        url: "/api/admin/users",
+        url: "/api/admin/members",
         headers: { cookie: aliceCookie },
       });
       expect(forbiddenRes.statusCode).toBe(403);
@@ -191,24 +191,24 @@ describe("auth and RBAC routes", () => {
         url: "/api/admin/roles",
         headers: { cookie: adminCookie },
         payload: {
-          code: "user_viewer",
-          description: "Can inspect users",
-          permissions: ["user:read"],
+          code: "member_viewer",
+          description: "Can inspect tenant members",
+          permissions: ["member:read"],
         },
       });
       expect(roleRes.statusCode).toBe(201);
       const roleId = roleRes.json().role.id as string;
 
       await app.inject({
-        method: "PUT",
-        url: `/api/admin/users/${aliceId}/roles`,
+        method: "POST",
+        url: "/api/admin/members",
         headers: { cookie: adminCookie },
-        payload: { roleIds: [roleId] },
+        payload: { userId: aliceId, roleIds: [roleId] },
       });
 
       const allowedRead = await app.inject({
         method: "GET",
-        url: "/api/admin/users",
+        url: "/api/admin/members",
         headers: { cookie: aliceCookie },
       });
       expect(allowedRead.statusCode).toBe(200);
@@ -466,6 +466,7 @@ describe("auth and RBAC routes", () => {
         adminId,
         hashSessionToken(expiredToken),
         new Date(Date.now() - 10_000),
+        null,
       );
       const purgedCount = await authService.cleanupExpiredSessions();
       expect(purgedCount).toBe(1);
@@ -528,7 +529,7 @@ describe("auth and RBAC routes", () => {
           method: "POST",
           url: "/api/admin/roles",
           headers: { cookie: adminCookie },
-          payload: { code, description: code, permissions: ["user:read"] },
+          payload: { code, description: code, permissions: ["member:read"] },
         });
         expect(res.statusCode).toBe(201);
       }

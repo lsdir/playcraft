@@ -2,6 +2,7 @@ import type {
   AuthResponse,
   ChangePasswordRequest,
   LoginRequest,
+  SwitchTenantRequest,
   UpdateProfileRequest,
 } from "@af/shared";
 import type { FastifyInstance } from "fastify";
@@ -59,6 +60,7 @@ export function registerAuthRoutes(
 
       const result = await authService.login(body);
       request.authUser = result.user;
+      request.tenantId = result.user.tenantId;
       if (loginRateLimiter) {
         await loginRateLimiter.recordSuccess(clientIp, username);
       }
@@ -87,6 +89,7 @@ export function registerAuthRoutes(
       const resolved = await authService.resolveSession(rawToken);
       if (resolved) {
         request.authUser = resolved.user;
+        request.tenantId = resolved.user.tenantId;
         await authService.logout(resolved.sessionId);
       }
       reply.setCookie(
@@ -127,6 +130,7 @@ export function registerAuthRoutes(
       }
       const user = await authService.updateProfile(
         request.authUser.id,
+        request.tenantId ?? null,
         request.body ?? ({} as UpdateProfileRequest),
       );
       return { user };
@@ -154,7 +158,11 @@ export function registerAuthRoutes(
         throw new AppError(400, "MISSING_FILE", "请选择要上传的头像图片");
       }
       const buffer = await file.toBuffer();
-      const user = await authService.uploadAvatar(request.authUser.id, buffer);
+      const user = await authService.uploadAvatar(
+        request.authUser.id,
+        request.tenantId ?? null,
+        buffer,
+      );
       return { user };
     },
   );
@@ -194,8 +202,36 @@ export function registerAuthRoutes(
       const user = await authService.changePassword(
         request.authUser.id,
         request.sessionId,
+        request.tenantId ?? null,
         request.body ?? ({} as ChangePasswordRequest),
       );
+      return { user };
+    },
+  );
+
+  app.post<{ Body: SwitchTenantRequest }>(
+    "/api/auth/switch-tenant",
+    {
+      preHandler: guards.requireActiveSession,
+      config: {
+        audit: {
+          action: "auth.switch_tenant",
+          saveRequest: true,
+          saveResponse: false,
+        },
+      },
+    },
+    async (request): Promise<AuthResponse> => {
+      if (!request.authUser || !request.sessionId) {
+        throw new AppError(401, "UNAUTHENTICATED", "请先登录");
+      }
+      const user = await authService.switchTenant(
+        request.authUser.id,
+        request.sessionId,
+        request.body?.tenantId ?? "",
+      );
+      request.authUser = user;
+      request.tenantId = user.tenantId;
       return { user };
     },
   );

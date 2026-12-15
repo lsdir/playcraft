@@ -69,6 +69,7 @@ export function registerOperationLogHooks(
 
     try {
       await repository.create({
+        tenantId: request.tenantId ?? request.authUser?.tenantId ?? null,
         action: audit.action,
         userId,
         username: username.slice(0, 64),

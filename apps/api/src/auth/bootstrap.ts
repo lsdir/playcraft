@@ -12,14 +12,17 @@ export async function bootstrapAuthData(repo: AuthRepository): Promise<void> {
     })),
   );
 
+  const defaultTenant = await repo.ensureDefaultTenant();
+
   const existingAdmin = await repo.findUserByUsername(SYSTEM_ADMIN_USERNAME);
   if (existingAdmin) {
+    await repo.addTenantMember(defaultTenant.id, existingAdmin.id);
     return;
   }
 
   const passwordHash = await hashPassword(SYSTEM_ADMIN_DEFAULT_PASSWORD);
   try {
-    await repo.createUser({
+    const createdAdmin = await repo.createUser({
       username: SYSTEM_ADMIN_USERNAME,
       nickName: "系统管理员",
       email: "",
@@ -27,8 +30,8 @@ export async function bootstrapAuthData(repo: AuthRepository): Promise<void> {
       passwordHash,
       status: "active",
       resetPassword: true,
-      roleIds: [],
     });
+    await repo.addTenantMember(defaultTenant.id, createdAdmin.id);
   } catch (error) {
     if (!isUniqueViolationError(error)) {
       throw error;
@@ -37,6 +40,7 @@ export async function bootstrapAuthData(repo: AuthRepository): Promise<void> {
     if (!racedAdmin) {
       throw error;
     }
+    await repo.addTenantMember(defaultTenant.id, racedAdmin.id);
   }
 }
 

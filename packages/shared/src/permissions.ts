@@ -4,8 +4,11 @@ export function isSystemAdmin(username: string): boolean {
   return username === SYSTEM_ADMIN_USERNAME;
 }
 
+export type PermissionScope = "tenant" | "platform";
+
 export interface PermissionDefinition {
   readonly code: PermissionCode;
+  readonly scope: PermissionScope;
   readonly group: string;
   readonly groupLabel: string;
   readonly label: string;
@@ -14,42 +17,80 @@ export interface PermissionDefinition {
 
 export const PERMISSION_CATALOG = [
   {
-    code: "user:read",
-    group: "user",
-    groupLabel: "用户管理",
-    label: "查看用户",
-    description: "查看用户列表、状态与角色归属",
+    code: "member:read",
+    scope: "tenant",
+    group: "member",
+    groupLabel: "成员管理",
+    label: "查看成员",
+    description: "查看当前租户的成员列表与角色归属",
   },
   {
-    code: "user:write",
-    group: "user",
-    groupLabel: "用户管理",
-    label: "管理用户",
-    description: "创建与编辑用户、启用/禁用账号、重置密码与分配角色",
+    code: "member:write",
+    scope: "tenant",
+    group: "member",
+    groupLabel: "成员管理",
+    label: "管理成员",
+    description: "添加或移出当前租户成员并分配租户内角色",
   },
   {
     code: "role:read",
+    scope: "tenant",
     group: "role",
     groupLabel: "角色与权限",
     label: "查看角色",
-    description: "查看角色列表与系统权限目录",
+    description: "查看当前租户的角色列表与权限目录",
   },
   {
     code: "role:write",
+    scope: "tenant",
     group: "role",
     groupLabel: "角色与权限",
     label: "管理角色",
-    description: "创建、编辑、删除角色并分配权限点",
+    description: "在当前租户内创建、编辑、删除角色并分配权限点",
   },
   {
     code: "operation_log:read",
+    scope: "tenant",
     group: "operation_log",
     groupLabel: "操作日志",
     label: "查看操作日志",
-    description: "查看后台操作日志与请求详情",
+    description: "查看当前租户的后台操作日志与请求详情",
+  },
+  {
+    code: "user:read",
+    scope: "platform",
+    group: "user",
+    groupLabel: "用户管理",
+    label: "查看用户",
+    description: "查看平台全局用户列表与账号状态",
+  },
+  {
+    code: "user:write",
+    scope: "platform",
+    group: "user",
+    groupLabel: "用户管理",
+    label: "管理用户",
+    description: "创建与编辑全局用户、重置密码与全局启用/禁用账号",
+  },
+  {
+    code: "tenant:read",
+    scope: "platform",
+    group: "tenant",
+    groupLabel: "租户管理",
+    label: "查看租户",
+    description: "查看平台租户列表与成员归属",
+  },
+  {
+    code: "tenant:write",
+    scope: "platform",
+    group: "tenant",
+    groupLabel: "租户管理",
+    label: "管理租户",
+    description: "创建与编辑租户、启停租户并管理租户成员",
   },
   {
     code: "job:read",
+    scope: "platform",
     group: "job",
     groupLabel: "定时任务",
     label: "查看定时任务",
@@ -57,6 +98,7 @@ export const PERMISSION_CATALOG = [
   },
   {
     code: "job:write",
+    scope: "platform",
     group: "job",
     groupLabel: "定时任务",
     label: "管理定时任务",
@@ -68,6 +110,14 @@ export type PermissionCode = (typeof PERMISSION_CATALOG)[number]["code"];
 
 export const PERMISSION_CODE_SET: ReadonlySet<string> = new Set(
   PERMISSION_CATALOG.map((item) => item.code),
+);
+
+export const TENANT_PERMISSION_CATALOG = PERMISSION_CATALOG.filter(
+  (item) => item.scope === "tenant",
+);
+
+export const TENANT_PERMISSION_CODE_SET: ReadonlySet<string> = new Set(
+  TENANT_PERMISSION_CATALOG.map((item) => item.code),
 );
 
 export const USER_STATUSES = ["active", "disabled"] as const;
