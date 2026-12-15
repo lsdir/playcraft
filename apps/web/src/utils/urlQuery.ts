@@ -1,3 +1,18 @@
+export const TENANT_QUERY_KEY = "tenant";
+
+export function withTenantQuery(
+  path: string,
+  tenantCode: string | null | undefined,
+): string {
+  const code = tenantCode?.trim();
+  if (!code) return path;
+  const [pathname = path, rawSearch = ""] = path.split("?");
+  const params = new URLSearchParams(rawSearch);
+  params.set(TENANT_QUERY_KEY, code);
+  const qs = params.toString();
+  return qs ? `${pathname}?${qs}` : pathname;
+}
+
 export function parsePositiveInt(
   raw: string | null,
   fallback: number,
@@ -25,8 +40,13 @@ export function parseEnumParam<T extends string>(
 export function buildCleanSearchParams(
   entries: Record<string, string | number | undefined>,
   defaults: Record<string, string | number> = {},
+  current?: URLSearchParams,
 ): URLSearchParams {
   const next = new URLSearchParams();
+  const existingTenant = current?.get(TENANT_QUERY_KEY)?.trim();
+  if (existingTenant && entries[TENANT_QUERY_KEY] === undefined) {
+    next.set(TENANT_QUERY_KEY, existingTenant);
+  }
   for (const [key, value] of Object.entries(entries)) {
     if (value === undefined) continue;
     const str = String(value).trim();

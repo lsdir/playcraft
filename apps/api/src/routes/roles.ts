@@ -1,13 +1,23 @@
-import type {
-  CreateRoleRequest,
-  PaginatedResult,
-  PermissionDefinition,
-  RoleItem,
-  UpdateRoleRequest,
+import {
+  type CreateRoleRequest,
+  DEFAULT_TENANT_CODE,
+  type PaginatedResult,
+  type PermissionDefinition,
+  type RoleItem,
+  type UpdateRoleRequest,
+  isSystemAdmin,
 } from "@af/shared";
-import type { FastifyInstance } from "fastify";
-import type { AuthGuards } from "../auth/guards.ts";
+import type { FastifyInstance, FastifyRequest } from "fastify";
+import { type AuthGuards, requireTenantId } from "../auth/guards.ts";
 import type { AuthService } from "../auth/service.ts";
+
+function canManagePlatformPermissions(request: FastifyRequest): boolean {
+  return Boolean(
+    request.authUser &&
+      isSystemAdmin(request.authUser.username) &&
+      request.authUser.currentTenant?.code === DEFAULT_TENANT_CODE,
+  );
+}
 
 export interface RoleRoutesOptions {
   readonly authService: AuthService;
@@ -29,18 +39,21 @@ export function registerRoleRoutes(
   app.get(
     "/api/admin/permissions",
     { preHandler: guards.requirePermission("role:read") },
-    async (): Promise<{ permissions: PermissionDefinition[] }> => {
-      const permissions = await authService.listPermissions();
+    async (request): Promise<{ permissions: PermissionDefinition[] }> => {
+      const permissions = await authService.listPermissions(
+        canManagePlatformPermissions(request),
+      );
       return { permissions };
     },
   );
 
   app.get<{ Querystring: ListRolesQuerystring }>(
     "/api/admin/roles",
-    { preHandler: guards.requireAnyPermission(["role:read", "user:write"]) },
+    { preHandler: guards.requireAnyPermission(["role:read", "member:write"]) },
     async (request): Promise<PaginatedResult<RoleItem>> => {
+      const tenantId = requireTenantId(request);
       const { code, page, pageSize } = request.query;
-      return authService.listRoles({
+      return authService.listRoles(tenantId, {
         code,
         page: page ? Number(page) : undefined,
         pageSize: pageSize ? Number(pageSize) : undefined,
@@ -61,8 +74,11 @@ export function registerRoleRoutes(
       },
     },
     async (request, reply): Promise<{ role: RoleItem }> => {
+      const tenantId = requireTenantId(request);
       const role = await authService.createRole(
+        tenantId,
         request.body ?? ({} as CreateRoleRequest),
+        canManagePlatformPermissions(request),
       );
       return reply.status(201).send({ role });
     },
@@ -81,9 +97,12 @@ export function registerRoleRoutes(
       },
     },
     async (request): Promise<{ role: RoleItem }> => {
+      const tenantId = requireTenantId(request);
       const role = await authService.updateRole(
+        tenantId,
         request.params.id,
         request.body ?? ({} as UpdateRoleRequest),
+        canManagePlatformPermissions(request),
       );
       return { role };
     },
@@ -102,7 +121,8 @@ export function registerRoleRoutes(
       },
     },
     async (request): Promise<{ ok: true }> => {
-      await authService.deleteRole(request.params.id);
+      const tenantId = requireTenantId(request);
+      await authService.deleteRole(tenantId, request.params.id);
       return { ok: true };
     },
   );

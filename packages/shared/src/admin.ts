@@ -1,4 +1,3 @@
-import type { RoleRef } from "./auth.js";
 import type { PermissionCode, UserStatus } from "./permissions.js";
 
 export interface PageQuery {
@@ -31,9 +30,16 @@ export interface AdminUserItem {
   avatar: string;
   status: UserStatus;
   resetPassword: boolean;
-  roles: RoleRef[];
   createdAt: string;
   updatedAt: string;
+}
+
+export interface UserOptionItem {
+  id: string;
+  username: string;
+  nickName: string;
+  email: string;
+  avatar: string;
 }
 
 export interface RoleItem {
@@ -50,7 +56,6 @@ export interface CreateUserRequest {
   username: string;
   nickName?: string;
   email?: string;
-  roleIds?: string[];
 }
 
 export interface CreateUserResponse {

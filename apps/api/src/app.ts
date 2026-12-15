@@ -10,8 +10,10 @@ import { registerOperationLogHooks } from "./operation-log/plugin.ts";
 import type { OperationLogRepository } from "./operation-log/repository.ts";
 import { registerAuthRoutes } from "./routes/auth.ts";
 import { registerJobRoutes } from "./routes/jobs.ts";
+import { registerMemberRoutes } from "./routes/members.ts";
 import { registerOperationLogRoutes } from "./routes/operation-logs.ts";
 import { registerRoleRoutes } from "./routes/roles.ts";
+import { registerTenantRoutes } from "./routes/tenants.ts";
 import { registerUserRoutes } from "./routes/users.ts";
 import type { SchedulerService } from "./scheduler/service.ts";
 
@@ -30,6 +32,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   app.setErrorHandler(sendErrorHandler);
   app.decorateRequest("authUser", undefined);
   app.decorateRequest("sessionId", undefined);
+  app.decorateRequest("tenantId", undefined);
   void app.register(cookie);
   void app.register(multipart, {
     limits: {
@@ -58,7 +61,15 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       authService: options.authService,
       guards,
     });
+    registerMemberRoutes(app, {
+      authService: options.authService,
+      guards,
+    });
     registerRoleRoutes(app, {
+      authService: options.authService,
+      guards,
+    });
+    registerTenantRoutes(app, {
       authService: options.authService,
       guards,
     });

@@ -57,3 +57,10 @@ export async function changePassword(
     body: JSON.stringify(payload),
   });
 }
+
+export async function switchTenant(tenantId: string): Promise<AuthResponse> {
+  return apiRequest<AuthResponse>("/api/auth/switch-tenant", {
+    method: "POST",
+    body: JSON.stringify({ tenantId }),
+  });
+}

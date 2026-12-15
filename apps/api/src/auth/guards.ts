@@ -8,7 +8,20 @@ declare module "fastify" {
   interface FastifyRequest {
     authUser?: AuthUser;
     sessionId?: string;
+    tenantId?: string | null;
   }
+}
+
+export function requireTenantId(request: FastifyRequest): string {
+  const tenantId = request.tenantId ?? request.authUser?.tenantId ?? null;
+  if (!tenantId) {
+    throw new AppError(
+      403,
+      "NO_ACTIVE_TENANT",
+      "当前账号未加入任何可用租户，请联系管理员分配",
+    );
+  }
+  return tenantId;
 }
 
 export interface AuthGuards {
@@ -32,6 +45,7 @@ export function createAuthGuards(authService: AuthService): AuthGuards {
 
     request.authUser = resolved.user;
     request.sessionId = resolved.sessionId;
+    request.tenantId = resolved.user.tenantId;
     return resolved.user;
   }
 

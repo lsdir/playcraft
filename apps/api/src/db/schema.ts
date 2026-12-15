@@ -4,6 +4,7 @@ import type {
   OperationLogOutcome,
   ScheduleConfig,
   ScheduleType,
+  TenantStatus,
   UserStatus,
 } from "@af/shared";
 import {
@@ -15,9 +16,27 @@ import {
   primaryKey,
   text,
   timestamp,
+  uniqueIndex,
   uuid,
   varchar,
 } from "drizzle-orm/pg-core";
+
+export const tenants = pgTable("tenants", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  code: varchar("code", { length: 64 }).notNull().unique(),
+  name: varchar("name", { length: 128 }).notNull(),
+  status: varchar("status", { length: 16 })
+    .$type<TenantStatus>()
+    .notNull()
+    .default("active"),
+  description: text("description").notNull().default(""),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+});
 
 export const users = pgTable("users", {
   id: uuid("id").defaultRandom().primaryKey(),
@@ -39,17 +58,46 @@ export const users = pgTable("users", {
     .defaultNow(),
 });
 
-export const roles = pgTable("roles", {
-  id: uuid("id").defaultRandom().primaryKey(),
-  code: varchar("code", { length: 64 }).notNull().unique(),
-  description: text("description").notNull().default(""),
-  createdAt: timestamp("created_at", { withTimezone: true })
-    .notNull()
-    .defaultNow(),
-  updatedAt: timestamp("updated_at", { withTimezone: true })
-    .notNull()
-    .defaultNow(),
-});
+export const tenantMembers = pgTable(
+  "tenant_members",
+  {
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.tenantId, table.userId] }),
+    index("tenant_members_user_id_idx").on(table.userId),
+  ],
+);
+
+export const roles = pgTable(
+  "roles",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    code: varchar("code", { length: 64 }).notNull(),
+    description: text("description").notNull().default(""),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("roles_tenant_id_code_unique").on(table.tenantId, table.code),
+    index("roles_tenant_id_idx").on(table.tenantId),
+  ],
+);
 
 export const permissions = pgTable("permissions", {
   code: varchar("code", { length: 64 }).primaryKey(),
@@ -89,6 +137,9 @@ export const sessions = pgTable(
     userId: uuid("user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
+    tenantId: uuid("tenant_id").references(() => tenants.id, {
+      onDelete: "set null",
+    }),
     tokenHash: varchar("token_hash", { length: 64 }).notNull().unique(),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
     createdAt: timestamp("created_at", { withTimezone: true })
@@ -97,6 +148,7 @@ export const sessions = pgTable(
   },
   (table) => [
     index("sessions_user_id_idx").on(table.userId),
+    index("sessions_tenant_id_idx").on(table.tenantId),
     index("sessions_expires_at_idx").on(table.expiresAt),
   ],
 );
@@ -105,6 +157,9 @@ export const operationLogs = pgTable(
   "operation_logs",
   {
     id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id").references(() => tenants.id, {
+      onDelete: "set null",
+    }),
     action: varchar("action", { length: 64 }).notNull(),
     userId: uuid("user_id"),
     username: varchar("username", { length: 64 }).notNull().default(""),
@@ -125,6 +180,10 @@ export const operationLogs = pgTable(
       .defaultNow(),
   },
   (table) => [
+    index("operation_logs_tenant_id_created_at_idx").on(
+      table.tenantId,
+      table.createdAt,
+    ),
     index("operation_logs_created_at_idx").on(table.createdAt),
     index("operation_logs_action_idx").on(table.action),
     index("operation_logs_username_idx").on(table.username),

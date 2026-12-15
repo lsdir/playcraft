@@ -83,10 +83,14 @@ export function RolesPage() {
     page?: number;
     pageSize?: number;
   }) => {
-    const next = buildCleanSearchParams(patch, {
-      page: DEFAULT_PAGE,
-      pageSize: DEFAULT_PAGE_SIZE,
-    });
+    const next = buildCleanSearchParams(
+      patch,
+      {
+        page: DEFAULT_PAGE,
+        pageSize: DEFAULT_PAGE_SIZE,
+      },
+      searchParams,
+    );
     setSearchParams(next, { replace: true });
   };
 
@@ -106,14 +110,14 @@ export function RolesPage() {
     const map = new Map<string, LocalizedPermissionGroup>();
 
     for (const item of items) {
-      const groupKey = `perm.group.${item.group}` as MessageKey;
-      const labelKey = `perm.${item.code}.label` as MessageKey;
-      const descKey = `perm.${item.code}.desc` as MessageKey;
+      const groupKey: MessageKey = `perm.group.${item.group}` as MessageKey;
+      const labelKey: MessageKey = `perm.${item.code}.label`;
+      const descKey: MessageKey = `perm.${item.code}.desc`;
 
       const localizedItem = {
         code: item.code,
-        label: t(labelKey) ?? item.label,
-        description: t(descKey) ?? item.description,
+        label: t(labelKey),
+        description: t(descKey),
       };
 
       const existing = map.get(item.group);
@@ -133,10 +137,7 @@ export function RolesPage() {
   const permissionLabelMap = useMemo(() => {
     const items = permissionsQuery.data ?? [...PERMISSION_CATALOG];
     return new Map(
-      items.map((item) => [
-        item.code,
-        t(`perm.${item.code}.label` as MessageKey) ?? item.label,
-      ]),
+      items.map((item) => [item.code, t(`perm.${item.code}.label`)]),
     );
   }, [permissionsQuery.data, t]);
 

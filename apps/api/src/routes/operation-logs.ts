@@ -1,11 +1,13 @@
 import {
+  DEFAULT_TENANT_CODE,
   OPERATION_LOG_OUTCOMES,
   type OperationLogItem,
   type OperationLogOutcome,
   type PaginatedResult,
+  isSystemAdmin,
 } from "@af/shared";
 import type { FastifyInstance } from "fastify";
-import type { AuthGuards } from "../auth/guards.ts";
+import { type AuthGuards, requireTenantId } from "../auth/guards.ts";
 import {
   normalizePage,
   normalizePageSize,
@@ -39,10 +41,18 @@ export function registerOperationLogRoutes(
     "/api/admin/operation-logs",
     { preHandler: guards.requirePermission("operation_log:read") },
     async (request): Promise<PaginatedResult<OperationLogItem>> => {
+      const tenantId = requireTenantId(request);
       const { action, username, outcome, from, to, page, pageSize } =
         request.query;
+      const includeNullTenant = Boolean(
+        request.authUser &&
+          isSystemAdmin(request.authUser.username) &&
+          request.authUser.currentTenant?.code === DEFAULT_TENANT_CODE,
+      );
 
       return operationLogRepository.list({
+        tenantId,
+        includeNullTenant,
         page: normalizePage(page),
         pageSize: normalizePageSize(pageSize),
         action: normalizeSearchTerm(action),

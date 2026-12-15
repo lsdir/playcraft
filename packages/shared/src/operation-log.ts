@@ -7,12 +7,19 @@ export const OPERATION_LOG_ACTIONS = [
   "auth.login",
   "auth.logout",
   "auth.change_password",
+  "auth.switch_tenant",
   "profile.update",
   "profile.upload_avatar",
+  "tenant.create",
+  "tenant.update",
+  "tenant.add_member",
+  "tenant.remove_member",
   "user.create",
   "user.update",
   "user.reset_password",
-  "user.assign_roles",
+  "member.add",
+  "member.assign_roles",
+  "member.remove",
   "role.create",
   "role.update",
   "role.delete",
@@ -24,6 +31,7 @@ export type OperationLogAction = (typeof OPERATION_LOG_ACTIONS)[number];
 
 export interface OperationLogItem {
   id: string;
+  tenantId: string | null;
   action: string;
   userId: string | null;
   username: string;

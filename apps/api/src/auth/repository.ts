@@ -1,10 +1,17 @@
-import type {
-  AdminUserItem,
-  PaginatedResult,
-  PermissionCode,
-  RoleItem,
-  RoleRef,
-  UserStatus,
+import {
+  type AdminUserItem,
+  DEFAULT_TENANT_CODE,
+  type PaginatedResult,
+  type PermissionCode,
+  type RoleItem,
+  type RoleRef,
+  SYSTEM_ADMIN_USERNAME,
+  type TenantItem,
+  type TenantMemberItem,
+  type TenantRef,
+  type TenantStatus,
+  type UserOptionItem,
+  type UserStatus,
 } from "@af/shared";
 import {
   type SQL,
@@ -16,6 +23,7 @@ import {
   inArray,
   lte,
   ne,
+  or,
 } from "drizzle-orm";
 import type { Database } from "../db/client.ts";
 import { escapeLike } from "../db/query.ts";
@@ -24,6 +32,8 @@ import {
   rolePermissions,
   roles,
   sessions,
+  tenantMembers,
+  tenants,
   userRoles,
   users,
 } from "../db/schema.ts";
@@ -31,6 +41,16 @@ import {
 export interface PermissionRecord {
   code: PermissionCode;
   description: string;
+}
+
+export interface TenantRecord {
+  id: string;
+  code: string;
+  name: string;
+  status: TenantStatus;
+  description: string;
+  createdAt: Date;
+  updatedAt: Date;
 }
 
 export interface UserRecord {
@@ -49,6 +69,7 @@ export interface UserRecord {
 export interface SessionRecord {
   id: string;
   userId: string;
+  tenantId: string | null;
   tokenHash: string;
   expiresAt: Date;
   createdAt: Date;
@@ -62,7 +83,6 @@ export interface CreateUserRecordInput {
   passwordHash: string;
   status: UserStatus;
   resetPassword: boolean;
-  roleIds: string[];
 }
 
 export interface UserListFilter {
@@ -74,19 +94,75 @@ export interface UserListFilter {
   readonly excludeUsername?: string;
 }
 
+export interface MemberListFilter {
+  readonly tenantId: string;
+  readonly page: number;
+  readonly pageSize: number;
+  readonly username?: string;
+  readonly nickName?: string;
+  readonly status?: UserStatus;
+  readonly excludeUsername?: string;
+}
+
 export interface RoleListFilter {
+  readonly tenantId: string;
   readonly page: number;
   readonly pageSize: number;
   readonly code?: string;
+}
+
+export interface TenantListFilter {
+  readonly page: number;
+  readonly pageSize: number;
+  readonly code?: string;
+  readonly name?: string;
+  readonly status?: TenantStatus;
 }
 
 export interface AuthRepository {
   upsertPermissions(items: readonly PermissionRecord[]): Promise<void>;
   listPermissions(): Promise<PermissionRecord[]>;
 
+  ensureDefaultTenant(): Promise<TenantRecord>;
+  findTenantById(id: string): Promise<TenantRecord | null>;
+  findTenantByCode(code: string): Promise<TenantRecord | null>;
+  listActiveTenants(): Promise<TenantRef[]>;
+  listTenants(filter: TenantListFilter): Promise<PaginatedResult<TenantItem>>;
+  createTenant(input: {
+    code: string;
+    name: string;
+    description: string;
+  }): Promise<TenantItem>;
+  updateTenant(
+    id: string,
+    patch: {
+      name?: string;
+      description?: string;
+      status?: TenantStatus;
+    },
+  ): Promise<TenantItem | null>;
+
+  addTenantMember(tenantId: string, userId: string): Promise<void>;
+  removeTenantMember(tenantId: string, userId: string): Promise<boolean>;
+  isTenantMember(tenantId: string, userId: string): Promise<boolean>;
+  listUserActiveTenants(userId: string): Promise<TenantRef[]>;
+  listTenantMembers(tenantId: string): Promise<TenantMemberItem[]>;
+  listTenantMembersPage(
+    filter: MemberListFilter,
+  ): Promise<PaginatedResult<TenantMemberItem>>;
+  findTenantMemberByUserId(
+    tenantId: string,
+    userId: string,
+  ): Promise<TenantMemberItem | null>;
+
   findUserById(id: string): Promise<UserRecord | null>;
   findAdminUserById(id: string): Promise<AdminUserItem | null>;
   findUserByUsername(username: string): Promise<UserRecord | null>;
+  listUserOptions(
+    query?: string,
+    excludeUsername?: string,
+    limit?: number,
+  ): Promise<UserOptionItem[]>;
   createUser(input: CreateUserRecordInput): Promise<UserRecord>;
   updateUser(
     id: string,
@@ -102,8 +178,15 @@ export interface AuthRepository {
     passwordHash: string,
     resetPassword: boolean,
   ): Promise<void>;
-  setUserRoles(userId: string, roleIds: string[]): Promise<void>;
-  getUserRolesAndPermissions(userId: string): Promise<{
+  setUserRoles(
+    userId: string,
+    tenantId: string,
+    roleIds: string[],
+  ): Promise<void>;
+  getUserRolesAndPermissions(
+    userId: string,
+    tenantId: string | null,
+  ): Promise<{
     roles: RoleRef[];
     permissions: PermissionCode[];
   }>;
@@ -113,8 +196,13 @@ export interface AuthRepository {
     userId: string,
     tokenHash: string,
     expiresAt: Date,
+    tenantId: string | null,
   ): Promise<SessionRecord>;
   findSessionByTokenHash(tokenHash: string): Promise<SessionRecord | null>;
+  updateSessionTenant(
+    sessionId: string,
+    tenantId: string | null,
+  ): Promise<void>;
   deleteSessionById(sessionId: string): Promise<void>;
   deleteUserSessions(userId: string): Promise<void>;
   deleteUserSessionsExcept(
@@ -123,16 +211,21 @@ export interface AuthRepository {
   ): Promise<void>;
   deleteExpiredSessions(now?: Date): Promise<number>;
 
-  findRolesByIds(ids: string[]): Promise<RoleRef[]>;
-  findRoleByCode(code: string): Promise<{ id: string; code: string } | null>;
-  findRoleById(id: string): Promise<RoleItem | null>;
+  findRolesByIds(tenantId: string, ids: string[]): Promise<RoleRef[]>;
+  findRoleByCode(
+    tenantId: string,
+    code: string,
+  ): Promise<{ id: string; code: string } | null>;
+  findRoleById(tenantId: string, id: string): Promise<RoleItem | null>;
   listRoles(filter: RoleListFilter): Promise<PaginatedResult<RoleItem>>;
   createRole(input: {
+    tenantId: string;
     code: string;
     description: string;
     permissions: PermissionCode[];
   }): Promise<RoleItem>;
   updateRole(
+    tenantId: string,
     id: string,
     patch: {
       code?: string;
@@ -140,7 +233,7 @@ export interface AuthRepository {
       permissions?: PermissionCode[];
     },
   ): Promise<RoleItem | null>;
-  deleteRole(id: string): Promise<boolean>;
+  deleteRole(tenantId: string, id: string): Promise<boolean>;
 }
 
 export class PgAuthRepository implements AuthRepository {
@@ -178,6 +271,378 @@ export class PgAuthRepository implements AuthRepository {
     }));
   }
 
+  async ensureDefaultTenant(): Promise<TenantRecord> {
+    await this.#db
+      .insert(tenants)
+      .values({
+        code: DEFAULT_TENANT_CODE,
+        name: "默认租户",
+        status: "active",
+        description: "系统默认租户",
+      })
+      .onConflictDoNothing({ target: tenants.code });
+
+    const found = await this.findTenantByCode(DEFAULT_TENANT_CODE);
+    if (!found) {
+      throw new Error("Failed to ensure default tenant");
+    }
+    return found;
+  }
+
+  async findTenantById(id: string): Promise<TenantRecord | null> {
+    const rows = await this.#db
+      .select()
+      .from(tenants)
+      .where(eq(tenants.id, id))
+      .limit(1);
+    return rows[0] ?? null;
+  }
+
+  async findTenantByCode(code: string): Promise<TenantRecord | null> {
+    const rows = await this.#db
+      .select()
+      .from(tenants)
+      .where(eq(tenants.code, code))
+      .limit(1);
+    return rows[0] ?? null;
+  }
+
+  async listActiveTenants(): Promise<TenantRef[]> {
+    const rows = await this.#db
+      .select({
+        id: tenants.id,
+        code: tenants.code,
+        name: tenants.name,
+        status: tenants.status,
+      })
+      .from(tenants)
+      .where(eq(tenants.status, "active"))
+      .orderBy(asc(tenants.createdAt), asc(tenants.id));
+    return rows;
+  }
+
+  async listTenants(
+    filter: TenantListFilter,
+  ): Promise<PaginatedResult<TenantItem>> {
+    const conditions: SQL[] = [];
+    if (filter.code) {
+      conditions.push(ilike(tenants.code, `%${escapeLike(filter.code)}%`));
+    }
+    if (filter.name) {
+      conditions.push(ilike(tenants.name, `%${escapeLike(filter.name)}%`));
+    }
+    if (filter.status) {
+      conditions.push(eq(tenants.status, filter.status));
+    }
+
+    const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
+    const offset = (filter.page - 1) * filter.pageSize;
+
+    const [countRows, pageTenants] = await Promise.all([
+      this.#db.select({ total: count() }).from(tenants).where(whereClause),
+      this.#db
+        .select()
+        .from(tenants)
+        .where(whereClause)
+        .orderBy(asc(tenants.createdAt), asc(tenants.id))
+        .limit(filter.pageSize)
+        .offset(offset),
+    ]);
+
+    const total = Number(countRows[0]?.total ?? 0);
+    if (pageTenants.length === 0) {
+      return {
+        items: [],
+        total,
+        page: filter.page,
+        pageSize: filter.pageSize,
+      };
+    }
+
+    const tenantIds = pageTenants.map((t) => t.id);
+    const memberLinks = await this.#db
+      .select({ tenantId: tenantMembers.tenantId })
+      .from(tenantMembers)
+      .innerJoin(users, eq(tenantMembers.userId, users.id))
+      .where(
+        and(
+          inArray(tenantMembers.tenantId, tenantIds),
+          ne(users.username, SYSTEM_ADMIN_USERNAME),
+        ),
+      );
+
+    const countByTenant = new Map<string, number>();
+    for (const link of memberLinks) {
+      countByTenant.set(
+        link.tenantId,
+        (countByTenant.get(link.tenantId) ?? 0) + 1,
+      );
+    }
+
+    return {
+      items: pageTenants.map((tenant) =>
+        toTenantItem(tenant, countByTenant.get(tenant.id) ?? 0),
+      ),
+      total,
+      page: filter.page,
+      pageSize: filter.pageSize,
+    };
+  }
+
+  async createTenant(input: {
+    code: string;
+    name: string;
+    description: string;
+  }): Promise<TenantItem> {
+    const inserted = await this.#db
+      .insert(tenants)
+      .values({
+        code: input.code,
+        name: input.name,
+        description: input.description,
+        status: "active",
+      })
+      .returning();
+    const created = inserted[0];
+    if (!created) {
+      throw new Error("Failed to insert tenant");
+    }
+    return toTenantItem(created, 0);
+  }
+
+  async updateTenant(
+    id: string,
+    patch: {
+      name?: string;
+      description?: string;
+      status?: TenantStatus;
+    },
+  ): Promise<TenantItem | null> {
+    const updates: Partial<typeof tenants.$inferInsert> = {
+      updatedAt: new Date(),
+    };
+    if (patch.name !== undefined) updates.name = patch.name;
+    if (patch.description !== undefined)
+      updates.description = patch.description;
+    if (patch.status !== undefined) updates.status = patch.status;
+
+    const updated = await this.#db
+      .update(tenants)
+      .set(updates)
+      .where(eq(tenants.id, id))
+      .returning();
+    const row = updated[0];
+    if (!row) return null;
+
+    if (patch.status === "disabled") {
+      await this.#db
+        .update(sessions)
+        .set({ tenantId: null })
+        .where(eq(sessions.tenantId, id));
+    }
+
+    const countRows = await this.#db
+      .select({ total: count() })
+      .from(tenantMembers)
+      .innerJoin(users, eq(tenantMembers.userId, users.id))
+      .where(
+        and(
+          eq(tenantMembers.tenantId, id),
+          ne(users.username, SYSTEM_ADMIN_USERNAME),
+        ),
+      );
+    return toTenantItem(row, Number(countRows[0]?.total ?? 0));
+  }
+
+  async addTenantMember(tenantId: string, userId: string): Promise<void> {
+    await this.#db
+      .insert(tenantMembers)
+      .values({ tenantId, userId })
+      .onConflictDoNothing({
+        target: [tenantMembers.tenantId, tenantMembers.userId],
+      });
+  }
+
+  async removeTenantMember(tenantId: string, userId: string): Promise<boolean> {
+    return this.#db.transaction(async (tx) => {
+      const deleted = await tx
+        .delete(tenantMembers)
+        .where(
+          and(
+            eq(tenantMembers.tenantId, tenantId),
+            eq(tenantMembers.userId, userId),
+          ),
+        )
+        .returning({ userId: tenantMembers.userId });
+
+      if (deleted.length === 0) {
+        return false;
+      }
+
+      const tenantRoleRows = await tx
+        .select({ id: roles.id })
+        .from(roles)
+        .where(eq(roles.tenantId, tenantId));
+      const tenantRoleIds = tenantRoleRows.map((r) => r.id);
+      if (tenantRoleIds.length > 0) {
+        await tx
+          .delete(userRoles)
+          .where(
+            and(
+              eq(userRoles.userId, userId),
+              inArray(userRoles.roleId, tenantRoleIds),
+            ),
+          );
+      }
+
+      await tx
+        .update(sessions)
+        .set({ tenantId: null })
+        .where(
+          and(eq(sessions.userId, userId), eq(sessions.tenantId, tenantId)),
+        );
+
+      return true;
+    });
+  }
+
+  async isTenantMember(tenantId: string, userId: string): Promise<boolean> {
+    const rows = await this.#db
+      .select({ userId: tenantMembers.userId })
+      .from(tenantMembers)
+      .where(
+        and(
+          eq(tenantMembers.tenantId, tenantId),
+          eq(tenantMembers.userId, userId),
+        ),
+      )
+      .limit(1);
+    return rows.length > 0;
+  }
+
+  async listUserActiveTenants(userId: string): Promise<TenantRef[]> {
+    return this.#db
+      .select({
+        id: tenants.id,
+        code: tenants.code,
+        name: tenants.name,
+        status: tenants.status,
+      })
+      .from(tenantMembers)
+      .innerJoin(tenants, eq(tenantMembers.tenantId, tenants.id))
+      .where(
+        and(eq(tenantMembers.userId, userId), eq(tenants.status, "active")),
+      )
+      .orderBy(asc(tenants.createdAt), asc(tenants.id));
+  }
+
+  async listTenantMembers(tenantId: string): Promise<TenantMemberItem[]> {
+    const rows = await this.#db
+      .select(TENANT_MEMBER_COLUMNS)
+      .from(tenantMembers)
+      .innerJoin(users, eq(tenantMembers.userId, users.id))
+      .where(eq(tenantMembers.tenantId, tenantId))
+      .orderBy(asc(tenantMembers.createdAt), asc(users.username));
+
+    const rolesByUser = await this.#loadRolesByUsers(
+      tenantId,
+      rows.map((r) => r.userId),
+    );
+
+    return rows.map((row) =>
+      toTenantMemberItem(row, rolesByUser.get(row.userId) ?? []),
+    );
+  }
+
+  async listTenantMembersPage(
+    filter: MemberListFilter,
+  ): Promise<PaginatedResult<TenantMemberItem>> {
+    const conditions: SQL[] = [eq(tenantMembers.tenantId, filter.tenantId)];
+    if (filter.excludeUsername) {
+      conditions.push(ne(users.username, filter.excludeUsername));
+    }
+    if (filter.username) {
+      conditions.push(
+        ilike(users.username, `%${escapeLike(filter.username)}%`),
+      );
+    }
+    if (filter.nickName) {
+      conditions.push(
+        ilike(users.nickName, `%${escapeLike(filter.nickName)}%`),
+      );
+    }
+    if (filter.status) {
+      conditions.push(eq(users.status, filter.status));
+    }
+
+    const whereClause = and(...conditions);
+    const offset = (filter.page - 1) * filter.pageSize;
+
+    const [countRows, pageRows] = await Promise.all([
+      this.#db
+        .select({ total: count() })
+        .from(tenantMembers)
+        .innerJoin(users, eq(tenantMembers.userId, users.id))
+        .where(whereClause),
+      this.#db
+        .select(TENANT_MEMBER_COLUMNS)
+        .from(tenantMembers)
+        .innerJoin(users, eq(tenantMembers.userId, users.id))
+        .where(whereClause)
+        .orderBy(asc(tenantMembers.createdAt), asc(users.username))
+        .limit(filter.pageSize)
+        .offset(offset),
+    ]);
+
+    const total = Number(countRows[0]?.total ?? 0);
+    if (pageRows.length === 0) {
+      return {
+        items: [],
+        total,
+        page: filter.page,
+        pageSize: filter.pageSize,
+      };
+    }
+
+    const rolesByUser = await this.#loadRolesByUsers(
+      filter.tenantId,
+      pageRows.map((r) => r.userId),
+    );
+
+    return {
+      items: pageRows.map((row) =>
+        toTenantMemberItem(row, rolesByUser.get(row.userId) ?? []),
+      ),
+      total,
+      page: filter.page,
+      pageSize: filter.pageSize,
+    };
+  }
+
+  async findTenantMemberByUserId(
+    tenantId: string,
+    userId: string,
+  ): Promise<TenantMemberItem | null> {
+    const rows = await this.#db
+      .select(TENANT_MEMBER_COLUMNS)
+      .from(tenantMembers)
+      .innerJoin(users, eq(tenantMembers.userId, users.id))
+      .where(
+        and(
+          eq(tenantMembers.tenantId, tenantId),
+          eq(tenantMembers.userId, userId),
+        ),
+      )
+      .limit(1);
+    const row = rows[0];
+    if (!row) return null;
+    const { roles: assignedRoles } = await this.getUserRolesAndPermissions(
+      userId,
+      tenantId,
+    );
+    return toTenantMemberItem(row, assignedRoles);
+  }
+
   async findUserById(id: string): Promise<UserRecord | null> {
     const rows = await this.#db
       .select()
@@ -190,8 +655,7 @@ export class PgAuthRepository implements AuthRepository {
   async findAdminUserById(id: string): Promise<AdminUserItem | null> {
     const user = await this.findUserById(id);
     if (!user) return null;
-    const { roles: assignedRoles } = await this.getUserRolesAndPermissions(id);
-    return toAdminUserItem(user, assignedRoles);
+    return toAdminUserItem(user);
   }
 
   async findUserByUsername(username: string): Promise<UserRecord | null> {
@@ -203,37 +667,65 @@ export class PgAuthRepository implements AuthRepository {
     return rows[0] ?? null;
   }
 
+  async listUserOptions(
+    query?: string,
+    excludeUsername?: string,
+    limit = 50,
+  ): Promise<UserOptionItem[]> {
+    const conditions: SQL[] = [eq(users.status, "active")];
+    if (excludeUsername) {
+      conditions.push(ne(users.username, excludeUsername));
+    }
+    const term = query?.trim();
+    if (term) {
+      const pattern = `%${escapeLike(term)}%`;
+      const match = or(
+        ilike(users.username, pattern),
+        ilike(users.nickName, pattern),
+      );
+      if (match) conditions.push(match);
+    }
+    const rows = await this.#db
+      .select({
+        id: users.id,
+        username: users.username,
+        nickName: users.nickName,
+        email: users.email,
+        avatar: users.avatar,
+      })
+      .from(users)
+      .where(and(...conditions))
+      .orderBy(asc(users.username))
+      .limit(limit);
+
+    return rows.map((row) => ({
+      id: row.id,
+      username: row.username,
+      nickName: row.nickName,
+      email: row.email,
+      avatar: row.avatar ? `/api/files/${row.avatar}` : "",
+    }));
+  }
+
   async createUser(input: CreateUserRecordInput): Promise<UserRecord> {
-    return this.#db.transaction(async (tx) => {
-      const inserted = await tx
-        .insert(users)
-        .values({
-          username: input.username,
-          nickName: input.nickName,
-          email: input.email,
-          avatar: input.avatar,
-          passwordHash: input.passwordHash,
-          status: input.status,
-          resetPassword: input.resetPassword,
-        })
-        .returning();
+    const inserted = await this.#db
+      .insert(users)
+      .values({
+        username: input.username,
+        nickName: input.nickName,
+        email: input.email,
+        avatar: input.avatar,
+        passwordHash: input.passwordHash,
+        status: input.status,
+        resetPassword: input.resetPassword,
+      })
+      .returning();
 
-      const created = inserted[0];
-      if (!created) {
-        throw new Error("Failed to insert user");
-      }
-
-      if (input.roleIds.length > 0) {
-        await tx.insert(userRoles).values(
-          input.roleIds.map((roleId) => ({
-            userId: created.id,
-            roleId,
-          })),
-        );
-      }
-
-      return created;
-    });
+    const created = inserted[0];
+    if (!created) {
+      throw new Error("Failed to insert user");
+    }
+    return created;
   }
 
   async updateUser(
@@ -284,9 +776,27 @@ export class PgAuthRepository implements AuthRepository {
       .where(eq(users.id, id));
   }
 
-  async setUserRoles(userId: string, roleIds: string[]): Promise<void> {
+  async setUserRoles(
+    userId: string,
+    tenantId: string,
+    roleIds: string[],
+  ): Promise<void> {
     await this.#db.transaction(async (tx) => {
-      await tx.delete(userRoles).where(eq(userRoles.userId, userId));
+      const tenantRoleRows = await tx
+        .select({ id: roles.id })
+        .from(roles)
+        .where(eq(roles.tenantId, tenantId));
+      const tenantRoleIds = tenantRoleRows.map((r) => r.id);
+      if (tenantRoleIds.length > 0) {
+        await tx
+          .delete(userRoles)
+          .where(
+            and(
+              eq(userRoles.userId, userId),
+              inArray(userRoles.roleId, tenantRoleIds),
+            ),
+          );
+      }
       if (roleIds.length > 0) {
         await tx.insert(userRoles).values(
           roleIds.map((roleId) => ({
@@ -302,15 +812,22 @@ export class PgAuthRepository implements AuthRepository {
     });
   }
 
-  async getUserRolesAndPermissions(userId: string): Promise<{
+  async getUserRolesAndPermissions(
+    userId: string,
+    tenantId: string | null,
+  ): Promise<{
     roles: RoleRef[];
     permissions: PermissionCode[];
   }> {
+    if (!tenantId) {
+      return { roles: [], permissions: [] };
+    }
+
     const assignedRoles = await this.#db
       .select({ id: roles.id, code: roles.code })
       .from(userRoles)
       .innerJoin(roles, eq(userRoles.roleId, roles.id))
-      .where(eq(userRoles.userId, userId))
+      .where(and(eq(userRoles.userId, userId), eq(roles.tenantId, tenantId)))
       .orderBy(asc(roles.code));
 
     if (assignedRoles.length === 0) {
@@ -369,16 +886,21 @@ export class PgAuthRepository implements AuthRepository {
     ]);
 
     const total = Number(countRows[0]?.total ?? 0);
-    if (pageUsers.length === 0) {
-      return {
-        items: [],
-        total,
-        page: filter.page,
-        pageSize: filter.pageSize,
-      };
-    }
+    return {
+      items: pageUsers.map(toAdminUserItem),
+      total,
+      page: filter.page,
+      pageSize: filter.pageSize,
+    };
+  }
 
-    const userIds = pageUsers.map((user) => user.id);
+  async #loadRolesByUsers(
+    tenantId: string,
+    userIds: string[],
+  ): Promise<Map<string, RoleRef[]>> {
+    const rolesByUser = new Map<string, RoleRef[]>();
+    if (userIds.length === 0) return rolesByUser;
+
     const roleLinks = await this.#db
       .select({
         userId: userRoles.userId,
@@ -387,34 +909,28 @@ export class PgAuthRepository implements AuthRepository {
       })
       .from(userRoles)
       .innerJoin(roles, eq(userRoles.roleId, roles.id))
-      .where(inArray(userRoles.userId, userIds))
+      .where(
+        and(inArray(userRoles.userId, userIds), eq(roles.tenantId, tenantId)),
+      )
       .orderBy(asc(roles.code));
 
-    const rolesByUser = new Map<string, RoleRef[]>();
     for (const link of roleLinks) {
       const list = rolesByUser.get(link.userId) ?? [];
       list.push({ id: link.roleId, code: link.roleCode });
       rolesByUser.set(link.userId, list);
     }
-
-    return {
-      items: pageUsers.map((user) =>
-        toAdminUserItem(user, rolesByUser.get(user.id) ?? []),
-      ),
-      total,
-      page: filter.page,
-      pageSize: filter.pageSize,
-    };
+    return rolesByUser;
   }
 
   async createSession(
     userId: string,
     tokenHash: string,
     expiresAt: Date,
+    tenantId: string | null,
   ): Promise<SessionRecord> {
     const inserted = await this.#db
       .insert(sessions)
-      .values({ userId, tokenHash, expiresAt })
+      .values({ userId, tenantId, tokenHash, expiresAt })
       .returning();
 
     const created = inserted[0];
@@ -433,6 +949,16 @@ export class PgAuthRepository implements AuthRepository {
       .where(eq(sessions.tokenHash, tokenHash))
       .limit(1);
     return rows[0] ?? null;
+  }
+
+  async updateSessionTenant(
+    sessionId: string,
+    tenantId: string | null,
+  ): Promise<void> {
+    await this.#db
+      .update(sessions)
+      .set({ tenantId })
+      .where(eq(sessions.id, sessionId));
   }
 
   async deleteSessionById(sessionId: string): Promise<void> {
@@ -460,30 +986,31 @@ export class PgAuthRepository implements AuthRepository {
     return deleted.length;
   }
 
-  async findRolesByIds(ids: string[]): Promise<RoleRef[]> {
+  async findRolesByIds(tenantId: string, ids: string[]): Promise<RoleRef[]> {
     if (ids.length === 0) return [];
     return this.#db
       .select({ id: roles.id, code: roles.code })
       .from(roles)
-      .where(inArray(roles.id, ids));
+      .where(and(eq(roles.tenantId, tenantId), inArray(roles.id, ids)));
   }
 
   async findRoleByCode(
+    tenantId: string,
     code: string,
   ): Promise<{ id: string; code: string } | null> {
     const rows = await this.#db
       .select({ id: roles.id, code: roles.code })
       .from(roles)
-      .where(eq(roles.code, code))
+      .where(and(eq(roles.tenantId, tenantId), eq(roles.code, code)))
       .limit(1);
     return rows[0] ?? null;
   }
 
-  async findRoleById(id: string): Promise<RoleItem | null> {
+  async findRoleById(tenantId: string, id: string): Promise<RoleItem | null> {
     const rows = await this.#db
       .select()
       .from(roles)
-      .where(eq(roles.id, id))
+      .where(and(eq(roles.tenantId, tenantId), eq(roles.id, id)))
       .limit(1);
     const role = rows[0];
     if (!role) return null;
@@ -513,9 +1040,11 @@ export class PgAuthRepository implements AuthRepository {
   }
 
   async listRoles(filter: RoleListFilter): Promise<PaginatedResult<RoleItem>> {
-    const whereClause = filter.code
-      ? ilike(roles.code, `%${escapeLike(filter.code)}%`)
-      : undefined;
+    const conditions: SQL[] = [eq(roles.tenantId, filter.tenantId)];
+    if (filter.code) {
+      conditions.push(ilike(roles.code, `%${escapeLike(filter.code)}%`));
+    }
+    const whereClause = and(...conditions);
     const offset = (filter.page - 1) * filter.pageSize;
 
     const [countRows, pageRoles] = await Promise.all([
@@ -580,6 +1109,7 @@ export class PgAuthRepository implements AuthRepository {
   }
 
   async createRole(input: {
+    tenantId: string;
     code: string;
     description: string;
     permissions: PermissionCode[];
@@ -588,6 +1118,7 @@ export class PgAuthRepository implements AuthRepository {
       const inserted = await tx
         .insert(roles)
         .values({
+          tenantId: input.tenantId,
           code: input.code,
           description: input.description,
         })
@@ -610,7 +1141,7 @@ export class PgAuthRepository implements AuthRepository {
       return created.id;
     });
 
-    const role = await this.findRoleById(createdId);
+    const role = await this.findRoleById(input.tenantId, createdId);
     if (!role) {
       throw new Error("Created role not found");
     }
@@ -618,6 +1149,7 @@ export class PgAuthRepository implements AuthRepository {
   }
 
   async updateRole(
+    tenantId: string,
     id: string,
     patch: {
       code?: string;
@@ -639,7 +1171,7 @@ export class PgAuthRepository implements AuthRepository {
       const rows = await tx
         .update(roles)
         .set(updates)
-        .where(eq(roles.id, id))
+        .where(and(eq(roles.tenantId, tenantId), eq(roles.id, id)))
         .returning();
 
       if (rows.length === 0) {
@@ -662,22 +1194,68 @@ export class PgAuthRepository implements AuthRepository {
     });
 
     if (!updated) return null;
-    return this.findRoleById(id);
+    return this.findRoleById(tenantId, id);
   }
 
-  async deleteRole(id: string): Promise<boolean> {
+  async deleteRole(tenantId: string, id: string): Promise<boolean> {
     const deleted = await this.#db
       .delete(roles)
-      .where(eq(roles.id, id))
+      .where(and(eq(roles.tenantId, tenantId), eq(roles.id, id)))
       .returning({ id: roles.id });
     return deleted.length > 0;
   }
 }
 
-function toAdminUserItem(
-  user: UserRecord,
+const TENANT_MEMBER_COLUMNS = {
+  userId: users.id,
+  username: users.username,
+  nickName: users.nickName,
+  email: users.email,
+  avatar: users.avatar,
+  status: users.status,
+  joinedAt: tenantMembers.createdAt,
+};
+
+interface TenantMemberRow {
+  userId: string;
+  username: string;
+  nickName: string;
+  email: string;
+  avatar: string;
+  status: UserStatus;
+  joinedAt: Date;
+}
+
+function toTenantMemberItem(
+  row: TenantMemberRow,
   assignedRoles: RoleRef[],
-): AdminUserItem {
+): TenantMemberItem {
+  return {
+    userId: row.userId,
+    username: row.username,
+    nickName: row.nickName,
+    email: row.email,
+    avatar: row.avatar ? `/api/files/${row.avatar}` : "",
+    status: row.status,
+    roles: assignedRoles,
+    joinedAt: row.joinedAt.toISOString(),
+  };
+}
+
+function toTenantItem(tenant: TenantRecord, memberCount: number): TenantItem {
+  return {
+    id: tenant.id,
+    code: tenant.code,
+    name: tenant.name,
+    status: tenant.status,
+    description: tenant.description,
+    memberCount,
+    createdAt: tenant.createdAt.toISOString(),
+    updatedAt: tenant.updatedAt.toISOString(),
+  };
+}
+
+function toAdminUserItem(user: UserRecord): AdminUserItem {
   return {
     id: user.id,
     username: user.username,
@@ -686,7 +1264,6 @@ function toAdminUserItem(
     avatar: user.avatar ? `/api/files/${user.avatar}` : "",
     status: user.status,
     resetPassword: user.resetPassword,
-    roles: [...assignedRoles].sort((a, b) => a.code.localeCompare(b.code)),
     createdAt: user.createdAt.toISOString(),
     updatedAt: user.updatedAt.toISOString(),
   };

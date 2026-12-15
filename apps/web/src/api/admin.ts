@@ -1,13 +1,17 @@
 import type {
+  AddTenantMemberRequest,
   AdminUserItem,
   AssignUserRolesRequest,
   CreateRoleRequest,
+  CreateTenantRequest,
   CreateUserRequest,
   CreateUserResponse,
+  ListMembersQuery,
   ListOperationLogsQuery,
   ListRolesQuery,
   ListScheduledJobLogsQuery,
   ListScheduledJobsQuery,
+  ListTenantsQuery,
   ListUsersQuery,
   OperationLogItem,
   PaginatedResult,
@@ -16,9 +20,13 @@ import type {
   RoleItem,
   ScheduledJobItem,
   ScheduledJobLogItem,
+  TenantItem,
+  TenantMemberItem,
   UpdateRoleRequest,
   UpdateScheduledJobRequest,
+  UpdateTenantRequest,
   UpdateUserRequest,
+  UserOptionItem,
 } from "@af/shared";
 import { apiRequest } from "./client.ts";
 
@@ -84,18 +92,132 @@ export async function resetUserPassword(
   );
 }
 
-export async function assignUserRoles(
+export async function fetchUserOptions(q?: string): Promise<UserOptionItem[]> {
+  const suffix = buildQuerySuffix({ q });
+  const data = await apiRequest<{ items: UserOptionItem[] }>(
+    `/api/admin/users/options${suffix}`,
+  );
+  return data.items;
+}
+
+export async function fetchMembers(
+  query: ListMembersQuery = {},
+): Promise<PaginatedResult<TenantMemberItem>> {
+  const suffix = buildQuerySuffix({
+    username: query.username,
+    nickName: query.nickName,
+    status: query.status,
+    page: query.page,
+    pageSize: query.pageSize,
+  });
+  return apiRequest<PaginatedResult<TenantMemberItem>>(
+    `/api/admin/members${suffix}`,
+  );
+}
+
+export async function addMember(
+  payload: AddTenantMemberRequest,
+): Promise<TenantMemberItem> {
+  const data = await apiRequest<{ member: TenantMemberItem }>(
+    "/api/admin/members",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+  );
+  return data.member;
+}
+
+export async function assignMemberRoles(
   userId: string,
   payload: AssignUserRolesRequest,
-): Promise<AdminUserItem> {
-  const data = await apiRequest<{ user: AdminUserItem }>(
-    `/api/admin/users/${userId}/roles`,
+): Promise<TenantMemberItem> {
+  const data = await apiRequest<{ member: TenantMemberItem }>(
+    `/api/admin/members/${userId}/roles`,
     {
       method: "PUT",
       body: JSON.stringify(payload),
     },
   );
-  return data.user;
+  return data.member;
+}
+
+export async function removeMember(userId: string): Promise<void> {
+  await apiRequest<{ ok: true }>(`/api/admin/members/${userId}`, {
+    method: "DELETE",
+  });
+}
+
+export async function fetchTenants(
+  query: ListTenantsQuery = {},
+): Promise<PaginatedResult<TenantItem>> {
+  const suffix = buildQuerySuffix({
+    code: query.code,
+    name: query.name,
+    status: query.status,
+    page: query.page,
+    pageSize: query.pageSize,
+  });
+  return apiRequest<PaginatedResult<TenantItem>>(`/api/admin/tenants${suffix}`);
+}
+
+export async function createTenant(
+  payload: CreateTenantRequest,
+): Promise<TenantItem> {
+  const data = await apiRequest<{ tenant: TenantItem }>("/api/admin/tenants", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+  return data.tenant;
+}
+
+export async function updateTenant(
+  tenantId: string,
+  payload: UpdateTenantRequest,
+): Promise<TenantItem> {
+  const data = await apiRequest<{ tenant: TenantItem }>(
+    `/api/admin/tenants/${tenantId}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    },
+  );
+  return data.tenant;
+}
+
+export async function fetchTenantMembers(
+  tenantId: string,
+): Promise<TenantMemberItem[]> {
+  const data = await apiRequest<{ items: TenantMemberItem[] }>(
+    `/api/admin/tenants/${tenantId}/members`,
+  );
+  return data.items;
+}
+
+export async function addTenantMember(
+  tenantId: string,
+  payload: AddTenantMemberRequest,
+): Promise<TenantMemberItem[]> {
+  const data = await apiRequest<{ items: TenantMemberItem[] }>(
+    `/api/admin/tenants/${tenantId}/members`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+  );
+  return data.items;
+}
+
+export async function removeTenantMember(
+  tenantId: string,
+  userId: string,
+): Promise<void> {
+  await apiRequest<{ ok: true }>(
+    `/api/admin/tenants/${tenantId}/members/${userId}`,
+    {
+      method: "DELETE",
+    },
+  );
 }
 
 export async function fetchPermissions(): Promise<PermissionDefinition[]> {

@@ -1,7 +1,11 @@
 import { type AuthUser, type PermissionCode, isSystemAdmin } from "@af/shared";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, createContext, useContext } from "react";
-import { fetchCurrentUser, logout as logoutApi } from "../api/auth.ts";
+import {
+  fetchCurrentUser,
+  logout as logoutApi,
+  switchTenant as switchTenantApi,
+} from "../api/auth.ts";
 
 export const AUTH_ME_QUERY_KEY = ["auth", "me"] as const;
 
@@ -10,6 +14,7 @@ export interface AuthContextValue {
   readonly isLoading: boolean;
   setUser(user: AuthUser | null): void;
   hasPermission(code: PermissionCode): boolean;
+  switchTenant(tenantId: string): Promise<AuthUser>;
   logout(): Promise<void>;
 }
 
@@ -35,6 +40,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!user) return false;
       if (isSystemAdmin(user.username)) return true;
       return user.permissions.includes(code);
+    },
+    async switchTenant(tenantId) {
+      const { user: nextUser } = await switchTenantApi(tenantId);
+      await queryClient.cancelQueries();
+      queryClient.setQueryData(AUTH_ME_QUERY_KEY, nextUser);
+      queryClient.removeQueries({
+        predicate: (q) => q.queryKey[0] !== "auth",
+      });
+      return nextUser;
     },
     async logout() {
       try {

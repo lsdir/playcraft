@@ -3,12 +3,24 @@ import type {
   OperationLogOutcome,
   PaginatedResult,
 } from "@af/shared";
-import { type SQL, and, count, desc, eq, gte, ilike, lte } from "drizzle-orm";
+import {
+  type SQL,
+  and,
+  count,
+  desc,
+  eq,
+  gte,
+  ilike,
+  isNull,
+  lte,
+  or,
+} from "drizzle-orm";
 import type { Database } from "../db/client.ts";
 import { escapeLike } from "../db/query.ts";
 import { operationLogs } from "../db/schema.ts";
 
 export interface CreateOperationLogInput {
+  readonly tenantId: string | null;
   readonly action: string;
   readonly userId: string | null;
   readonly username: string;
@@ -25,6 +37,8 @@ export interface CreateOperationLogInput {
 }
 
 export interface OperationLogListFilter {
+  readonly tenantId: string;
+  readonly includeNullTenant?: boolean;
   readonly page: number;
   readonly pageSize: number;
   readonly action?: string;
@@ -50,6 +64,7 @@ export class PgOperationLogRepository implements OperationLogRepository {
 
   async create(input: CreateOperationLogInput): Promise<void> {
     await this.#db.insert(operationLogs).values({
+      tenantId: input.tenantId,
       action: input.action,
       userId: input.userId,
       username: input.username,
@@ -69,7 +84,13 @@ export class PgOperationLogRepository implements OperationLogRepository {
   async list(
     filter: OperationLogListFilter,
   ): Promise<PaginatedResult<OperationLogItem>> {
-    const conditions: SQL[] = [];
+    const tenantCondition = filter.includeNullTenant
+      ? or(
+          eq(operationLogs.tenantId, filter.tenantId),
+          isNull(operationLogs.tenantId),
+        )
+      : eq(operationLogs.tenantId, filter.tenantId);
+    const conditions: SQL[] = tenantCondition ? [tenantCondition] : [];
     if (filter.action) {
       conditions.push(eq(operationLogs.action, filter.action));
     }
@@ -108,6 +129,7 @@ export class PgOperationLogRepository implements OperationLogRepository {
     return {
       items: rows.map((row) => ({
         id: row.id,
+        tenantId: row.tenantId,
         action: row.action,
         userId: row.userId,
         username: row.username,

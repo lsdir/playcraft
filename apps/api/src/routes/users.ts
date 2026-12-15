@@ -1,11 +1,11 @@
 import type {
   AdminUserItem,
-  AssignUserRolesRequest,
   CreateUserRequest,
   CreateUserResponse,
   PaginatedResult,
   ResetPasswordResponse,
   UpdateUserRequest,
+  UserOptionItem,
   UserStatus,
 } from "@af/shared";
 import type { FastifyInstance } from "fastify";
@@ -44,6 +44,21 @@ export function registerUserRoutes(
         page: page ? Number(page) : undefined,
         pageSize: pageSize ? Number(pageSize) : undefined,
       });
+    },
+  );
+
+  app.get<{ Querystring: { q?: string } }>(
+    "/api/admin/users/options",
+    {
+      preHandler: guards.requireAnyPermission([
+        "member:write",
+        "tenant:write",
+        "user:read",
+      ]),
+    },
+    async (request): Promise<{ items: UserOptionItem[] }> => {
+      const items = await authService.listUserOptions(request.query.q);
+      return { items };
     },
   );
 
@@ -107,27 +122,6 @@ export function registerUserRoutes(
     },
     async (request): Promise<ResetPasswordResponse> => {
       return authService.resetUserPassword(request.params.id);
-    },
-  );
-
-  app.put<{ Params: { id: string }; Body: AssignUserRolesRequest }>(
-    "/api/admin/users/:id/roles",
-    {
-      preHandler: guards.requirePermission("user:write"),
-      config: {
-        audit: {
-          action: "user.assign_roles",
-          saveRequest: true,
-          saveResponse: false,
-        },
-      },
-    },
-    async (request): Promise<{ user: AdminUserItem }> => {
-      const user = await authService.assignUserRoles(
-        request.params.id,
-        request.body ?? ({} as AssignUserRolesRequest),
-      );
-      return { user };
     },
   );
 }
