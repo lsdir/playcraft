@@ -193,6 +193,7 @@ export function PermissionSelector({
               <div
                 key={group.group}
                 style={{
+                  flexShrink: 0,
                   border: `1px solid ${token.colorBorderSecondary}`,
                   borderRadius: token.borderRadius,
                   overflow: "hidden",

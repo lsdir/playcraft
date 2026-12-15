@@ -12,7 +12,7 @@ import {
   type ProFormInstance,
   ProTable,
 } from "@ant-design/pro-components";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation } from "@tanstack/react-query";
 import {
   Alert,
   App as AntdApp,
@@ -23,7 +23,6 @@ import {
   Input,
   type MenuProps,
   Modal,
-  Select,
   Space,
   Tag,
   Typography,
@@ -31,15 +30,13 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import {
-  assignUserRoles,
   createUser,
-  fetchRoles,
   fetchUsers,
   resetUserPassword,
   updateUser,
 } from "../api/admin.ts";
 import { resolveApiErrorMessage } from "../api/errorMessage.ts";
-import { AUTH_ME_QUERY_KEY, useAuth } from "../auth/AuthContext.tsx";
+import { useAuth } from "../auth/AuthContext.tsx";
 import { UserAvatar } from "../components/UserAvatar.tsx";
 import { useI18n } from "../preferences/I18nContext.tsx";
 import {
@@ -57,11 +54,14 @@ interface RevealedPassword {
   mode: "create" | "reset";
 }
 
+function asString(value: unknown): string | undefined {
+  return typeof value === "string" ? value : undefined;
+}
+
 export function UsersPage() {
   const { user: currentUser, hasPermission } = useAuth();
   const { t } = useI18n();
   const { message, modal } = AntdApp.useApp();
-  const queryClient = useQueryClient();
   const actionRef = useRef<ActionType | undefined>(undefined);
   const searchFormRef = useRef<ProFormInstance | undefined>(undefined);
   const [searchParams, setSearchParams] = useSearchParams();
@@ -96,35 +96,28 @@ export function UsersPage() {
     page?: number;
     pageSize?: number;
   }) => {
-    const next = buildCleanSearchParams(patch, {
-      page: DEFAULT_PAGE,
-      pageSize: DEFAULT_PAGE_SIZE,
-    });
+    const next = buildCleanSearchParams(
+      patch,
+      {
+        page: DEFAULT_PAGE,
+        pageSize: DEFAULT_PAGE_SIZE,
+      },
+      searchParams,
+    );
     setSearchParams(next, { replace: true });
   };
 
   const canWrite = hasPermission("user:write");
-  const canLoadRoles = hasPermission("role:read") || canWrite;
 
   const [createOpen, setCreateOpen] = useState(false);
   const [editingUser, setEditingUser] = useState<AdminUserItem | null>(null);
-  const [roleTarget, setRoleTarget] = useState<AdminUserItem | null>(null);
   const [revealed, setRevealed] = useState<RevealedPassword | null>(null);
 
   const [createForm] = Form.useForm<CreateUserRequest>();
-  const [editForm] = Form.useForm<{ nickName: string; email?: string }>();
-  const [roleForm] = Form.useForm<{ roleIds: string[] }>();
-
-  const rolesQuery = useQuery({
-    queryKey: ["admin", "roles", "options"],
-    queryFn: () => fetchRoles({ page: 1, pageSize: 100 }),
-    enabled: canLoadRoles,
-  });
+  const [editForm] = Form.useForm<{ nickName: string; email: string }>();
 
   const refreshTable = () => {
     void actionRef.current?.reload();
-    void queryClient.invalidateQueries({ queryKey: ["admin", "roles"] });
-    void queryClient.invalidateQueries({ queryKey: AUTH_ME_QUERY_KEY });
   };
 
   const createMutation = useMutation({
@@ -162,19 +155,6 @@ export function UsersPage() {
     },
   });
 
-  const assignRolesMutation = useMutation({
-    mutationFn: ({ id, roleIds }: { id: string; roleIds: string[] }) =>
-      assignUserRoles(id, { roleIds }),
-    onSuccess() {
-      message.success(t("users.msg.assignSuccess"));
-      setRoleTarget(null);
-      refreshTable();
-    },
-    onError(error) {
-      message.error(resolveApiErrorMessage(error, t, "users.msg.assignFailed"));
-    },
-  });
-
   const resetPasswordMutation = useMutation({
     mutationFn: ({ id }: { id: string; username: string }) =>
       resetUserPassword(id),
@@ -200,17 +180,6 @@ export function UsersPage() {
     }
   };
 
-  const roleOptions = useMemo(
-    () =>
-      (rolesQuery.data?.items ?? []).map((role) => ({
-        value: role.id,
-        label: role.description
-          ? `${role.code} (${role.description})`
-          : role.code,
-      })),
-    [rolesQuery.data],
-  );
-
   const columns: ProColumns<AdminUserItem>[] = [
     {
       title: t("users.col.username"),
@@ -218,13 +187,14 @@ export function UsersPage() {
       render: (_, record) => (
         <Space size={8}>
           <UserAvatar
-            size="small"
             src={record.avatar}
             name={record.nickName || record.username}
-            previewable
-            previewLabel={t("profile.viewAvatar")}
+            size="small"
           />
           <span>{record.username}</span>
+          {record.resetPassword && (
+            <Tag color="gold">{t("users.tag.resetPassword")}</Tag>
+          )}
         </Space>
       ),
     },
@@ -236,54 +206,30 @@ export function UsersPage() {
       title: t("users.col.email"),
       dataIndex: "email",
       search: false,
-      render: (_, record) =>
-        record.email || <Typography.Text type="secondary">-</Typography.Text>,
     },
     {
       title: t("users.col.status"),
       dataIndex: "status",
       valueType: "select",
+      width: 100,
       valueEnum: {
         active: { text: t("users.status.active"), status: "Success" },
         disabled: { text: t("users.status.disabled"), status: "Error" },
       },
       render: (_, record) => (
-        <Space>
-          <Tag color={record.status === "active" ? "green" : "red"}>
-            {record.status === "active"
-              ? t("users.status.active")
-              : t("users.status.disabled")}
-          </Tag>
-          {record.resetPassword && (
-            <Tag color="orange">{t("users.tag.resetPassword")}</Tag>
-          )}
-        </Space>
+        <Tag color={record.status === "active" ? "green" : "red"}>
+          {record.status === "active"
+            ? t("users.status.active")
+            : t("users.status.disabled")}
+        </Tag>
       ),
-    },
-    {
-      title: t("users.col.roles"),
-      dataIndex: "roles",
-      search: false,
-      render: (_, record) => {
-        if (record.roles.length === 0) {
-          return <Tag>{t("users.tag.noRole")}</Tag>;
-        }
-        return (
-          <Space wrap>
-            {record.roles.map((role) => (
-              <Tag key={role.id} color="blue">
-                {role.code}
-              </Tag>
-            ))}
-          </Space>
-        );
-      },
     },
     {
       title: t("users.col.createdAt"),
       dataIndex: "createdAt",
       valueType: "dateTime",
       search: false,
+      width: 180,
     },
   ];
 
@@ -299,16 +245,6 @@ export function UsersPage() {
         const isActive = record.status === "active";
 
         const moreItems: MenuProps["items"] = [
-          {
-            key: "roles",
-            label: t("users.action.assignRoles"),
-            onClick: () => {
-              setRoleTarget(record);
-              roleForm.setFieldsValue({
-                roleIds: record.roles.map((r) => r.id),
-              });
-            },
-          },
           {
             key: "reset",
             label: t("users.action.resetPassword"),
@@ -406,12 +342,10 @@ export function UsersPage() {
         }}
         onSubmit={(values) => {
           updateUrlQuery({
-            username:
-              typeof values.username === "string" ? values.username : undefined,
-            nickName:
-              typeof values.nickName === "string" ? values.nickName : undefined,
+            username: asString(values.username),
+            nickName: asString(values.nickName),
             status: parseEnumParam(
-              typeof values.status === "string" ? values.status : null,
+              asString(values.status) ?? null,
               USER_STATUSES,
             ),
             page: DEFAULT_PAGE,
@@ -441,16 +375,10 @@ export function UsersPage() {
         request={async (params) => {
           try {
             const result = await fetchUsers({
-              username:
-                typeof params.username === "string"
-                  ? params.username
-                  : undefined,
-              nickName:
-                typeof params.nickName === "string"
-                  ? params.nickName
-                  : undefined,
+              username: asString(params.username),
+              nickName: asString(params.nickName),
               status: parseEnumParam(
-                typeof params.status === "string" ? params.status : null,
+                asString(params.status) ?? null,
                 USER_STATUSES,
               ),
               page:
@@ -494,10 +422,12 @@ export function UsersPage() {
         onCancel={() => setCreateOpen(false)}
         onOk={() => createForm.submit()}
         confirmLoading={createMutation.isPending}
+        destroyOnHidden
       >
         <Form<CreateUserRequest>
           form={createForm}
           layout="vertical"
+          autoComplete="off"
           onFinish={(values) => createMutation.mutate(values)}
         >
           <Form.Item
@@ -511,25 +441,17 @@ export function UsersPage() {
               },
             ]}
           >
-            <Input />
+            <Input autoComplete="off" />
           </Form.Item>
           <Form.Item label={t("users.col.nickName")} name="nickName">
-            <Input maxLength={128} />
+            <Input autoComplete="off" maxLength={128} />
           </Form.Item>
           <Form.Item
             label={t("users.col.email")}
             name="email"
             rules={[{ type: "email", message: t("validation.emailInvalid") }]}
           >
-            <Input maxLength={255} />
-          </Form.Item>
-          <Form.Item label={t("users.col.roles")} name="roleIds">
-            <Select
-              mode="multiple"
-              allowClear
-              placeholder={t("users.field.selectRoles")}
-              options={roleOptions}
-            />
+            <Input autoComplete="off" maxLength={255} />
           </Form.Item>
         </Form>
       </Modal>
@@ -541,11 +463,12 @@ export function UsersPage() {
             : t("users.modal.passwordCreatedTitle")
         }
         open={Boolean(revealed)}
-        onCancel={() => setRevealed(null)}
         maskClosable={false}
+        onCancel={() => setRevealed(null)}
         footer={[
           <Button
             key="copy"
+            type="primary"
             icon={<CopyOutlined />}
             onClick={() => {
               if (revealed) void copyPassword(revealed.password);
@@ -553,26 +476,24 @@ export function UsersPage() {
           >
             {t("users.action.copyPassword")}
           </Button>,
-          <Button key="close" type="primary" onClick={() => setRevealed(null)}>
+          <Button key="done" onClick={() => setRevealed(null)}>
             {t("common.done")}
           </Button>,
         ]}
       >
         {revealed && (
-          <Space direction="vertical" style={{ width: "100%" }} size="middle">
+          <Space direction="vertical" size={16} style={{ width: "100%" }}>
             <Alert
               type="warning"
               showIcon
               message={t("users.modal.passwordOnceNotice")}
             />
-            <Descriptions column={1} bordered size="small">
+            <Descriptions column={1} size="small" bordered>
               <Descriptions.Item label={t("users.col.username")}>
                 {revealed.username}
               </Descriptions.Item>
               <Descriptions.Item label={t("users.field.tempPassword")}>
-                <Typography.Text code strong>
-                  {revealed.password}
-                </Typography.Text>
+                <Typography.Text code>{revealed.password}</Typography.Text>
               </Descriptions.Item>
             </Descriptions>
           </Space>
@@ -587,55 +508,26 @@ export function UsersPage() {
         onCancel={() => setEditingUser(null)}
         onOk={() => editForm.submit()}
         confirmLoading={updateMutation.isPending}
+        destroyOnHidden
       >
-        <Form<{ nickName: string; email?: string }>
+        <Form<{ nickName: string; email: string }>
           form={editForm}
           layout="vertical"
+          autoComplete="off"
           onFinish={(values) => {
             if (!editingUser) return;
             updateMutation.mutate({ id: editingUser.id, payload: values });
           }}
         >
           <Form.Item label={t("users.col.nickName")} name="nickName">
-            <Input maxLength={128} />
+            <Input autoComplete="off" maxLength={128} />
           </Form.Item>
           <Form.Item
             label={t("users.col.email")}
             name="email"
             rules={[{ type: "email", message: t("validation.emailInvalid") }]}
           >
-            <Input maxLength={255} />
-          </Form.Item>
-        </Form>
-      </Modal>
-
-      <Modal
-        title={t("users.modal.assignRolesTitle", {
-          username: roleTarget?.username ?? "",
-        })}
-        open={Boolean(roleTarget)}
-        onCancel={() => setRoleTarget(null)}
-        onOk={() => roleForm.submit()}
-        confirmLoading={assignRolesMutation.isPending}
-      >
-        <Form<{ roleIds: string[] }>
-          form={roleForm}
-          layout="vertical"
-          onFinish={(values) => {
-            if (!roleTarget) return;
-            assignRolesMutation.mutate({
-              id: roleTarget.id,
-              roleIds: values.roleIds ?? [],
-            });
-          }}
-        >
-          <Form.Item label={t("users.field.roleList")} name="roleIds">
-            <Select
-              mode="multiple"
-              allowClear
-              placeholder={t("users.field.selectUserRoles")}
-              options={roleOptions}
-            />
+            <Input autoComplete="off" maxLength={255} />
           </Form.Item>
         </Form>
       </Modal>

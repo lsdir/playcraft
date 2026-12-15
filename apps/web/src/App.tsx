@@ -9,9 +9,11 @@ import { ChangePasswordPage } from "./pages/ChangePasswordPage.tsx";
 import { HomePage } from "./pages/HomePage.tsx";
 import { JobsPage } from "./pages/JobsPage.tsx";
 import { LoginPage } from "./pages/LoginPage.tsx";
+import { MembersPage } from "./pages/MembersPage.tsx";
 import { OperationLogsPage } from "./pages/OperationLogsPage.tsx";
 import { ProfilePage } from "./pages/ProfilePage.tsx";
 import { RolesPage } from "./pages/RolesPage.tsx";
+import { TenantsPage } from "./pages/TenantsPage.tsx";
 import { UsersPage } from "./pages/UsersPage.tsx";
 
 export function App() {
@@ -46,10 +48,26 @@ export function App() {
         <Route path="profile" element={<ProfilePage />} />
         <Route path="admin" element={<HomePage />} />
         <Route
+          path="admin/tenants"
+          element={
+            <RequirePermission permission="tenant:read">
+              <TenantsPage />
+            </RequirePermission>
+          }
+        />
+        <Route
           path="admin/users"
           element={
             <RequirePermission permission="user:read">
               <UsersPage />
+            </RequirePermission>
+          }
+        />
+        <Route
+          path="admin/members"
+          element={
+            <RequirePermission permission="member:read">
+              <MembersPage />
             </RequirePermission>
           }
         />

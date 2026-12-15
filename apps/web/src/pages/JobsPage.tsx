@@ -171,10 +171,14 @@ export function JobsPage() {
     page?: number;
     pageSize?: number;
   }) => {
-    const next = buildCleanSearchParams(patch, {
-      page: DEFAULT_PAGE,
-      pageSize: DEFAULT_PAGE_SIZE,
-    });
+    const next = buildCleanSearchParams(
+      patch,
+      {
+        page: DEFAULT_PAGE,
+        pageSize: DEFAULT_PAGE_SIZE,
+      },
+      searchParams,
+    );
     setSearchParams(next, { replace: true });
   };
 

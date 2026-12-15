@@ -1,16 +1,8 @@
 import type { ChangePasswordRequest } from "@af/shared";
 import { LockOutlined } from "@ant-design/icons";
+import { LoginForm, ProFormText } from "@ant-design/pro-components";
 import { useMutation } from "@tanstack/react-query";
-import {
-  Alert,
-  App as AntdApp,
-  Button,
-  Form,
-  Input,
-  Space,
-  Typography,
-  theme,
-} from "antd";
+import { App as AntdApp, Button, theme } from "antd";
 import { useLocation, useNavigate } from "react-router";
 import { changePassword } from "../api/auth.ts";
 import { resolveApiErrorMessage } from "../api/errorMessage.ts";
@@ -18,8 +10,6 @@ import { useAuth } from "../auth/AuthContext.tsx";
 import { PreferenceControls } from "../components/PreferenceControls.tsx";
 import { useI18n } from "../preferences/I18nContext.tsx";
 import { resolveSafeRedirect } from "../utils/urlQuery.ts";
-
-const { Title } = Typography;
 
 interface ChangePasswordFormValues extends ChangePasswordRequest {
   confirmPassword: string;
@@ -66,67 +56,85 @@ export function ChangePasswordPage() {
 
       <div
         style={{
-          width: 400,
           background: token.colorBgContainer,
           borderRadius: token.borderRadiusLG,
           boxShadow: token.boxShadowSecondary,
-          padding: 32,
+          paddingBlock: 24,
         }}
       >
-        <Title level={3} style={{ textAlign: "center", marginBottom: 20 }}>
-          {t("changePassword.title")}
-        </Title>
-
-        {mustChange && (
-          <Alert
-            type="warning"
-            showIcon
-            message={t("changePassword.forceAlert")}
-            style={{ marginBottom: 20 }}
-          />
-        )}
-
-        <Form<ChangePasswordFormValues>
-          layout="vertical"
-          onFinish={({ currentPassword, newPassword }) =>
-            mutation.mutate({ currentPassword, newPassword })
+        <LoginForm<ChangePasswordFormValues>
+          logo="/logo.svg"
+          title={t("app.title")}
+          subTitle={
+            mustChange
+              ? t("changePassword.forceTitle")
+              : t("changePassword.title")
           }
-          autoComplete="off"
+          submitter={{
+            searchConfig: { submitText: t("changePassword.submit") },
+            submitButtonProps: { loading: mutation.isPending },
+          }}
+          actions={
+            <div style={{ textAlign: "center", width: "100%" }}>
+              {mustChange ? (
+                <Button
+                  type="link"
+                  onClick={async () => {
+                    await logout();
+                    navigate("/login", { replace: true });
+                  }}
+                >
+                  {t("userMenu.logout")}
+                </Button>
+              ) : (
+                <Button type="link" onClick={() => navigate(-1)}>
+                  {t("changePassword.back")}
+                </Button>
+              )}
+            </div>
+          }
+          onFinish={async ({ currentPassword, newPassword }) => {
+            await mutation.mutateAsync({ currentPassword, newPassword });
+            return true;
+          }}
         >
-          <Form.Item
-            label={t("changePassword.currentLabel")}
+          <ProFormText.Password
             name="currentPassword"
+            fieldProps={{
+              size: "large",
+              prefix: <LockOutlined />,
+              autoFocus: true,
+              autoComplete: "current-password",
+            }}
+            placeholder={t("changePassword.currentPlaceholder")}
             rules={[
               { required: true, message: t("changePassword.currentRequired") },
             ]}
-          >
-            <Input.Password
-              size="large"
-              prefix={<LockOutlined />}
-              placeholder={t("changePassword.currentPlaceholder")}
-              autoFocus
-            />
-          </Form.Item>
+          />
 
-          <Form.Item
-            label={t("changePassword.newLabel")}
+          <ProFormText.Password
             name="newPassword"
+            fieldProps={{
+              size: "large",
+              prefix: <LockOutlined />,
+              autoComplete: "new-password",
+            }}
+            placeholder={t("changePassword.newPlaceholder")}
             rules={[
               { required: true, message: t("changePassword.newRequired") },
               { min: 8, message: t("validation.passwordMin") },
             ]}
-          >
-            <Input.Password
-              size="large"
-              prefix={<LockOutlined />}
-              placeholder={t("changePassword.newPlaceholder")}
-            />
-          </Form.Item>
+          />
 
-          <Form.Item
-            label={t("changePassword.confirmLabel")}
+          <ProFormText.Password
             name="confirmPassword"
             dependencies={["newPassword"]}
+            fieldProps={{
+              size: "large",
+              prefix: <LockOutlined />,
+              autoComplete: "new-password",
+            }}
+            placeholder={t("changePassword.confirmPlaceholder")}
             rules={[
               { required: true, message: t("changePassword.confirmRequired") },
               ({ getFieldValue }) => ({
@@ -140,43 +148,8 @@ export function ChangePasswordPage() {
                 },
               }),
             ]}
-          >
-            <Input.Password
-              size="large"
-              prefix={<LockOutlined />}
-              placeholder={t("changePassword.confirmPlaceholder")}
-            />
-          </Form.Item>
-
-          <Form.Item style={{ marginBottom: 0, marginTop: 24 }}>
-            <Space style={{ width: "100%", justifyContent: "space-between" }}>
-              {mustChange ? (
-                <Button
-                  size="large"
-                  onClick={async () => {
-                    await logout();
-                    navigate("/login", { replace: true });
-                  }}
-                >
-                  {t("userMenu.logout")}
-                </Button>
-              ) : (
-                <Button size="large" onClick={() => navigate(-1)}>
-                  {t("changePassword.back")}
-                </Button>
-              )}
-
-              <Button
-                type="primary"
-                size="large"
-                htmlType="submit"
-                loading={mutation.isPending}
-              >
-                {t("changePassword.submit")}
-              </Button>
-            </Space>
-          </Form.Item>
-        </Form>
+          />
+        </LoginForm>
       </div>
     </div>
   );

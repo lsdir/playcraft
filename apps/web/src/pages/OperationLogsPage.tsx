@@ -125,18 +125,22 @@ export function OperationLogsPage() {
     page?: number;
     pageSize?: number;
   }) => {
-    const next = buildCleanSearchParams(patch, {
-      page: DEFAULT_PAGE,
-      pageSize: DEFAULT_PAGE_SIZE,
-    });
+    const next = buildCleanSearchParams(
+      patch,
+      {
+        page: DEFAULT_PAGE,
+        pageSize: DEFAULT_PAGE_SIZE,
+      },
+      searchParams,
+    );
     setSearchParams(next, { replace: true });
   };
 
   const actionValueEnum = useMemo(() => {
     const map: Record<string, { text: string }> = {};
     for (const action of OPERATION_LOG_ACTIONS) {
-      const key = `opAction.${action}` as MessageKey;
-      map[action] = { text: t(key) ?? action };
+      const key: MessageKey = `opAction.${action}`;
+      map[action] = { text: t(key) };
     }
     return map;
   }, [t]);

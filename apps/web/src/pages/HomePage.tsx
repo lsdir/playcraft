@@ -1,6 +1,6 @@
 import { PageContainer } from "@ant-design/pro-components";
 import { Button, Card, Result } from "antd";
-import { Navigate, useNavigate } from "react-router";
+import { Navigate, useLocation, useNavigate } from "react-router";
 import { useAuth } from "../auth/AuthContext.tsx";
 import { useI18n } from "../preferences/I18nContext.tsx";
 
@@ -8,21 +8,31 @@ export function HomePage() {
   const { user, hasPermission } = useAuth();
   const { t } = useI18n();
   const navigate = useNavigate();
+  const location = useLocation();
+  const suffix = location.search;
+
+  if (hasPermission("member:read")) {
+    return <Navigate to={`/admin/members${suffix}`} replace />;
+  }
 
   if (hasPermission("user:read")) {
-    return <Navigate to="/admin/users" replace />;
+    return <Navigate to={`/admin/users${suffix}`} replace />;
+  }
+
+  if (hasPermission("tenant:read")) {
+    return <Navigate to={`/admin/tenants${suffix}`} replace />;
   }
 
   if (hasPermission("role:read")) {
-    return <Navigate to="/admin/roles" replace />;
+    return <Navigate to={`/admin/roles${suffix}`} replace />;
   }
 
   if (hasPermission("job:read")) {
-    return <Navigate to="/admin/jobs" replace />;
+    return <Navigate to={`/admin/jobs${suffix}`} replace />;
   }
 
   if (hasPermission("operation_log:read")) {
-    return <Navigate to="/admin/operation-logs" replace />;
+    return <Navigate to={`/admin/operation-logs${suffix}`} replace />;
   }
 
   return (
