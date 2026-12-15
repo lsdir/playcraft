@@ -6,6 +6,7 @@ import {
   type PermissionCode,
   type RoleItem,
   type RoleRef,
+  SYSTEM_ADMIN_USERNAME,
   type TenantItem,
   type TenantMemberItem,
   type TenantRef,
@@ -683,13 +684,23 @@ export class InMemoryAuthRepository implements AuthRepository {
   }
 
   #toTenantItem(tenant: TenantRecord): TenantItem {
+    let memberCount = 0;
+    const members = this.#tenantMembers.get(tenant.id);
+    if (members) {
+      for (const userId of members.keys()) {
+        const user = this.#users.get(userId);
+        if (user && user.username !== SYSTEM_ADMIN_USERNAME) {
+          memberCount += 1;
+        }
+      }
+    }
     return {
       id: tenant.id,
       code: tenant.code,
       name: tenant.name,
       status: tenant.status,
       description: tenant.description,
-      memberCount: this.#tenantMembers.get(tenant.id)?.size ?? 0,
+      memberCount,
       createdAt: tenant.createdAt.toISOString(),
       updatedAt: tenant.updatedAt.toISOString(),
     };

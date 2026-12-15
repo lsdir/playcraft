@@ -5,6 +5,7 @@ import {
   type PermissionCode,
   type RoleItem,
   type RoleRef,
+  SYSTEM_ADMIN_USERNAME,
   type TenantItem,
   type TenantMemberItem,
   type TenantRef,
@@ -362,7 +363,13 @@ export class PgAuthRepository implements AuthRepository {
     const memberLinks = await this.#db
       .select({ tenantId: tenantMembers.tenantId })
       .from(tenantMembers)
-      .where(inArray(tenantMembers.tenantId, tenantIds));
+      .innerJoin(users, eq(tenantMembers.userId, users.id))
+      .where(
+        and(
+          inArray(tenantMembers.tenantId, tenantIds),
+          ne(users.username, SYSTEM_ADMIN_USERNAME),
+        ),
+      );
 
     const countByTenant = new Map<string, number>();
     for (const link of memberLinks) {
@@ -437,7 +444,13 @@ export class PgAuthRepository implements AuthRepository {
     const countRows = await this.#db
       .select({ total: count() })
       .from(tenantMembers)
-      .where(eq(tenantMembers.tenantId, id));
+      .innerJoin(users, eq(tenantMembers.userId, users.id))
+      .where(
+        and(
+          eq(tenantMembers.tenantId, id),
+          ne(users.username, SYSTEM_ADMIN_USERNAME),
+        ),
+      );
     return toTenantItem(row, Number(countRows[0]?.total ?? 0));
   }
 
