@@ -15,6 +15,7 @@ belongs in `apps/runtime/`, and contracts shared across apps belong in
   - `src/routes/` — HTTP route handlers, request/response parsing, route-level auth guards, and declarative `config.audit` annotations; no raw SQL or storage internals
   - `src/auth/` — authentication, session management, RBAC service, Redis-backed login rate limiting, password hashing, avatar normalization, built-in admin bootstrap, and auth repositories
   - `src/operation-log/` — declarative `config.audit` Fastify hooks, payload redaction, and append-only operation log repositories
+  - `src/model/` — tenant-scoped model provider & model management (AES-256-GCM API key encryption, OpenAI/Anthropic/Gemini protocol adapters, metadata sync, unified `ModelService`, and PostgreSQL / in-memory repositories)
   - `src/scheduler/` — distributed scheduled job infrastructure (BullMQ/Redis engine, PostgreSQL repositories, `SchedulerService`, Cron/interval/once validation, and built-in job definitions)
   - `src/db/` — PostgreSQL client setup, Drizzle schema definitions, and migration runner
   - `src/storage/` — `ObjectStorage` abstraction and S3-compatible / in-memory implementations

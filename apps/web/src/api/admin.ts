@@ -2,26 +2,35 @@ import type {
   AddTenantMemberRequest,
   AdminUserItem,
   AssignUserRolesRequest,
+  CreateModelProviderRequest,
   CreateRoleRequest,
   CreateTenantRequest,
   CreateUserRequest,
   CreateUserResponse,
   ListMembersQuery,
+  ListModelProvidersQuery,
   ListOperationLogsQuery,
   ListRolesQuery,
   ListScheduledJobLogsQuery,
   ListScheduledJobsQuery,
   ListTenantsQuery,
   ListUsersQuery,
+  ModelOptionGroup,
+  ModelProviderItem,
+  ModelType,
   OperationLogItem,
   PaginatedResult,
   PermissionDefinition,
+  RemoteModelItem,
   ResetPasswordResponse,
   RoleItem,
+  SaveModelProviderResponse,
   ScheduledJobItem,
   ScheduledJobLogItem,
   TenantItem,
   TenantMemberItem,
+  TestModelResponse,
+  UpdateModelProviderRequest,
   UpdateRoleRequest,
   UpdateScheduledJobRequest,
   UpdateTenantRequest,
@@ -342,4 +351,84 @@ export async function fetchScheduledJobLogs(
   return apiRequest<PaginatedResult<ScheduledJobLogItem>>(
     `/api/admin/jobs/${jobId}/logs${suffix}`,
   );
+}
+
+export async function fetchModelProviders(
+  query: ListModelProvidersQuery = {},
+): Promise<PaginatedResult<ModelProviderItem>> {
+  const suffix = buildQuerySuffix({
+    name: query.name,
+    protocol: query.protocol,
+    enabled: query.enabled === undefined ? undefined : String(query.enabled),
+    page: query.page,
+    pageSize: query.pageSize,
+  });
+  return apiRequest<PaginatedResult<ModelProviderItem>>(
+    `/api/admin/model-providers${suffix}`,
+  );
+}
+
+export async function createModelProvider(
+  payload: CreateModelProviderRequest,
+): Promise<SaveModelProviderResponse> {
+  return apiRequest<SaveModelProviderResponse>("/api/admin/model-providers", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateModelProvider(
+  providerId: string,
+  payload: UpdateModelProviderRequest,
+): Promise<SaveModelProviderResponse> {
+  return apiRequest<SaveModelProviderResponse>(
+    `/api/admin/model-providers/${providerId}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export async function deleteModelProvider(providerId: string): Promise<void> {
+  await apiRequest<{ ok: true }>(`/api/admin/model-providers/${providerId}`, {
+    method: "DELETE",
+  });
+}
+
+export async function fetchRemoteModels(
+  providerId: string,
+): Promise<RemoteModelItem[]> {
+  const data = await apiRequest<{ models: RemoteModelItem[] }>(
+    `/api/admin/model-providers/${providerId}/fetch-models`,
+    {
+      method: "POST",
+    },
+  );
+  return data.models;
+}
+
+export async function testModelProvider(
+  providerId: string,
+  modelId: string,
+): Promise<TestModelResponse> {
+  return apiRequest<TestModelResponse>(
+    `/api/admin/model-providers/${providerId}/test`,
+    {
+      method: "POST",
+      body: JSON.stringify({ modelId }),
+    },
+  );
+}
+
+export async function fetchModelOptions(filter?: {
+  modelType?: ModelType;
+}): Promise<ModelOptionGroup[]> {
+  const suffix = buildQuerySuffix({
+    modelType: filter?.modelType,
+  });
+  const data = await apiRequest<{ groups: ModelOptionGroup[] }>(
+    `/api/models/options${suffix}`,
+  );
+  return data.groups;
 }

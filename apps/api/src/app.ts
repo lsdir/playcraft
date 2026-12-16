@@ -6,11 +6,13 @@ import { createAuthGuards } from "./auth/guards.ts";
 import type { LoginRateLimiter } from "./auth/rate-limit.ts";
 import type { AuthService } from "./auth/service.ts";
 import { sendErrorHandler } from "./errors.ts";
+import type { ModelService } from "./model/service.ts";
 import { registerOperationLogHooks } from "./operation-log/plugin.ts";
 import type { OperationLogRepository } from "./operation-log/repository.ts";
 import { registerAuthRoutes } from "./routes/auth.ts";
 import { registerJobRoutes } from "./routes/jobs.ts";
 import { registerMemberRoutes } from "./routes/members.ts";
+import { registerModelRoutes } from "./routes/models.ts";
 import { registerOperationLogRoutes } from "./routes/operation-logs.ts";
 import { registerRoleRoutes } from "./routes/roles.ts";
 import { registerTenantRoutes } from "./routes/tenants.ts";
@@ -22,6 +24,7 @@ export interface BuildAppOptions {
   readonly loginRateLimiter?: LoginRateLimiter;
   readonly operationLogRepository?: OperationLogRepository;
   readonly schedulerService?: SchedulerService;
+  readonly modelService?: ModelService;
   readonly isProduction?: boolean;
   readonly logger?: boolean;
 }
@@ -82,6 +85,12 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     if (options.schedulerService) {
       registerJobRoutes(app, {
         schedulerService: options.schedulerService,
+        guards,
+      });
+    }
+    if (options.modelService) {
+      registerModelRoutes(app, {
+        modelService: options.modelService,
         guards,
       });
     }

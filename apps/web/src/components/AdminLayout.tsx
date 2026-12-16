@@ -1,5 +1,6 @@
 import {
   ApartmentOutlined,
+  DeploymentUnitOutlined,
   DownOutlined,
   FileSearchOutlined,
   LogoutOutlined,
@@ -7,6 +8,7 @@ import {
   ScheduleOutlined,
   SettingOutlined,
   TeamOutlined,
+  ThunderboltOutlined,
   UserOutlined,
 } from "@ant-design/icons";
 import { type MenuDataItem, ProLayout } from "@ant-design/pro-components";
@@ -97,6 +99,15 @@ export function AdminLayout() {
     switchTenant,
   ]);
 
+  const aiChildren: MenuDataItem[] = [];
+  if (hasPermission("model:read")) {
+    aiChildren.push({
+      path: "/ai/model-providers",
+      name: t("menu.models"),
+      icon: <DeploymentUnitOutlined />,
+    });
+  }
+
   const adminChildren: MenuDataItem[] = [];
   if (hasPermission("tenant:read")) {
     adminChildren.push({
@@ -141,8 +152,18 @@ export function AdminLayout() {
     });
   }
 
-  const visibleMenuCount = adminChildren.length;
+  const visibleMenuCount = aiChildren.length + adminChildren.length;
   const routes: MenuDataItem[] = [
+    ...(aiChildren.length > 0
+      ? [
+          {
+            path: "/ai",
+            name: t("menu.ai"),
+            icon: <ThunderboltOutlined />,
+            children: aiChildren,
+          },
+        ]
+      : []),
     ...(adminChildren.length > 0
       ? [
           {

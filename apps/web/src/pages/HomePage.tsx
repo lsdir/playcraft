@@ -4,35 +4,45 @@ import { Navigate, useLocation, useNavigate } from "react-router";
 import { useAuth } from "../auth/AuthContext.tsx";
 import { useI18n } from "../preferences/I18nContext.tsx";
 
-export function HomePage() {
+export interface HomePageProps {
+  readonly scope?: "all" | "ai" | "admin";
+}
+
+export function HomePage({ scope = "all" }: HomePageProps) {
   const { user, hasPermission } = useAuth();
   const { t } = useI18n();
   const navigate = useNavigate();
   const location = useLocation();
   const suffix = location.search;
 
-  if (hasPermission("member:read")) {
-    return <Navigate to={`/admin/members${suffix}`} replace />;
+  if (scope !== "admin" && hasPermission("model:read")) {
+    return <Navigate to={`/ai/model-providers${suffix}`} replace />;
   }
 
-  if (hasPermission("user:read")) {
-    return <Navigate to={`/admin/users${suffix}`} replace />;
-  }
+  if (scope !== "ai") {
+    if (hasPermission("member:read")) {
+      return <Navigate to={`/admin/members${suffix}`} replace />;
+    }
 
-  if (hasPermission("tenant:read")) {
-    return <Navigate to={`/admin/tenants${suffix}`} replace />;
-  }
+    if (hasPermission("user:read")) {
+      return <Navigate to={`/admin/users${suffix}`} replace />;
+    }
 
-  if (hasPermission("role:read")) {
-    return <Navigate to={`/admin/roles${suffix}`} replace />;
-  }
+    if (hasPermission("tenant:read")) {
+      return <Navigate to={`/admin/tenants${suffix}`} replace />;
+    }
 
-  if (hasPermission("job:read")) {
-    return <Navigate to={`/admin/jobs${suffix}`} replace />;
-  }
+    if (hasPermission("role:read")) {
+      return <Navigate to={`/admin/roles${suffix}`} replace />;
+    }
 
-  if (hasPermission("operation_log:read")) {
-    return <Navigate to={`/admin/operation-logs${suffix}`} replace />;
+    if (hasPermission("job:read")) {
+      return <Navigate to={`/admin/jobs${suffix}`} replace />;
+    }
+
+    if (hasPermission("operation_log:read")) {
+      return <Navigate to={`/admin/operation-logs${suffix}`} replace />;
+    }
   }
 
   return (
