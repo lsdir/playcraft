@@ -7,6 +7,7 @@ import {
 
 const ALGORITHM = "aes-256-gcm";
 const IV_BYTES = 12;
+const AUTH_TAG_BYTES = 16;
 const VERSION_PREFIX = "v1";
 
 export class SecretBox {
@@ -38,12 +39,20 @@ export class SecretBox {
     if (!ivHex || !tagHex || !dataHex) {
       throw new Error("Malformed encrypted secret payload");
     }
-    const decipher = createDecipheriv(
-      ALGORITHM,
-      this.#key,
-      Buffer.from(ivHex, "hex"),
-    );
-    decipher.setAuthTag(Buffer.from(tagHex, "hex"));
+    const iv = Buffer.from(ivHex, "hex");
+    const tag = Buffer.from(tagHex, "hex");
+    if (
+      ivHex.length !== IV_BYTES * 2 ||
+      iv.length !== IV_BYTES ||
+      tagHex.length !== AUTH_TAG_BYTES * 2 ||
+      tag.length !== AUTH_TAG_BYTES
+    ) {
+      throw new Error("Malformed encrypted secret payload");
+    }
+    const decipher = createDecipheriv(ALGORITHM, this.#key, iv, {
+      authTagLength: AUTH_TAG_BYTES,
+    });
+    decipher.setAuthTag(tag);
     const decrypted = Buffer.concat([
       decipher.update(Buffer.from(dataHex, "hex")),
       decipher.final(),

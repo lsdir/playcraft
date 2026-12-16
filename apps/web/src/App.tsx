@@ -47,7 +47,7 @@ export function App() {
       >
         <Route index element={<HomePage />} />
         <Route path="profile" element={<ProfilePage />} />
-        <Route path="ai" element={<HomePage />} />
+        <Route path="ai" element={<HomePage scope="ai" />} />
         <Route
           path="ai/model-providers"
           element={
@@ -60,7 +60,7 @@ export function App() {
           path="ai/models"
           element={<Navigate to="/ai/model-providers" replace />}
         />
-        <Route path="admin" element={<HomePage />} />
+        <Route path="admin" element={<HomePage scope="admin" />} />
         <Route
           path="admin/tenants"
           element={

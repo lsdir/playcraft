@@ -63,6 +63,7 @@ export interface ModelProtocolAdapter {
 }
 
 const DEFAULT_TIMEOUT_MS = 15_000;
+const MAX_RESPONSE_BYTES = 5 * 1024 * 1024;
 const BLOCKED_METADATA_HOSTS = new Set([
   "169.254.169.254",
   "100.100.100.200",
@@ -71,6 +72,37 @@ const BLOCKED_METADATA_HOSTS = new Set([
   "metadata",
   "fd00:ec2::254",
 ]);
+
+function extractMappedIpv4(host: string): string | null {
+  const dotted = /^::ffff:(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/.exec(host);
+  if (dotted?.[1]) return dotted[1];
+  const hex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(host);
+  if (hex?.[1] && hex[2]) {
+    const hi = Number.parseInt(hex[1], 16);
+    const lo = Number.parseInt(hex[2], 16);
+    return `${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`;
+  }
+  return null;
+}
+
+function isBlockedMetadataHost(rawHostname: string): boolean {
+  const host = rawHostname
+    .toLowerCase()
+    .replace(/^\[|\]$/g, "")
+    .replace(/\.+$/, "");
+  if (BLOCKED_METADATA_HOSTS.has(host) || host.startsWith("169.254.")) {
+    return true;
+  }
+  const mappedIpv4 = extractMappedIpv4(host);
+  if (
+    mappedIpv4 &&
+    (BLOCKED_METADATA_HOSTS.has(mappedIpv4) ||
+      mappedIpv4.startsWith("169.254."))
+  ) {
+    return true;
+  }
+  return false;
+}
 
 export function validateProviderBaseUrl(rawUrl: string): string {
   const trimmed = (rawUrl ?? "").trim();
@@ -101,8 +133,7 @@ export function validateProviderBaseUrl(rawUrl: string): string {
     );
   }
 
-  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
-  if (BLOCKED_METADATA_HOSTS.has(host)) {
+  if (isBlockedMetadataHost(parsed.hostname)) {
     throw new AppError(400, "INVALID_BASE_URL", "不允许访问云元数据服务地址");
   }
 
@@ -508,20 +539,30 @@ export class FetchModelProtocolAdapter implements ModelProtocolAdapter {
     try {
       const response = await this.#fetch(url, {
         ...init,
+        redirect: "error",
         signal: controller.signal,
       });
-      const text = await response.text();
+      const text = await readTextWithLimit(response, MAX_RESPONSE_BYTES);
       let parsed: unknown = null;
-      if (text) {
+      let parseFailed = false;
+      if (text.trim()) {
         try {
           parsed = JSON.parse(text);
         } catch {
           parsed = null;
+          parseFailed = true;
         }
       }
       if (!response.ok) {
         const detail = extractUpstreamError(parsed, text, response.status);
         throw new AppError(502, "MODEL_UPSTREAM_ERROR", detail);
+      }
+      if (parseFailed) {
+        throw new AppError(
+          502,
+          "MODEL_UPSTREAM_ERROR",
+          "模型接口返回了非 JSON 响应",
+        );
       }
       return parsed ?? {};
     } catch (error) {
@@ -539,6 +580,48 @@ export class FetchModelProtocolAdapter implements ModelProtocolAdapter {
       clearTimeout(timer);
     }
   }
+}
+
+async function readTextWithLimit(
+  response: Response,
+  maxBytes: number,
+): Promise<string> {
+  const contentLength = response.headers.get("content-length");
+  if (contentLength) {
+    const declared = Number.parseInt(contentLength, 10);
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      throw new AppError(502, "MODEL_UPSTREAM_ERROR", "模型接口响应体过大");
+    }
+  }
+
+  if (!response.body) {
+    const text = await response.text();
+    if (Buffer.byteLength(text, "utf8") > maxBytes) {
+      throw new AppError(502, "MODEL_UPSTREAM_ERROR", "模型接口响应体过大");
+    }
+    return text;
+  }
+
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      totalBytes += value.byteLength;
+      if (totalBytes > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw new AppError(502, "MODEL_UPSTREAM_ERROR", "模型接口响应体过大");
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  return Buffer.concat(chunks, totalBytes).toString("utf8");
 }
 
 function buildProtocolHeaders(

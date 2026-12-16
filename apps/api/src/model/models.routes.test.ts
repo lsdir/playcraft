@@ -10,6 +10,7 @@ import { AuthService } from "../auth/service.ts";
 import { SESSION_COOKIE_NAME } from "../auth/session.ts";
 import { InMemoryOperationLogRepository } from "../operation-log/in-memory-repository.ts";
 import {
+  FetchModelProtocolAdapter,
   type ModelProtocolAdapter,
   validateProviderBaseUrl,
 } from "./adapters.ts";
@@ -38,6 +39,10 @@ describe("model management (crypto, validation, routes, isolation)", () => {
     const encrypted = box.encrypt("sk-live-1234567890abcdef");
     expect(encrypted).not.toContain("sk-live");
     expect(box.decrypt(encrypted)).toBe("sk-live-1234567890abcdef");
+    const [ver, ivHex, tagHex, dataHex] = encrypted.split(":");
+    expect(() =>
+      box.decrypt(`${ver}:${ivHex}:${tagHex?.slice(0, 8)}:${dataHex}`),
+    ).toThrow();
     expect(maskApiKey("sk-live-1234567890abcdef")).toBe("sk-l****cdef");
     expect(maskApiKey("short")).toBe("****");
     expect(maskApiKey("")).toBe("");
@@ -56,7 +61,25 @@ describe("model management (crypto, validation, routes, isolation)", () => {
     expect(() =>
       validateProviderBaseUrl("http://metadata.google.internal/v1"),
     ).toThrow();
+    expect(() =>
+      validateProviderBaseUrl("http://metadata.google.internal./v1"),
+    ).toThrow();
+    expect(() =>
+      validateProviderBaseUrl("http://[::ffff:169.254.169.254]/v1"),
+    ).toThrow();
     expect(() => validateProviderBaseUrl("file:///etc/passwd")).toThrow();
+  });
+
+  it("rejects HTTP 200 non-JSON upstream responses instead of silently succeeding", async () => {
+    const htmlFetch: typeof fetch = async () =>
+      new Response("<html><body>Not an API</body></html>", {
+        status: 200,
+        headers: { "content-type": "text/html" },
+      });
+    const adapter = new FetchModelProtocolAdapter(htmlFetch);
+    await expect(
+      adapter.listRemoteModels("openai", "https://example.com/v1", "sk-test"),
+    ).rejects.toThrow("模型接口返回了非 JSON 响应");
   });
 
   it("supports provider CRUD, encrypted key preservation, remote fetch, connectivity test, options picker, audit redaction, and tenant isolation", async () => {

@@ -395,8 +395,11 @@ export const zhCNMessages = {
   "models.provider.clearApiKey": "清空密钥",
   "models.provider.description": "描述",
   "models.provider.delete": "删除供应商",
+  "models.provider.confirmDisable":
+    "禁用供应商「{name}」后，其下的模型将无法被调用，确认禁用？",
   "models.provider.confirmDelete":
     "确认删除供应商「{name}」及其下的全部模型配置？",
+  "models.confirm.deleteModel": "确认删除模型「{name}」？",
   "models.list.title": "模型列表",
   "models.list.fetch": "拉取模型",
   "models.list.add": "添加模型",
@@ -531,6 +534,7 @@ export const zhCNMessages = {
   "err.INVALID_MODEL_PROTOCOL": "不支持的模型协议类型",
   "err.INVALID_BASE_URL": "接口地址格式不正确或不被允许",
   "err.INVALID_MODELS": "模型列表格式不正确",
+  "err.TOO_MANY_MODELS": "单个供应商的模型数量超出上限",
   "err.INVALID_MODEL_ID": "模型 ID 格式不正确",
   "err.DUPLICATE_MODEL_ID": "模型 ID 重复",
   "err.INVALID_MODEL_NAME": "模型名称格式不正确",
@@ -952,8 +956,11 @@ export const enUSMessages: Record<MessageKey, string> = {
   "models.provider.clearApiKey": "Clear Key",
   "models.provider.description": "Description",
   "models.provider.delete": "Delete Provider",
+  "models.provider.confirmDisable":
+    'Disable provider "{name}"? Its models will no longer be selectable or callable.',
   "models.provider.confirmDelete":
     'Delete provider "{name}" and all of its model configurations?',
+  "models.confirm.deleteModel": 'Delete model "{name}"?',
   "models.list.title": "Models",
   "models.list.fetch": "Fetch Models",
   "models.list.add": "Add Model",
@@ -1096,6 +1103,7 @@ export const enUSMessages: Record<MessageKey, string> = {
   "err.INVALID_MODEL_PROTOCOL": "Unsupported model protocol",
   "err.INVALID_BASE_URL": "Invalid or disallowed Base URL",
   "err.INVALID_MODELS": "Invalid models payload",
+  "err.TOO_MANY_MODELS": "Too many models configured for a single provider",
   "err.INVALID_MODEL_ID": "Invalid model ID",
   "err.DUPLICATE_MODEL_ID": "Duplicate model ID",
   "err.INVALID_MODEL_NAME": "Invalid model name",

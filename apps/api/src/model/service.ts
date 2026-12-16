@@ -261,7 +261,7 @@ export class ModelService {
         10_000,
       );
       const models = normalizeModels(
-        remote.map((item) => ({
+        remote.slice(0, MAX_MODELS_PER_PROVIDER).map((item) => ({
           id: item.id,
           name: item.name,
           type: item.type,
@@ -539,11 +539,20 @@ function parseProtocol(raw: string): ModelProtocol {
   return trimmed as ModelProtocol;
 }
 
+const MAX_MODELS_PER_PROVIDER = 500;
+
 function normalizeModels(
   rawModels: readonly ModelDefinition[],
 ): ModelDefinition[] {
   if (!Array.isArray(rawModels)) {
     throw new AppError(400, "INVALID_MODELS", "模型列表格式不正确");
+  }
+  if (rawModels.length > MAX_MODELS_PER_PROVIDER) {
+    throw new AppError(
+      400,
+      "TOO_MANY_MODELS",
+      `单个供应商最多配置 ${MAX_MODELS_PER_PROVIDER} 个模型`,
+    );
   }
   const seen = new Set<string>();
   const result: ModelDefinition[] = [];

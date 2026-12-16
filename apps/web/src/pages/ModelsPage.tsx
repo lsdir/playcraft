@@ -670,9 +670,18 @@ export function ModelsPage() {
         )
       : [...modelsProvider.models, nextItem];
 
-    handleSaveModels(nextModels);
-    setModelModalOpen(false);
-    setEditingModel(null);
+    updateMutation.mutate(
+      {
+        id: modelsProvider.id,
+        payload: { models: nextModels },
+      },
+      {
+        onSuccess() {
+          setModelModalOpen(false);
+          setEditingModel(null);
+        },
+      },
+    );
   };
 
   const handleImportRemoteModels = () => {
@@ -900,19 +909,43 @@ export function ModelsPage() {
               });
             },
           },
-          {
-            key: "toggle",
-            label: record.enabled
-              ? t("models.action.disable")
-              : t("models.action.enable"),
-            onClick: () => {
-              updateMutation.mutate({
-                id: record.id,
-                payload: { enabled: !record.enabled },
-              });
-            },
-          },
-          { type: "divider" },
+          ...(!record.enabled
+            ? [
+                {
+                  key: "enable",
+                  label: t("models.action.enable"),
+                  onClick: () => {
+                    updateMutation.mutate({
+                      id: record.id,
+                      payload: { enabled: true },
+                    });
+                  },
+                },
+              ]
+            : []),
+          { type: "divider" as const },
+          ...(record.enabled
+            ? [
+                {
+                  key: "disable",
+                  label: t("models.action.disable"),
+                  danger: true,
+                  onClick: () => {
+                    modal.confirm({
+                      title: t("models.provider.confirmDisable", {
+                        name: record.name,
+                      }),
+                      okButtonProps: { danger: true },
+                      onOk: () =>
+                        updateMutation.mutateAsync({
+                          id: record.id,
+                          payload: { enabled: false },
+                        }),
+                    });
+                  },
+                },
+              ]
+            : []),
           {
             key: "delete",
             label: t("models.action.delete"),
@@ -1327,7 +1360,17 @@ export function ModelsPage() {
                         const nextModels = modelsProvider.models.filter(
                           (m) => m.id !== record.id,
                         );
-                        handleSaveModels(nextModels);
+                        modal.confirm({
+                          title: t("models.confirm.deleteModel", {
+                            name: record.name,
+                          }),
+                          okButtonProps: { danger: true },
+                          onOk: () =>
+                            updateMutation.mutateAsync({
+                              id: modelsProvider.id,
+                              payload: { models: nextModels },
+                            }),
+                        });
                       },
                     },
                   ];
