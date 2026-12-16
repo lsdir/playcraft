@@ -6,6 +6,8 @@ import { PgAuthRepository } from "./auth/repository.ts";
 import { AuthService } from "./auth/service.ts";
 import { loadConfig } from "./config.ts";
 import { createDatabase } from "./db/client.ts";
+import { PgModelProviderRepository } from "./model/repository.ts";
+import { ModelService } from "./model/service.ts";
 import { PgOperationLogRepository } from "./operation-log/repository.ts";
 import { registerBuiltinJobs } from "./scheduler/builtin-jobs.ts";
 import { BullMqJobScheduler } from "./scheduler/engine.ts";
@@ -50,6 +52,7 @@ redis.on("ready", () => {
 const authRepository = new PgAuthRepository(db);
 const operationLogRepository = new PgOperationLogRepository(db);
 const scheduledJobRepository = new PgScheduledJobRepository(db);
+const modelProviderRepository = new PgModelProviderRepository(db);
 const objectStorage = new S3ObjectStorage(config.s3);
 
 await bootstrapAuthData(authRepository);
@@ -72,6 +75,11 @@ const schedulerService = new SchedulerService(
 );
 registerBuiltinJobs(schedulerService, authService);
 
+const modelService = new ModelService(
+  modelProviderRepository,
+  config.secretEncryptionKey,
+);
+
 const loginRateLimiter = new RedisLoginRateLimiter(redis, {
   onError(error) {
     loggerRef.warn?.({ err: error }, "Redis login rate limiter error");
@@ -83,6 +91,7 @@ const app = buildApp({
   loginRateLimiter,
   operationLogRepository,
   schedulerService,
+  modelService,
   isProduction: config.isProduction,
 });
 

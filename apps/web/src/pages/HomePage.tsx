@@ -11,6 +11,10 @@ export function HomePage() {
   const location = useLocation();
   const suffix = location.search;
 
+  if (hasPermission("model:read")) {
+    return <Navigate to={`/ai/model-providers${suffix}`} replace />;
+  }
+
   if (hasPermission("member:read")) {
     return <Navigate to={`/admin/members${suffix}`} replace />;
   }

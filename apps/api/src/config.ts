@@ -17,6 +17,7 @@ export interface ApiConfig {
   readonly port: number;
   readonly isProduction: boolean;
   readonly sessionTtlDays: number;
+  readonly secretEncryptionKey: string;
   readonly s3: S3Config;
 }
 
@@ -29,6 +30,7 @@ interface ProfileDefaults {
   readonly s3ForcePathStyle: boolean;
   readonly databaseUrl?: string;
   readonly redisUrl?: string;
+  readonly secretEncryptionKey?: string;
   readonly s3Endpoint?: string;
   readonly s3AccessKey?: string;
   readonly s3SecretKey?: string;
@@ -47,6 +49,7 @@ const DEVELOPMENT_DEFAULTS: ProfileDefaults = {
   ...BASE_DEFAULTS,
   databaseUrl: "postgres://af:af_dev_password@localhost:5432/agentic_function",
   redisUrl: "redis://localhost:6379",
+  secretEncryptionKey: "af-dev-secret-encryption-key-change-in-production",
   s3Endpoint: "http://localhost:9000",
   s3AccessKey: "af_s3_access",
   s3SecretKey: "af_s3_secret_key",
@@ -72,6 +75,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     env.REDIS_URL,
     defaults.redisUrl,
     "REDIS_URL",
+    missing,
+  );
+  const secretEncryptionKey = resolveSetting(
+    env.SECRET_ENCRYPTION_KEY,
+    defaults.secretEncryptionKey,
+    "SECRET_ENCRYPTION_KEY",
     missing,
   );
   const s3Endpoint = resolveSetting(
@@ -119,6 +128,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     port,
     isProduction,
     sessionTtlDays,
+    secretEncryptionKey,
     s3: {
       endpoint: s3Endpoint,
       region: env.S3_REGION ?? defaults.s3Region,

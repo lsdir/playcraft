@@ -57,6 +57,22 @@ export const PERMISSION_CATALOG = [
     description: "查看当前租户的后台操作日志与请求详情",
   },
   {
+    code: "model:read",
+    scope: "tenant",
+    group: "model",
+    groupLabel: "模型供应商",
+    label: "查看模型供应商",
+    description: "查看当前租户的模型供应商与模型列表",
+  },
+  {
+    code: "model:write",
+    scope: "tenant",
+    group: "model",
+    groupLabel: "模型供应商",
+    label: "管理模型供应商",
+    description: "配置模型供应商、密钥、拉取模型与测试连通性",
+  },
+  {
     code: "user:read",
     scope: "platform",
     group: "user",

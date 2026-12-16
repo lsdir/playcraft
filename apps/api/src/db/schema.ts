@@ -1,6 +1,8 @@
 import type {
   JobRunStatus,
   JobTriggerType,
+  ModelDefinition,
+  ModelProtocol,
   OperationLogOutcome,
   ScheduleConfig,
   ScheduleType,
@@ -242,5 +244,40 @@ export const scheduledJobLogs = pgTable(
     ),
     index("scheduled_job_logs_started_at_idx").on(table.startedAt),
     index("scheduled_job_logs_status_idx").on(table.status),
+  ],
+);
+
+export const modelProviders = pgTable(
+  "model_providers",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    name: varchar("name", { length: 128 }).notNull(),
+    protocol: varchar("protocol", { length: 32 })
+      .$type<ModelProtocol>()
+      .notNull(),
+    baseUrl: varchar("base_url", { length: 512 }).notNull(),
+    apiKeyEncrypted: text("api_key_encrypted").notNull().default(""),
+    apiKeyMasked: varchar("api_key_masked", { length: 64 })
+      .notNull()
+      .default(""),
+    models: jsonb("models").$type<ModelDefinition[]>().notNull().default([]),
+    enabled: boolean("enabled").notNull().default(true),
+    description: text("description").notNull().default(""),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("model_providers_tenant_id_name_unique").on(
+      table.tenantId,
+      table.name,
+    ),
+    index("model_providers_tenant_id_idx").on(table.tenantId),
   ],
 );

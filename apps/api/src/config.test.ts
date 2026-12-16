@@ -13,7 +13,7 @@ describe("loadConfig profiles", () => {
 
   it("fails fast in production when required secrets or endpoints are missing", () => {
     expect(() => loadConfig({ NODE_ENV: "production" })).toThrow(
-      /DATABASE_URL.*REDIS_URL.*S3_ENDPOINT.*S3_ACCESS_KEY.*S3_SECRET_KEY/,
+      /DATABASE_URL.*REDIS_URL.*SECRET_ENCRYPTION_KEY.*S3_ENDPOINT.*S3_ACCESS_KEY.*S3_SECRET_KEY/,
     );
   });
 
@@ -22,6 +22,7 @@ describe("loadConfig profiles", () => {
       NODE_ENV: "production",
       DATABASE_URL: "postgres://prod:pass@db.internal:5432/af",
       REDIS_URL: "redis://redis.internal:6379",
+      SECRET_ENCRYPTION_KEY: "prod-secret-encryption-key",
       S3_ENDPOINT: "https://s3.internal",
       S3_ACCESS_KEY: "prod-key",
       S3_SECRET_KEY: "prod-secret",

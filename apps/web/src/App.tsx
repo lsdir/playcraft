@@ -10,6 +10,7 @@ import { HomePage } from "./pages/HomePage.tsx";
 import { JobsPage } from "./pages/JobsPage.tsx";
 import { LoginPage } from "./pages/LoginPage.tsx";
 import { MembersPage } from "./pages/MembersPage.tsx";
+import { ModelsPage } from "./pages/ModelsPage.tsx";
 import { OperationLogsPage } from "./pages/OperationLogsPage.tsx";
 import { ProfilePage } from "./pages/ProfilePage.tsx";
 import { RolesPage } from "./pages/RolesPage.tsx";
@@ -46,6 +47,19 @@ export function App() {
       >
         <Route index element={<HomePage />} />
         <Route path="profile" element={<ProfilePage />} />
+        <Route path="ai" element={<HomePage />} />
+        <Route
+          path="ai/model-providers"
+          element={
+            <RequirePermission permission="model:read">
+              <ModelsPage />
+            </RequirePermission>
+          }
+        />
+        <Route
+          path="ai/models"
+          element={<Navigate to="/ai/model-providers" replace />}
+        />
         <Route path="admin" element={<HomePage />} />
         <Route
           path="admin/tenants"
@@ -78,6 +92,10 @@ export function App() {
               <RolesPage />
             </RequirePermission>
           }
+        />
+        <Route
+          path="admin/models"
+          element={<Navigate to="/ai/model-providers" replace />}
         />
         <Route
           path="admin/jobs"

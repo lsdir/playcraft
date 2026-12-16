@@ -25,6 +25,10 @@ export const OPERATION_LOG_ACTIONS = [
   "role.delete",
   "job.update",
   "job.trigger",
+  "model_provider.create",
+  "model_provider.update",
+  "model_provider.delete",
+  "model_provider.test",
 ] as const;
 
 export type OperationLogAction = (typeof OPERATION_LOG_ACTIONS)[number];

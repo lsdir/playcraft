@@ -29,6 +29,13 @@
       "when": 1765627200000,
       "tag": "0003_multi_tenancy",
       "breakpoints": false
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1765814400000,
+      "tag": "0004_model_providers",
+      "breakpoints": false
     }
   ]
 }
