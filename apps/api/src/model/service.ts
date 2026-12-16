@@ -154,10 +154,7 @@ export class ModelService {
     id: string,
     input: UpdateModelProviderRequest,
   ): Promise<SaveModelProviderResponse> {
-    const existing = await this.#repo.findById(tenantId, id);
-    if (!existing) {
-      throw new AppError(404, "MODEL_PROVIDER_NOT_FOUND", "模型供应商不存在");
-    }
+    const existing = await this.#requireProvider(tenantId, id);
 
     const patch: {
       name?: string;
@@ -215,9 +212,7 @@ export class ModelService {
       const effectiveApiKey =
         nextRawApiKey !== undefined
           ? nextRawApiKey
-          : existing.apiKeyEncrypted
-            ? this.#secretBox.decrypt(existing.apiKeyEncrypted)
-            : "";
+          : this.#decryptKey(existing.apiKeyEncrypted);
       const synced = await this.#tryAutoFetchModels(
         effectiveProtocol,
         effectiveBaseUrl,
@@ -294,10 +289,7 @@ export class ModelService {
     tenantId: string,
     providerId: string,
   ): Promise<RemoteModelItem[]> {
-    const provider = await this.#repo.findById(tenantId, providerId);
-    if (!provider) {
-      throw new AppError(404, "MODEL_PROVIDER_NOT_FOUND", "模型供应商不存在");
-    }
+    const provider = await this.#requireProvider(tenantId, providerId);
     const apiKey = this.#decryptKey(provider.apiKeyEncrypted);
     return this.#adapter.listRemoteModels(
       provider.protocol,
@@ -316,10 +308,7 @@ export class ModelService {
       throw new AppError(400, "INVALID_MODEL_ID", "请选择要测试的模型");
     }
 
-    const provider = await this.#repo.findById(tenantId, providerId);
-    if (!provider) {
-      throw new AppError(404, "MODEL_PROVIDER_NOT_FOUND", "模型供应商不存在");
-    }
+    const provider = await this.#requireProvider(tenantId, providerId);
 
     const targetModel = provider.models.find((m) => m.id === modelId);
     const modelType: ModelType = targetModel?.type ?? "chat";
@@ -466,10 +455,7 @@ export class ModelService {
     model: ModelDefinition;
     apiKey: string;
   }> {
-    const provider = await this.#repo.findById(tenantId, providerId);
-    if (!provider) {
-      throw new AppError(404, "MODEL_PROVIDER_NOT_FOUND", "模型供应商不存在");
-    }
+    const provider = await this.#requireProvider(tenantId, providerId);
     if (!provider.enabled) {
       throw new AppError(400, "MODEL_PROVIDER_DISABLED", "该模型供应商已禁用");
     }
@@ -494,6 +480,17 @@ export class ModelService {
       model,
       apiKey: this.#decryptKey(provider.apiKeyEncrypted),
     };
+  }
+
+  async #requireProvider(
+    tenantId: string,
+    id: string,
+  ): Promise<ModelProviderRecord> {
+    const provider = await this.#repo.findById(tenantId, id);
+    if (!provider) {
+      throw new AppError(404, "MODEL_PROVIDER_NOT_FOUND", "模型供应商不存在");
+    }
+    return provider;
   }
 
   #decryptKey(encrypted: string): string {

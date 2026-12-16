@@ -123,95 +123,14 @@ export class FetchModelProtocolAdapter implements ModelProtocolAdapter {
     timeoutMs = DEFAULT_TIMEOUT_MS,
   ): Promise<RemoteModelItem[]> {
     const cleanBase = validateProviderBaseUrl(baseUrl);
-
-    if (protocol === "openai") {
-      const headers: Record<string, string> = {};
-      if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
-      const json = await this.#requestJson(
-        `${cleanBase}/models`,
-        { method: "GET", headers },
-        timeoutMs,
-      );
-      const rawList = Array.isArray((json as { data?: unknown }).data)
-        ? ((json as { data: unknown[] }).data ?? [])
-        : [];
-      return deduplicateRemoteModels(
-        rawList
-          .map((item) => {
-            if (!isPlainRecord(item)) return null;
-            const id = asNonEmptyString(item.id);
-            if (!id) return null;
-            const displayName = asNonEmptyString(item.name) ?? id;
-            const metadata = extractOpenAiMetadata(item);
-            return buildRemoteModelItem(id, displayName, metadata);
-          })
-          .filter((item): item is RemoteModelItem => item !== null),
-      );
+    switch (protocol) {
+      case "openai":
+        return this.#listOpenAiModels(cleanBase, apiKey, timeoutMs);
+      case "anthropic":
+        return this.#listAnthropicModels(cleanBase, apiKey, timeoutMs);
+      case "gemini":
+        return this.#listGeminiModels(cleanBase, apiKey, timeoutMs);
     }
-
-    if (protocol === "anthropic") {
-      const headers: Record<string, string> = {
-        "anthropic-version": "2023-06-01",
-      };
-      if (apiKey) headers["x-api-key"] = apiKey;
-      const url = cleanBase.endsWith("/v1")
-        ? `${cleanBase}/models`
-        : `${cleanBase}/v1/models`;
-      const json = await this.#requestJson(
-        url,
-        { method: "GET", headers },
-        timeoutMs,
-      );
-      const rawList = Array.isArray((json as { data?: unknown }).data)
-        ? ((json as { data: unknown[] }).data ?? [])
-        : [];
-      return deduplicateRemoteModels(
-        rawList
-          .map((item) => {
-            if (!isPlainRecord(item)) return null;
-            const id = asNonEmptyString(item.id);
-            if (!id) return null;
-            const displayName = asNonEmptyString(item.display_name) ?? id;
-            const metadata = extractAnthropicMetadata(item);
-            return buildRemoteModelItem(id, displayName, metadata);
-          })
-          .filter((item): item is RemoteModelItem => item !== null),
-      );
-    }
-
-    // Google Gemini
-    const headers: Record<string, string> = {};
-    if (apiKey) headers["x-goog-api-key"] = apiKey;
-    const url = cleanBase.endsWith("/v1beta")
-      ? `${cleanBase}/models`
-      : `${cleanBase}/v1beta/models`;
-    const json = await this.#requestJson(
-      url,
-      { method: "GET", headers },
-      timeoutMs,
-    );
-    const rawList = Array.isArray((json as { models?: unknown }).models)
-      ? ((json as { models: unknown[] }).models ?? [])
-      : [];
-    return deduplicateRemoteModels(
-      rawList
-        .map((item) => {
-          if (!isPlainRecord(item)) return null;
-          const rawName = asNonEmptyString(item.name) ?? "";
-          const id = rawName.replace(/^models\//, "");
-          if (!id) return null;
-          const displayName = asNonEmptyString(item.displayName) ?? id;
-          const metadata = extractGeminiMetadata(item);
-          const methods = metadata.supportedFeatures ?? [];
-          const explicitType: ModelType | undefined =
-            methods.includes("embedContent") &&
-            !methods.includes("generateContent")
-              ? "embedding"
-              : undefined;
-          return buildRemoteModelItem(id, displayName, metadata, explicitType);
-        })
-        .filter((item): item is RemoteModelItem => item !== null),
-    );
   }
 
   async chat(
@@ -225,137 +144,303 @@ export class FetchModelProtocolAdapter implements ModelProtocolAdapter {
     const timeoutMs = request.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     const started = Date.now();
 
+    switch (protocol) {
+      case "openai":
+        return this.#chatOpenAi(
+          cleanBase,
+          apiKey,
+          modelId,
+          request,
+          timeoutMs,
+          started,
+        );
+      case "anthropic":
+        return this.#chatAnthropic(
+          cleanBase,
+          apiKey,
+          modelId,
+          request,
+          timeoutMs,
+          started,
+        );
+      case "gemini":
+        return this.#chatGemini(
+          cleanBase,
+          apiKey,
+          modelId,
+          request,
+          timeoutMs,
+          started,
+        );
+    }
+  }
+
+  async embed(
+    protocol: ModelProtocol,
+    baseUrl: string,
+    apiKey: string,
+    modelId: string,
+    request: AdapterEmbedRequest,
+  ): Promise<AdapterEmbedResult> {
+    const cleanBase = validateProviderBaseUrl(baseUrl);
+    const timeoutMs = request.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    const started = Date.now();
+    const inputs = Array.isArray(request.input)
+      ? [...request.input]
+      : [request.input];
+
     if (protocol === "openai") {
-      const headers: Record<string, string> = {
-        "Content-Type": "application/json",
-      };
-      if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
-
-      const body: Record<string, unknown> = {
-        model: modelId,
-        messages: request.messages,
-      };
-      if (request.temperature !== undefined) {
-        body.temperature = request.temperature;
-      }
-      if (request.maxTokens !== undefined) {
-        body.max_tokens = request.maxTokens;
-      }
-      if (request.responseFormat === "json") {
-        body.response_format = { type: "json_object" };
-      }
-
+      const headers = buildProtocolHeaders("openai", apiKey, true);
       const json = (await this.#requestJson(
-        `${cleanBase}/chat/completions`,
+        `${cleanBase}/embeddings`,
         {
           method: "POST",
           headers,
-          body: JSON.stringify(body),
+          body: JSON.stringify({ model: modelId, input: inputs }),
         },
         timeoutMs,
       )) as {
-        choices?: Array<{ message?: { content?: unknown } }>;
-        usage?: {
-          prompt_tokens?: number;
-          completion_tokens?: number;
-          total_tokens?: number;
+        data?: Array<{ embedding?: number[] }>;
+      };
+
+      const vectors = (json.data ?? []).map((item) => item.embedding ?? []);
+      return {
+        vectors,
+        latencyMs: Math.max(0, Date.now() - started),
+      };
+    }
+
+    if (protocol === "gemini") {
+      const headers = buildProtocolHeaders("gemini", apiKey, true);
+      const urlBase = ensureVersionSuffix(cleanBase, "/v1beta");
+
+      const vectors: number[][] = [];
+      for (const text of inputs) {
+        const json = (await this.#requestJson(
+          `${urlBase}/models/${encodeURIComponent(modelId)}:embedContent`,
+          {
+            method: "POST",
+            headers,
+            body: JSON.stringify({
+              content: { parts: [{ text }] },
+            }),
+          },
+          timeoutMs,
+        )) as {
+          embedding?: { values?: number[] };
         };
-      };
-
-      const content = extractOpenAiContent(json.choices?.[0]?.message?.content);
-      return {
-        content,
-        usage: json.usage
-          ? {
-              promptTokens: json.usage.prompt_tokens,
-              completionTokens: json.usage.completion_tokens,
-              totalTokens: json.usage.total_tokens,
-            }
-          : undefined,
-        latencyMs: Math.max(0, Date.now() - started),
-      };
-    }
-
-    if (protocol === "anthropic") {
-      const headers: Record<string, string> = {
-        "Content-Type": "application/json",
-        "anthropic-version": "2023-06-01",
-      };
-      if (apiKey) headers["x-api-key"] = apiKey;
-
-      const systemText = request.messages
-        .filter((m) => m.role === "system")
-        .map((m) => m.content)
-        .join("\n\n");
-      const nonSystemMessages = request.messages
-        .filter((m) => m.role !== "system")
-        .map((m) => ({ role: m.role, content: m.content }));
-
-      const body: Record<string, unknown> = {
-        model: modelId,
-        max_tokens: request.maxTokens ?? 1024,
-        messages: nonSystemMessages,
-      };
-      if (systemText) body.system = systemText;
-      if (request.temperature !== undefined) {
-        body.temperature = request.temperature;
+        vectors.push(json.embedding?.values ?? []);
       }
 
-      const url = cleanBase.endsWith("/v1")
-        ? `${cleanBase}/messages`
-        : `${cleanBase}/v1/messages`;
-      const json = (await this.#requestJson(
-        url,
-        {
-          method: "POST",
-          headers,
-          body: JSON.stringify(body),
-        },
-        timeoutMs,
-      )) as {
-        content?: Array<{ type?: string; text?: string }>;
-        usage?: { input_tokens?: number; output_tokens?: number };
-      };
-
-      const content = (json.content ?? [])
-        .filter((part) => part.type === "text" && typeof part.text === "string")
-        .map((part) => part.text ?? "")
-        .join("");
-
-      const promptTokens = json.usage?.input_tokens;
-      const completionTokens = json.usage?.output_tokens;
       return {
-        content,
-        usage: json.usage
-          ? {
-              promptTokens,
-              completionTokens,
-              totalTokens:
-                promptTokens !== undefined && completionTokens !== undefined
-                  ? promptTokens + completionTokens
-                  : undefined,
-            }
-          : undefined,
+        vectors,
         latencyMs: Math.max(0, Date.now() - started),
       };
     }
 
-    // Google Gemini
-    const headers: Record<string, string> = {
-      "Content-Type": "application/json",
-    };
-    if (apiKey) headers["x-goog-api-key"] = apiKey;
+    throw new AppError(
+      400,
+      "UNSUPPORTED_MODEL_TYPE",
+      "Anthropic 协议暂不支持向量模型调用",
+    );
+  }
 
-    const systemText = request.messages
-      .filter((m) => m.role === "system")
-      .map((m) => m.content)
-      .join("\n\n");
-    const contents = request.messages
-      .filter((m) => m.role !== "system")
-      .map((m) => ({
-        role: m.role === "assistant" ? "model" : "user",
-        parts: [{ text: m.content }],
-      }));
+  async #listOpenAiModels(
+    cleanBase: string,
+    apiKey: string,
+    timeoutMs: number,
+  ): Promise<RemoteModelItem[]> {
+    const headers = buildProtocolHeaders("openai", apiKey, false);
+    const json = await this.#requestJson(
+      `${cleanBase}/models`,
+      { method: "GET", headers },
+      timeoutMs,
+    );
+    return collectRemoteModels(extractArrayField(json, "data"), (item) => {
+      const id = asNonEmptyString(item.id);
+      if (!id) return null;
+      const displayName = asNonEmptyString(item.name) ?? id;
+      return buildRemoteModelItem(id, displayName, extractOpenAiMetadata(item));
+    });
+  }
+
+  async #listAnthropicModels(
+    cleanBase: string,
+    apiKey: string,
+    timeoutMs: number,
+  ): Promise<RemoteModelItem[]> {
+    const headers = buildProtocolHeaders("anthropic", apiKey, false);
+    const url = `${ensureVersionSuffix(cleanBase, "/v1")}/models`;
+    const json = await this.#requestJson(
+      url,
+      { method: "GET", headers },
+      timeoutMs,
+    );
+    return collectRemoteModels(extractArrayField(json, "data"), (item) => {
+      const id = asNonEmptyString(item.id);
+      if (!id) return null;
+      const displayName = asNonEmptyString(item.display_name) ?? id;
+      return buildRemoteModelItem(
+        id,
+        displayName,
+        extractAnthropicMetadata(item),
+      );
+    });
+  }
+
+  async #listGeminiModels(
+    cleanBase: string,
+    apiKey: string,
+    timeoutMs: number,
+  ): Promise<RemoteModelItem[]> {
+    const headers = buildProtocolHeaders("gemini", apiKey, false);
+    const url = `${ensureVersionSuffix(cleanBase, "/v1beta")}/models`;
+    const json = await this.#requestJson(
+      url,
+      { method: "GET", headers },
+      timeoutMs,
+    );
+    return collectRemoteModels(extractArrayField(json, "models"), (item) => {
+      const rawName = asNonEmptyString(item.name) ?? "";
+      const id = rawName.replace(/^models\//, "");
+      if (!id) return null;
+      const displayName = asNonEmptyString(item.displayName) ?? id;
+      const metadata = extractGeminiMetadata(item);
+      const methods = metadata.supportedFeatures ?? [];
+      const explicitType: ModelType | undefined =
+        methods.includes("embedContent") && !methods.includes("generateContent")
+          ? "embedding"
+          : undefined;
+      return buildRemoteModelItem(id, displayName, metadata, explicitType);
+    });
+  }
+
+  async #chatOpenAi(
+    cleanBase: string,
+    apiKey: string,
+    modelId: string,
+    request: AdapterChatRequest,
+    timeoutMs: number,
+    started: number,
+  ): Promise<AdapterChatResult> {
+    const headers = buildProtocolHeaders("openai", apiKey, true);
+    const body: Record<string, unknown> = {
+      model: modelId,
+      messages: request.messages,
+    };
+    if (request.temperature !== undefined) {
+      body.temperature = request.temperature;
+    }
+    if (request.maxTokens !== undefined) {
+      body.max_tokens = request.maxTokens;
+    }
+    if (request.responseFormat === "json") {
+      body.response_format = { type: "json_object" };
+    }
+
+    const json = (await this.#requestJson(
+      `${cleanBase}/chat/completions`,
+      {
+        method: "POST",
+        headers,
+        body: JSON.stringify(body),
+      },
+      timeoutMs,
+    )) as {
+      choices?: Array<{ message?: { content?: unknown } }>;
+      usage?: {
+        prompt_tokens?: number;
+        completion_tokens?: number;
+        total_tokens?: number;
+      };
+    };
+
+    const content = extractOpenAiContent(json.choices?.[0]?.message?.content);
+    return {
+      content,
+      usage: json.usage
+        ? {
+            promptTokens: json.usage.prompt_tokens,
+            completionTokens: json.usage.completion_tokens,
+            totalTokens: json.usage.total_tokens,
+          }
+        : undefined,
+      latencyMs: Math.max(0, Date.now() - started),
+    };
+  }
+
+  async #chatAnthropic(
+    cleanBase: string,
+    apiKey: string,
+    modelId: string,
+    request: AdapterChatRequest,
+    timeoutMs: number,
+    started: number,
+  ): Promise<AdapterChatResult> {
+    const headers = buildProtocolHeaders("anthropic", apiKey, true);
+    const { systemText, conversation } = splitSystemMessages(request.messages);
+
+    const body: Record<string, unknown> = {
+      model: modelId,
+      max_tokens: request.maxTokens ?? 1024,
+      messages: conversation.map((m) => ({ role: m.role, content: m.content })),
+    };
+    if (systemText) body.system = systemText;
+    if (request.temperature !== undefined) {
+      body.temperature = request.temperature;
+    }
+
+    const url = `${ensureVersionSuffix(cleanBase, "/v1")}/messages`;
+    const json = (await this.#requestJson(
+      url,
+      {
+        method: "POST",
+        headers,
+        body: JSON.stringify(body),
+      },
+      timeoutMs,
+    )) as {
+      content?: Array<{ type?: string; text?: string }>;
+      usage?: { input_tokens?: number; output_tokens?: number };
+    };
+
+    const content = (json.content ?? [])
+      .filter((part) => part.type === "text" && typeof part.text === "string")
+      .map((part) => part.text ?? "")
+      .join("");
+
+    const promptTokens = json.usage?.input_tokens;
+    const completionTokens = json.usage?.output_tokens;
+    return {
+      content,
+      usage: json.usage
+        ? {
+            promptTokens,
+            completionTokens,
+            totalTokens:
+              promptTokens !== undefined && completionTokens !== undefined
+                ? promptTokens + completionTokens
+                : undefined,
+          }
+        : undefined,
+      latencyMs: Math.max(0, Date.now() - started),
+    };
+  }
+
+  async #chatGemini(
+    cleanBase: string,
+    apiKey: string,
+    modelId: string,
+    request: AdapterChatRequest,
+    timeoutMs: number,
+    started: number,
+  ): Promise<AdapterChatResult> {
+    const headers = buildProtocolHeaders("gemini", apiKey, true);
+    const { systemText, conversation } = splitSystemMessages(request.messages);
+    const contents = conversation.map((m) => ({
+      role: m.role === "assistant" ? "model" : "user",
+      parts: [{ text: m.content }],
+    }));
 
     const generationConfig: Record<string, unknown> = {};
     if (request.temperature !== undefined) {
@@ -376,9 +461,7 @@ export class FetchModelProtocolAdapter implements ModelProtocolAdapter {
       body.generationConfig = generationConfig;
     }
 
-    const urlBase = cleanBase.endsWith("/v1beta")
-      ? cleanBase
-      : `${cleanBase}/v1beta`;
+    const urlBase = ensureVersionSuffix(cleanBase, "/v1beta");
     const json = (await this.#requestJson(
       `${urlBase}/models/${encodeURIComponent(modelId)}:generateContent`,
       {
@@ -413,85 +496,6 @@ export class FetchModelProtocolAdapter implements ModelProtocolAdapter {
         : undefined,
       latencyMs: Math.max(0, Date.now() - started),
     };
-  }
-
-  async embed(
-    protocol: ModelProtocol,
-    baseUrl: string,
-    apiKey: string,
-    modelId: string,
-    request: AdapterEmbedRequest,
-  ): Promise<AdapterEmbedResult> {
-    const cleanBase = validateProviderBaseUrl(baseUrl);
-    const timeoutMs = request.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-    const started = Date.now();
-    const inputs = Array.isArray(request.input)
-      ? [...request.input]
-      : [request.input];
-
-    if (protocol === "openai") {
-      const headers: Record<string, string> = {
-        "Content-Type": "application/json",
-      };
-      if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
-
-      const json = (await this.#requestJson(
-        `${cleanBase}/embeddings`,
-        {
-          method: "POST",
-          headers,
-          body: JSON.stringify({ model: modelId, input: inputs }),
-        },
-        timeoutMs,
-      )) as {
-        data?: Array<{ embedding?: number[] }>;
-      };
-
-      const vectors = (json.data ?? []).map((item) => item.embedding ?? []);
-      return {
-        vectors,
-        latencyMs: Math.max(0, Date.now() - started),
-      };
-    }
-
-    if (protocol === "gemini") {
-      const headers: Record<string, string> = {
-        "Content-Type": "application/json",
-      };
-      if (apiKey) headers["x-goog-api-key"] = apiKey;
-      const urlBase = cleanBase.endsWith("/v1beta")
-        ? cleanBase
-        : `${cleanBase}/v1beta`;
-
-      const vectors: number[][] = [];
-      for (const text of inputs) {
-        const json = (await this.#requestJson(
-          `${urlBase}/models/${encodeURIComponent(modelId)}:embedContent`,
-          {
-            method: "POST",
-            headers,
-            body: JSON.stringify({
-              content: { parts: [{ text }] },
-            }),
-          },
-          timeoutMs,
-        )) as {
-          embedding?: { values?: number[] };
-        };
-        vectors.push(json.embedding?.values ?? []);
-      }
-
-      return {
-        vectors,
-        latencyMs: Math.max(0, Date.now() - started),
-      };
-    }
-
-    throw new AppError(
-      400,
-      "UNSUPPORTED_MODEL_TYPE",
-      "Anthropic 协议暂不支持向量模型调用",
-    );
   }
 
   async #requestJson(
@@ -535,6 +539,64 @@ export class FetchModelProtocolAdapter implements ModelProtocolAdapter {
       clearTimeout(timer);
     }
   }
+}
+
+function buildProtocolHeaders(
+  protocol: ModelProtocol,
+  apiKey: string,
+  withJsonBody: boolean,
+): Record<string, string> {
+  const headers: Record<string, string> = withJsonBody
+    ? { "Content-Type": "application/json" }
+    : {};
+  if (protocol === "anthropic") {
+    headers["anthropic-version"] = "2023-06-01";
+    if (apiKey) headers["x-api-key"] = apiKey;
+  } else if (protocol === "gemini") {
+    if (apiKey) headers["x-goog-api-key"] = apiKey;
+  } else if (apiKey) {
+    headers.Authorization = `Bearer ${apiKey}`;
+  }
+  return headers;
+}
+
+function ensureVersionSuffix(cleanBase: string, suffix: string): string {
+  return cleanBase.endsWith(suffix) ? cleanBase : `${cleanBase}${suffix}`;
+}
+
+function splitSystemMessages(messages: readonly ModelChatMessage[]): {
+  systemText: string;
+  conversation: ModelChatMessage[];
+} {
+  const systemParts: string[] = [];
+  const conversation: ModelChatMessage[] = [];
+  for (const message of messages) {
+    if (message.role === "system") {
+      systemParts.push(message.content);
+    } else {
+      conversation.push(message);
+    }
+  }
+  return { systemText: systemParts.join("\n\n"), conversation };
+}
+
+function extractArrayField(json: unknown, field: string): unknown[] {
+  if (!isPlainRecord(json)) return [];
+  const value = json[field];
+  return Array.isArray(value) ? value : [];
+}
+
+function collectRemoteModels(
+  rawList: readonly unknown[],
+  mapItem: (item: Record<string, unknown>) => RemoteModelItem | null,
+): RemoteModelItem[] {
+  const items: RemoteModelItem[] = [];
+  for (const raw of rawList) {
+    if (!isPlainRecord(raw)) continue;
+    const mapped = mapItem(raw);
+    if (mapped) items.push(mapped);
+  }
+  return deduplicateRemoteModels(items);
 }
 
 function extractOpenAiContent(content: unknown): string {

@@ -49,7 +49,7 @@ import {
   Typography,
   theme,
 } from "antd";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import {
   createModelProvider,
@@ -120,6 +120,347 @@ interface ModelFormValues {
 
 function asString(value: unknown): string | undefined {
   return typeof value === "string" ? value : undefined;
+}
+
+type Translator = ReturnType<typeof useI18n>["t"];
+
+function ModelTypeTag({
+  type,
+  t,
+  noMargin,
+}: {
+  type: ModelType;
+  t: Translator;
+  noMargin?: boolean;
+}) {
+  return (
+    <Tag
+      color={type === "chat" ? "geekblue" : "gold"}
+      style={noMargin ? { marginInlineEnd: 0 } : undefined}
+    >
+      {t(`models.type.${type}` as MessageKey)}
+    </Tag>
+  );
+}
+
+function ProviderFormFields({
+  t,
+  protocolOptions,
+  apiKeyItem,
+}: {
+  t: Translator;
+  protocolOptions: Array<{ value: ModelProtocol; label: string }>;
+  apiKeyItem: ReactNode;
+}) {
+  return (
+    <>
+      <Form.Item
+        label={t("models.provider.name")}
+        name="name"
+        rules={[{ required: true, message: t("models.provider.nameRequired") }]}
+      >
+        <Input autoComplete="off" maxLength={128} />
+      </Form.Item>
+      <Form.Item
+        label={t("models.provider.protocol")}
+        name="protocol"
+        rules={[{ required: true }]}
+      >
+        <Select options={protocolOptions} />
+      </Form.Item>
+      <Form.Item
+        label={t("models.provider.baseUrl")}
+        name="baseUrl"
+        rules={[
+          { required: true, message: t("models.provider.baseUrlRequired") },
+        ]}
+      >
+        <Input autoComplete="off" maxLength={512} />
+      </Form.Item>
+      {apiKeyItem}
+      <Form.Item label={t("models.provider.description")} name="description">
+        <Input autoComplete="off" maxLength={500} />
+      </Form.Item>
+    </>
+  );
+}
+
+function TokenMetricCard({
+  label,
+  value,
+  token,
+}: {
+  label: string;
+  value: number;
+  token: ReturnType<typeof theme.useToken>["token"];
+}) {
+  return (
+    <div
+      style={{
+        padding: "12px 16px",
+        background: token.colorBgContainer,
+        border: `1px solid ${token.colorBorderSecondary}`,
+        borderRadius: token.borderRadiusLG,
+      }}
+    >
+      <Text type="secondary" style={{ fontSize: 12 }}>
+        {label}
+      </Text>
+      <div
+        style={{
+          fontSize: 22,
+          fontWeight: 600,
+          lineHeight: 1.3,
+          marginTop: 4,
+          color: token.colorTextHeading,
+        }}
+      >
+        {formatCompactTokens(value)}
+      </div>
+      <Text type="secondary" style={{ fontSize: 12 }}>
+        {value.toLocaleString()} tokens
+      </Text>
+    </div>
+  );
+}
+
+function ModalityTagList({ modalities }: { modalities: readonly string[] }) {
+  return (
+    <Space wrap size={[4, 4]}>
+      {modalities.map((mod) => (
+        <Tag
+          key={mod}
+          color={MODALITY_TAG_COLOR[mod.toLowerCase()]}
+          style={{ marginInlineEnd: 0 }}
+        >
+          {mod}
+        </Tag>
+      ))}
+    </Space>
+  );
+}
+
+function ModelDetailModal({
+  model,
+  onClose,
+  t,
+  token,
+  onCopied,
+}: {
+  model: ModelDefinition | null;
+  onClose: () => void;
+  t: Translator;
+  token: ReturnType<typeof theme.useToken>["token"];
+  onCopied: () => void;
+}) {
+  const meta = model?.metadata;
+  const hasTokenMetrics =
+    meta?.contextWindow !== undefined || meta?.maxOutputTokens !== undefined;
+  const hasStructuredSpecs = Boolean(
+    meta?.inputModalities ||
+      meta?.outputModalities ||
+      meta?.effortLevels ||
+      meta?.supportedFeatures ||
+      meta?.description,
+  );
+  const rawJsonText = meta?.raw ? JSON.stringify(meta.raw, null, 2) : "";
+
+  return (
+    <Modal
+      title={t("models.detail.title")}
+      open={Boolean(model)}
+      width={680}
+      footer={null}
+      onCancel={onClose}
+      destroyOnHidden
+    >
+      {model && (
+        <Space direction="vertical" size={16} style={{ width: "100%" }}>
+          <div
+            style={{
+              display: "flex",
+              alignItems: "flex-start",
+              justifyContent: "space-between",
+              gap: 12,
+              padding: "14px 16px",
+              background: token.colorFillAlter,
+              border: `1px solid ${token.colorBorderSecondary}`,
+              borderRadius: token.borderRadiusLG,
+            }}
+          >
+            <div style={{ minWidth: 0 }}>
+              <Title
+                level={5}
+                style={{ margin: 0, marginBottom: 6 }}
+                ellipsis={{ tooltip: model.name }}
+              >
+                {model.name}
+              </Title>
+              <Space wrap size={[8, 4]}>
+                <Text code copyable={{ text: model.id }}>
+                  {model.id}
+                </Text>
+                {meta?.ownedBy && (
+                  <Text type="secondary" style={{ fontSize: 12 }}>
+                    {t("models.detail.ownedBy")}: {meta.ownedBy}
+                  </Text>
+                )}
+              </Space>
+            </div>
+            <Space size={6} style={{ flexShrink: 0 }}>
+              <ModelTypeTag type={model.type} t={t} noMargin />
+              <Tag
+                color={model.enabled ? "success" : "default"}
+                style={{ marginInlineEnd: 0 }}
+              >
+                {model.enabled
+                  ? t("models.status.enabled")
+                  : t("models.status.disabled")}
+              </Tag>
+              {meta?.lifecycle && (
+                <Tag style={{ marginInlineEnd: 0 }}>{meta.lifecycle}</Tag>
+              )}
+            </Space>
+          </div>
+
+          {hasTokenMetrics && (
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))",
+                gap: 12,
+              }}
+            >
+              {meta?.contextWindow !== undefined && (
+                <TokenMetricCard
+                  label={t("models.detail.contextWindow")}
+                  value={meta.contextWindow}
+                  token={token}
+                />
+              )}
+              {meta?.maxOutputTokens !== undefined && (
+                <TokenMetricCard
+                  label={t("models.detail.maxOutputTokens")}
+                  value={meta.maxOutputTokens}
+                  token={token}
+                />
+              )}
+            </div>
+          )}
+
+          {hasStructuredSpecs && (
+            <Descriptions
+              bordered
+              size="small"
+              column={2}
+              labelStyle={{ width: 112 }}
+            >
+              {meta?.inputModalities && (
+                <Descriptions.Item label={t("models.detail.inputModalities")}>
+                  <ModalityTagList modalities={meta.inputModalities} />
+                </Descriptions.Item>
+              )}
+              {meta?.outputModalities && (
+                <Descriptions.Item label={t("models.detail.outputModalities")}>
+                  <ModalityTagList modalities={meta.outputModalities} />
+                </Descriptions.Item>
+              )}
+              {meta?.effortLevels && (
+                <Descriptions.Item
+                  label={t("models.detail.effortLevels")}
+                  span={2}
+                >
+                  <Space wrap size={[6, 4]}>
+                    {meta.effortLevels.map((level) => {
+                      const isDefault = level === meta.defaultEffortLevel;
+                      return (
+                        <Tag
+                          key={level}
+                          color={isDefault ? "blue" : undefined}
+                          style={{ marginInlineEnd: 0 }}
+                        >
+                          {isDefault
+                            ? `${level} · ${t("models.detail.defaultTag")}`
+                            : level}
+                        </Tag>
+                      );
+                    })}
+                  </Space>
+                </Descriptions.Item>
+              )}
+              {meta?.supportedFeatures && (
+                <Descriptions.Item
+                  label={t("models.detail.supportedFeatures")}
+                  span={2}
+                >
+                  <Space wrap size={[6, 4]}>
+                    {meta.supportedFeatures.map((feat) => (
+                      <Tag key={feat} style={{ marginInlineEnd: 0 }}>
+                        {feat}
+                      </Tag>
+                    ))}
+                  </Space>
+                </Descriptions.Item>
+              )}
+              {meta?.description && (
+                <Descriptions.Item
+                  label={t("models.detail.description")}
+                  span={2}
+                >
+                  {meta.description}
+                </Descriptions.Item>
+              )}
+            </Descriptions>
+          )}
+
+          {rawJsonText && (
+            <Collapse
+              size="small"
+              items={[
+                {
+                  key: "raw",
+                  label: t("models.detail.rawMetadata"),
+                  extra: (
+                    <Button
+                      type="link"
+                      size="small"
+                      icon={<CopyOutlined />}
+                      style={{ padding: 0, height: "auto" }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void navigator.clipboard
+                          .writeText(rawJsonText)
+                          .then(onCopied);
+                      }}
+                    >
+                      {t("models.detail.copyJson")}
+                    </Button>
+                  ),
+                  children: (
+                    <pre
+                      style={{
+                        margin: 0,
+                        padding: 12,
+                        maxHeight: 280,
+                        overflow: "auto",
+                        fontSize: 12,
+                        lineHeight: 1.5,
+                        background: token.colorFillAlter,
+                        border: `1px solid ${token.colorBorderSecondary}`,
+                        borderRadius: token.borderRadiusSM,
+                      }}
+                    >
+                      {rawJsonText}
+                    </pre>
+                  ),
+                },
+              ]}
+            />
+          )}
+        </Space>
+      )}
+    </Modal>
+  );
 }
 
 export function ModelsPage() {
@@ -745,46 +1086,18 @@ export function ModelsPage() {
           autoComplete="off"
           onFinish={(values) => createMutation.mutate(values)}
         >
-          <Form.Item
-            label={t("models.provider.name")}
-            name="name"
-            rules={[
-              { required: true, message: t("models.provider.nameRequired") },
-            ]}
-          >
-            <Input autoComplete="off" maxLength={128} />
-          </Form.Item>
-          <Form.Item
-            label={t("models.provider.protocol")}
-            name="protocol"
-            rules={[{ required: true }]}
-          >
-            <Select options={protocolOptions} />
-          </Form.Item>
-          <Form.Item
-            label={t("models.provider.baseUrl")}
-            name="baseUrl"
-            rules={[
-              {
-                required: true,
-                message: t("models.provider.baseUrlRequired"),
-              },
-            ]}
-          >
-            <Input autoComplete="off" maxLength={512} />
-          </Form.Item>
-          <Form.Item label={t("models.provider.apiKey")} name="apiKey">
-            <Input.Password
-              autoComplete="new-password"
-              placeholder={t("models.provider.apiKeyPlaceholder")}
-            />
-          </Form.Item>
-          <Form.Item
-            label={t("models.provider.description")}
-            name="description"
-          >
-            <Input autoComplete="off" maxLength={500} />
-          </Form.Item>
+          <ProviderFormFields
+            t={t}
+            protocolOptions={protocolOptions}
+            apiKeyItem={
+              <Form.Item label={t("models.provider.apiKey")} name="apiKey">
+                <Input.Password
+                  autoComplete="new-password"
+                  placeholder={t("models.provider.apiKeyPlaceholder")}
+                />
+              </Form.Item>
+            }
+          />
         </Form>
       </Modal>
 
@@ -824,66 +1137,38 @@ export function ModelsPage() {
             });
           }}
         >
-          <Form.Item
-            label={t("models.provider.name")}
-            name="name"
-            rules={[
-              { required: true, message: t("models.provider.nameRequired") },
-            ]}
-          >
-            <Input autoComplete="off" maxLength={128} />
-          </Form.Item>
-          <Form.Item
-            label={t("models.provider.protocol")}
-            name="protocol"
-            rules={[{ required: true }]}
-          >
-            <Select options={protocolOptions} />
-          </Form.Item>
-          <Form.Item
-            label={t("models.provider.baseUrl")}
-            name="baseUrl"
-            rules={[
-              {
-                required: true,
-                message: t("models.provider.baseUrlRequired"),
-              },
-            ]}
-          >
-            <Input autoComplete="off" maxLength={512} />
-          </Form.Item>
-          <Form.Item label={t("models.provider.apiKey")}>
-            <Space.Compact style={{ width: "100%" }}>
-              <Form.Item name="apiKey" noStyle>
-                <Input.Password
-                  autoComplete="new-password"
-                  placeholder={
-                    editingProvider?.hasApiKey
-                      ? `${editingProvider.apiKeyMasked} · ${t("models.provider.apiKeyKeepPlaceholder")}`
-                      : t("models.provider.apiKeyPlaceholder")
-                  }
-                />
+          <ProviderFormFields
+            t={t}
+            protocolOptions={protocolOptions}
+            apiKeyItem={
+              <Form.Item label={t("models.provider.apiKey")}>
+                <Space.Compact style={{ width: "100%" }}>
+                  <Form.Item name="apiKey" noStyle>
+                    <Input.Password
+                      autoComplete="new-password"
+                      placeholder={
+                        editingProvider?.hasApiKey
+                          ? `${editingProvider.apiKeyMasked} · ${t("models.provider.apiKeyKeepPlaceholder")}`
+                          : t("models.provider.apiKeyPlaceholder")
+                      }
+                    />
+                  </Form.Item>
+                  {editingProvider?.hasApiKey && (
+                    <Button
+                      onClick={() =>
+                        updateMutation.mutate({
+                          id: editingProvider.id,
+                          payload: { clearApiKey: true },
+                        })
+                      }
+                    >
+                      {t("models.provider.clearApiKey")}
+                    </Button>
+                  )}
+                </Space.Compact>
               </Form.Item>
-              {editingProvider?.hasApiKey && (
-                <Button
-                  onClick={() =>
-                    updateMutation.mutate({
-                      id: editingProvider.id,
-                      payload: { clearApiKey: true },
-                    })
-                  }
-                >
-                  {t("models.provider.clearApiKey")}
-                </Button>
-              )}
-            </Space.Compact>
-          </Form.Item>
-          <Form.Item
-            label={t("models.provider.description")}
-            name="description"
-          >
-            <Input autoComplete="off" maxLength={500} />
-          </Form.Item>
+            }
+          />
         </Form>
       </Modal>
 
@@ -979,9 +1264,7 @@ export function ModelsPage() {
                 dataIndex: "type",
                 width: 110,
                 render: (value: ModelType) => (
-                  <Tag color={value === "chat" ? "geekblue" : "gold"}>
-                    {t(`models.type.${value}` as MessageKey)}
-                  </Tag>
+                  <ModelTypeTag type={value} t={t} />
                 ),
               },
               {
@@ -1217,12 +1500,7 @@ export function ModelsPage() {
                         {t("models.fetch.alreadyAdded")}
                       </Tag>
                     )}
-                    <Tag
-                      color={item.type === "chat" ? "geekblue" : "gold"}
-                      style={{ marginInlineEnd: 0 }}
-                    >
-                      {t(`models.type.${item.type}` as MessageKey)}
-                    </Tag>
+                    <ModelTypeTag type={item.type} t={t} noMargin />
                   </Space>
                 </label>
               );
@@ -1232,296 +1510,13 @@ export function ModelsPage() {
       </Modal>
 
       {/* Model Detail Modal */}
-      <Modal
-        title={t("models.detail.title")}
-        open={Boolean(detailModel)}
-        width={680}
-        footer={null}
-        onCancel={() => setDetailModel(null)}
-        destroyOnHidden
-      >
-        {detailModel &&
-          (() => {
-            const meta = detailModel.metadata;
-            const hasTokenMetrics =
-              meta?.contextWindow !== undefined ||
-              meta?.maxOutputTokens !== undefined;
-            const hasStructuredSpecs = Boolean(
-              meta?.inputModalities ||
-                meta?.outputModalities ||
-                meta?.effortLevels ||
-                meta?.supportedFeatures ||
-                meta?.description,
-            );
-            const rawJsonText = meta?.raw
-              ? JSON.stringify(meta.raw, null, 2)
-              : "";
-
-            return (
-              <Space direction="vertical" size={16} style={{ width: "100%" }}>
-                {/* Identity header */}
-                <div
-                  style={{
-                    display: "flex",
-                    alignItems: "flex-start",
-                    justifyContent: "space-between",
-                    gap: 12,
-                    padding: "14px 16px",
-                    background: token.colorFillAlter,
-                    border: `1px solid ${token.colorBorderSecondary}`,
-                    borderRadius: token.borderRadiusLG,
-                  }}
-                >
-                  <div style={{ minWidth: 0 }}>
-                    <Title
-                      level={5}
-                      style={{ margin: 0, marginBottom: 6 }}
-                      ellipsis={{ tooltip: detailModel.name }}
-                    >
-                      {detailModel.name}
-                    </Title>
-                    <Space wrap size={[8, 4]}>
-                      <Text code copyable={{ text: detailModel.id }}>
-                        {detailModel.id}
-                      </Text>
-                      {meta?.ownedBy && (
-                        <Text type="secondary" style={{ fontSize: 12 }}>
-                          {t("models.detail.ownedBy")}: {meta.ownedBy}
-                        </Text>
-                      )}
-                    </Space>
-                  </div>
-                  <Space size={6} style={{ flexShrink: 0 }}>
-                    <Tag
-                      color={detailModel.type === "chat" ? "geekblue" : "gold"}
-                      style={{ marginInlineEnd: 0 }}
-                    >
-                      {t(`models.type.${detailModel.type}` as MessageKey)}
-                    </Tag>
-                    <Tag
-                      color={detailModel.enabled ? "success" : "default"}
-                      style={{ marginInlineEnd: 0 }}
-                    >
-                      {detailModel.enabled
-                        ? t("models.status.enabled")
-                        : t("models.status.disabled")}
-                    </Tag>
-                    {meta?.lifecycle && (
-                      <Tag style={{ marginInlineEnd: 0 }}>{meta.lifecycle}</Tag>
-                    )}
-                  </Space>
-                </div>
-
-                {/* Token capacity metrics */}
-                {hasTokenMetrics && (
-                  <div
-                    style={{
-                      display: "grid",
-                      gridTemplateColumns:
-                        "repeat(auto-fit, minmax(200px, 1fr))",
-                      gap: 12,
-                    }}
-                  >
-                    {meta?.contextWindow !== undefined && (
-                      <div
-                        style={{
-                          padding: "12px 16px",
-                          background: token.colorBgContainer,
-                          border: `1px solid ${token.colorBorderSecondary}`,
-                          borderRadius: token.borderRadiusLG,
-                        }}
-                      >
-                        <Text type="secondary" style={{ fontSize: 12 }}>
-                          {t("models.detail.contextWindow")}
-                        </Text>
-                        <div
-                          style={{
-                            fontSize: 22,
-                            fontWeight: 600,
-                            lineHeight: 1.3,
-                            marginTop: 4,
-                            color: token.colorTextHeading,
-                          }}
-                        >
-                          {formatCompactTokens(meta.contextWindow)}
-                        </div>
-                        <Text type="secondary" style={{ fontSize: 12 }}>
-                          {meta.contextWindow.toLocaleString()} tokens
-                        </Text>
-                      </div>
-                    )}
-                    {meta?.maxOutputTokens !== undefined && (
-                      <div
-                        style={{
-                          padding: "12px 16px",
-                          background: token.colorBgContainer,
-                          border: `1px solid ${token.colorBorderSecondary}`,
-                          borderRadius: token.borderRadiusLG,
-                        }}
-                      >
-                        <Text type="secondary" style={{ fontSize: 12 }}>
-                          {t("models.detail.maxOutputTokens")}
-                        </Text>
-                        <div
-                          style={{
-                            fontSize: 22,
-                            fontWeight: 600,
-                            lineHeight: 1.3,
-                            marginTop: 4,
-                            color: token.colorTextHeading,
-                          }}
-                        >
-                          {formatCompactTokens(meta.maxOutputTokens)}
-                        </div>
-                        <Text type="secondary" style={{ fontSize: 12 }}>
-                          {meta.maxOutputTokens.toLocaleString()} tokens
-                        </Text>
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {/* Structured specifications */}
-                {hasStructuredSpecs && (
-                  <Descriptions
-                    bordered
-                    size="small"
-                    column={2}
-                    labelStyle={{ width: 112 }}
-                  >
-                    {meta?.inputModalities && (
-                      <Descriptions.Item
-                        label={t("models.detail.inputModalities")}
-                      >
-                        <Space wrap size={[4, 4]}>
-                          {meta.inputModalities.map((mod) => (
-                            <Tag
-                              key={mod}
-                              color={MODALITY_TAG_COLOR[mod.toLowerCase()]}
-                              style={{ marginInlineEnd: 0 }}
-                            >
-                              {mod}
-                            </Tag>
-                          ))}
-                        </Space>
-                      </Descriptions.Item>
-                    )}
-                    {meta?.outputModalities && (
-                      <Descriptions.Item
-                        label={t("models.detail.outputModalities")}
-                      >
-                        <Space wrap size={[4, 4]}>
-                          {meta.outputModalities.map((mod) => (
-                            <Tag
-                              key={mod}
-                              color={MODALITY_TAG_COLOR[mod.toLowerCase()]}
-                              style={{ marginInlineEnd: 0 }}
-                            >
-                              {mod}
-                            </Tag>
-                          ))}
-                        </Space>
-                      </Descriptions.Item>
-                    )}
-                    {meta?.effortLevels && (
-                      <Descriptions.Item
-                        label={t("models.detail.effortLevels")}
-                        span={2}
-                      >
-                        <Space wrap size={[6, 4]}>
-                          {meta.effortLevels.map((level) => {
-                            const isDefault = level === meta.defaultEffortLevel;
-                            return (
-                              <Tag
-                                key={level}
-                                color={isDefault ? "blue" : undefined}
-                                style={{ marginInlineEnd: 0 }}
-                              >
-                                {isDefault
-                                  ? `${level} · ${t("models.detail.defaultTag")}`
-                                  : level}
-                              </Tag>
-                            );
-                          })}
-                        </Space>
-                      </Descriptions.Item>
-                    )}
-                    {meta?.supportedFeatures && (
-                      <Descriptions.Item
-                        label={t("models.detail.supportedFeatures")}
-                        span={2}
-                      >
-                        <Space wrap size={[6, 4]}>
-                          {meta.supportedFeatures.map((feat) => (
-                            <Tag key={feat} style={{ marginInlineEnd: 0 }}>
-                              {feat}
-                            </Tag>
-                          ))}
-                        </Space>
-                      </Descriptions.Item>
-                    )}
-                    {meta?.description && (
-                      <Descriptions.Item
-                        label={t("models.detail.description")}
-                        span={2}
-                      >
-                        {meta.description}
-                      </Descriptions.Item>
-                    )}
-                  </Descriptions>
-                )}
-
-                {/* Raw upstream payload */}
-                {rawJsonText && (
-                  <Collapse
-                    size="small"
-                    items={[
-                      {
-                        key: "raw",
-                        label: t("models.detail.rawMetadata"),
-                        extra: (
-                          <Button
-                            type="link"
-                            size="small"
-                            icon={<CopyOutlined />}
-                            style={{ padding: 0, height: "auto" }}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              void navigator.clipboard
-                                .writeText(rawJsonText)
-                                .then(() => {
-                                  message.success(t("models.detail.copied"));
-                                });
-                            }}
-                          >
-                            {t("models.detail.copyJson")}
-                          </Button>
-                        ),
-                        children: (
-                          <pre
-                            style={{
-                              margin: 0,
-                              padding: 12,
-                              maxHeight: 280,
-                              overflow: "auto",
-                              fontSize: 12,
-                              lineHeight: 1.5,
-                              background: token.colorFillAlter,
-                              border: `1px solid ${token.colorBorderSecondary}`,
-                              borderRadius: token.borderRadiusSM,
-                            }}
-                          >
-                            {rawJsonText}
-                          </pre>
-                        ),
-                      },
-                    ]}
-                  />
-                )}
-              </Space>
-            );
-          })()}
-      </Modal>
+      <ModelDetailModal
+        model={detailModel}
+        onClose={() => setDetailModel(null)}
+        t={t}
+        token={token}
+        onCopied={() => message.success(t("models.detail.copied"))}
+      />
     </PageContainer>
   );
 }
