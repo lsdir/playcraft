@@ -1,9 +1,3 @@
-import {
-  type AdminUserItem,
-  type CreateUserRequest,
-  USER_STATUSES,
-  type UserStatus,
-} from "@af/shared";
 import { CopyOutlined, DownOutlined, PlusOutlined } from "@ant-design/icons";
 import {
   type ActionType,
@@ -12,6 +6,12 @@ import {
   type ProFormInstance,
   ProTable,
 } from "@ant-design/pro-components";
+import {
+  type AdminUserItem,
+  type CreateUserRequest,
+  USER_STATUSES,
+  type UserStatus,
+} from "@pc/shared";
 import { useMutation } from "@tanstack/react-query";
 import {
   Alert,

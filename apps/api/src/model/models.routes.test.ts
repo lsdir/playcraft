@@ -1,4 +1,4 @@
-import { SYSTEM_ADMIN_USERNAME } from "@af/shared";
+import { SYSTEM_ADMIN_USERNAME } from "@pc/shared";
 import { describe, expect, it } from "vitest";
 import { buildApp } from "../app.ts";
 import {

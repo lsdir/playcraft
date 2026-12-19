@@ -5,7 +5,7 @@ import {
   SCHEDULE_TYPES,
   type ScheduleConfig,
   type ScheduleType,
-} from "@af/shared";
+} from "@pc/shared";
 import { getNextMillis } from "bullmq";
 import { AppError } from "../errors.ts";
 

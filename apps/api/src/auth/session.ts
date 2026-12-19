@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { CookieSerializeOptions } from "@fastify/cookie";
 
-export const SESSION_COOKIE_NAME = "af_session";
+export const SESSION_COOKIE_NAME = "pc_session";
 
 const TOKEN_BYTES = 32;
 

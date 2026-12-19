@@ -1,19 +1,19 @@
-name: agentic-function
+name: playcraft
 
 services:
   postgres:
     image: postgres:17-alpine
     restart: unless-stopped
     environment:
-      POSTGRES_USER: af
-      POSTGRES_PASSWORD: af_dev_password
-      POSTGRES_DB: agentic_function
+      POSTGRES_USER: pc
+      POSTGRES_PASSWORD: pc_dev_password
+      POSTGRES_DB: playcraft
     ports:
       - "5432:5432"
     volumes:
-      - af_postgres_data:/var/lib/postgresql/data
+      - pc_postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U af -d agentic_function"]
+      test: ["CMD-SHELL", "pg_isready -U pc -d playcraft"]
       interval: 5s
       timeout: 5s
       retries: 5
@@ -25,13 +25,13 @@ services:
       - "9000:9000"
       - "9001:9001"
     environment:
-      RUSTFS_ACCESS_KEY: af_s3_access
-      RUSTFS_SECRET_KEY: af_s3_secret_key
+      RUSTFS_ACCESS_KEY: pc_s3_access
+      RUSTFS_SECRET_KEY: pc_s3_secret_key
       RUSTFS_ADDRESS: 0.0.0.0:9000
       RUSTFS_CONSOLE_ADDRESS: 0.0.0.0:9001
       RUSTFS_CONSOLE_ENABLE: "true"
     volumes:
-      - af_rustfs_data:/data
+      - pc_rustfs_data:/data
     command: /data
 
   redis:
@@ -40,7 +40,7 @@ services:
     ports:
       - "6379:6379"
     volumes:
-      - af_redis_data:/data
+      - pc_redis_data:/data
     command: ["redis-server", "--appendonly", "yes"]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
@@ -49,6 +49,6 @@ services:
       retries: 5
 
 volumes:
-  af_postgres_data:
-  af_rustfs_data:
-  af_redis_data:
+  pc_postgres_data:
+  pc_rustfs_data:
+  pc_redis_data:

@@ -1,11 +1,11 @@
+import { LockOutlined, UploadOutlined } from "@ant-design/icons";
+import { PageContainer } from "@ant-design/pro-components";
 import {
   type ChangePasswordRequest,
   type PermissionCode,
   type UpdateProfileRequest,
   isSystemAdmin,
-} from "@af/shared";
-import { LockOutlined, UploadOutlined } from "@ant-design/icons";
-import { PageContainer } from "@ant-design/pro-components";
+} from "@pc/shared";
 import { useMutation } from "@tanstack/react-query";
 import {
   App as AntdApp,

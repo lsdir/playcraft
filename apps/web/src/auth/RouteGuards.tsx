@@ -1,4 +1,4 @@
-import type { PermissionCode } from "@af/shared";
+import type { PermissionCode } from "@pc/shared";
 import { Button, Result, Spin, theme } from "antd";
 import type { ReactNode } from "react";
 import { Navigate, useLocation, useNavigate } from "react-router";

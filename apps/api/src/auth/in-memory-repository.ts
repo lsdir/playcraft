@@ -13,7 +13,7 @@ import {
   type TenantStatus,
   type UserOptionItem,
   type UserStatus,
-} from "@af/shared";
+} from "@pc/shared";
 import type {
   AuthRepository,
   CreateUserRecordInput,

@@ -1,4 +1,4 @@
-import type { ApiErrorBody } from "@af/shared";
+import type { ApiErrorBody } from "@pc/shared";
 
 export class ApiError extends Error {
   readonly status: number;
@@ -42,6 +42,10 @@ export async function apiRequest<T>(
     }
 
     throw new ApiError(response.status, code, message);
+  }
+
+  if (response.status === 204) {
+    return undefined as T;
   }
 
   return (await response.json()) as T;

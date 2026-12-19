@@ -1,9 +1,9 @@
 **English** | [简体中文](README.zh-CN.md)
 
-# agentic-function
+# Playcraft
 
-**Natural language in, executable functions out — a remote execution layer for
-agents.**
+**Craft natural language intent into deterministic playbooks — a remote execution
+layer for agents.**
 
 ## Why this exists
 
@@ -47,7 +47,7 @@ That makes the callable surface dynamic. A conventional tool service publishes a
 fixed set of capabilities at startup. Here the exposure layer grows at runtime:
 a new intent becomes a new callable function, without redeploying anything.
 
-| | A conventional static tool service | agentic-function |
+| | A conventional static tool service | Playcraft |
 |---|---|---|
 | Callable surface | Fixed at startup | Grows as intents are expressed |
 | Function author | A developer | Generated, reviewed as code |

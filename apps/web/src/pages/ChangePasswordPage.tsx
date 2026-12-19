@@ -1,6 +1,6 @@
-import type { ChangePasswordRequest } from "@af/shared";
 import { LockOutlined } from "@ant-design/icons";
 import { LoginForm, ProFormText } from "@ant-design/pro-components";
+import type { ChangePasswordRequest } from "@pc/shared";
 import { useMutation } from "@tanstack/react-query";
 import { App as AntdApp, Button, theme } from "antd";
 import { useLocation, useNavigate } from "react-router";

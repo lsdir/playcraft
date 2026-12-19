@@ -2,7 +2,7 @@
 
 # 架构设计
 
-本文档记录 `agentic-function` 目前已确定的语言、仓库结构、技术栈与核心运行边界。
+本文档记录 **Playcraft** 目前已确定的语言、仓库结构、技术栈与核心运行边界。
 这是一份设计基线，尚未定案的细节暂不写入。
 
 ## 语言与仓库结构
@@ -44,6 +44,7 @@ packages/
 - **图像处理**：**`sharp`**（在写入对象存储前对用户头像等上传图片进行方向纠正、
   剥离 EXIF、降分辨率缩放与重编码压缩）
 - **Schema 校验**：**Ajv**（校验函数输入与输出的 JSON Schema）
+- **AI 调用与编排**：**Vercel AI SDK（`ai`）** 配合 **`@ai-sdk/openai`** / **`@ai-sdk/anthropic`** / **`@ai-sdk/google`** 与 **`zod`**（全部运行在服务端，按请求动态注入租户解密后的 API Key，统一承载多协议调用、结构化输出、流式 SSE 与可控的验证-修复 Loop）
 - **静态检查**：**TypeScript Compiler API**（发布前校验语法与允许的 `import`）
 - **容器调度**：抽象 `SandboxRuntime` 接口，一期通过 **`dockerode`** 对接
   **Docker Engine API**

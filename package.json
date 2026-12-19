@@ -1,13 +1,13 @@
 {
-  "name": "agentic-function",
+  "name": "playcraft",
   "private": true,
   "type": "module",
   "engines": {
     "node": ">=24.0.0"
   },
   "scripts": {
-    "dev:api": "pnpm --filter @af/api dev",
-    "dev:web": "pnpm --filter @af/web dev",
+    "dev:api": "pnpm --filter @pc/api dev",
+    "dev:web": "pnpm --filter @pc/web dev",
     "build": "pnpm -r build",
     "typecheck": "pnpm -r typecheck",
     "test": "vitest run",

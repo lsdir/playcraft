@@ -15,6 +15,10 @@ export function HomePage({ scope = "all" }: HomePageProps) {
   const location = useLocation();
   const suffix = location.search;
 
+  if (scope !== "admin" && hasPermission("playbook:read")) {
+    return <Navigate to={`/ai/playbooks${suffix}`} replace />;
+  }
+
   if (scope !== "admin" && hasPermission("model:read")) {
     return <Navigate to={`/ai/model-providers${suffix}`} replace />;
   }

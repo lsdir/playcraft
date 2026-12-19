@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { OperationLogItem, PaginatedResult } from "@af/shared";
+import type { OperationLogItem, PaginatedResult } from "@pc/shared";
 import type {
   CreateOperationLogInput,
   OperationLogListFilter,

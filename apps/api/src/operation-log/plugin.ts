@@ -1,4 +1,4 @@
-import type { OperationLogOutcome } from "@af/shared";
+import type { OperationLogOutcome } from "@pc/shared";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { redactPayload } from "./redact.ts";
 import type { OperationLogRepository } from "./repository.ts";

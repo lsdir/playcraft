@@ -1,3 +1,6 @@
+import { createAnthropic } from "@ai-sdk/anthropic";
+import { createGoogleGenerativeAI } from "@ai-sdk/google";
+import { createOpenAI } from "@ai-sdk/openai";
 import {
   type CreateModelProviderRequest,
   type ListModelProvidersQuery,
@@ -14,7 +17,8 @@ import {
   type SaveModelProviderResponse,
   type TestModelResponse,
   type UpdateModelProviderRequest,
-} from "@af/shared";
+} from "@pc/shared";
+import type { LanguageModel } from "ai";
 import {
   normalizePage,
   normalizePageSize,
@@ -442,6 +446,79 @@ export class ModelService {
       providerId: provider.id,
       providerName: provider.name,
       modelId: model.id,
+    };
+  }
+
+  async resolveLanguageModel(
+    tenantId: string,
+    providerId: string,
+    modelId: string,
+  ): Promise<{
+    languageModel: LanguageModel;
+    providerId: string;
+    providerName: string;
+    modelId: string;
+    protocol: ModelProtocol;
+    contextWindow?: number;
+  }> {
+    const { provider, model, apiKey } = await this.#resolveActiveModel(
+      tenantId,
+      providerId,
+      modelId,
+      "chat",
+    );
+    const cleanBase = provider.baseUrl.replace(/\/+$/, "");
+
+    let languageModel: LanguageModel;
+    switch (provider.protocol) {
+      case "openai": {
+        const openai = createOpenAI({
+          baseURL: cleanBase,
+          apiKey: apiKey || "ollama",
+        });
+        languageModel = openai.chat(model.id);
+        break;
+      }
+      case "anthropic": {
+        const baseURL = /\/v\d+$/.test(cleanBase)
+          ? cleanBase
+          : `${cleanBase}/v1`;
+        const anthropic = createAnthropic({
+          baseURL,
+          apiKey,
+        });
+        languageModel = anthropic(model.id);
+        break;
+      }
+      case "gemini": {
+        const baseURL = /\/v1beta$/.test(cleanBase)
+          ? cleanBase
+          : `${cleanBase}/v1beta`;
+        const useInteractionsApi =
+          apiKey.startsWith("AQ.") || model.id.includes("helium");
+        const google = createGoogleGenerativeAI({
+          baseURL,
+          apiKey,
+          ...(useInteractionsApi
+            ? { headers: { "Api-Revision": "2026-05-20" } }
+            : {}),
+        });
+        languageModel = useInteractionsApi
+          ? google.interactions(model.id)
+          : google(model.id);
+        break;
+      }
+    }
+
+    return {
+      languageModel,
+      providerId: provider.id,
+      providerName: provider.name,
+      modelId: model.id,
+      protocol: provider.protocol,
+      ...(model.metadata?.contextWindow
+        ? { contextWindow: model.metadata.contextWindow }
+        : {}),
     };
   }
 

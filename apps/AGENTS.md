@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Deployable or independently runnable applications that make up `agentic-function`.
+Deployable or independently runnable applications that make up **Playcraft**.
 Code shared across two or more apps does not belong here; extract it to `packages/`.
 
 ## Layout

@@ -1,4 +1,4 @@
-import type { ModelType } from "@af/shared";
+import type { ModelType } from "@pc/shared";
 import { useQuery } from "@tanstack/react-query";
 import { Select } from "antd";
 import { useMemo } from "react";
@@ -17,6 +17,9 @@ export interface ModelSelectorProps {
   readonly placeholder?: string;
   readonly disabled?: boolean;
   readonly allowClear?: boolean;
+  readonly size?: "small" | "middle" | "large";
+  readonly variant?: "outlined" | "borderless" | "filled";
+  readonly popupMatchSelectWidth?: boolean | number;
   readonly style?: React.CSSProperties;
 }
 
@@ -44,6 +47,9 @@ export function ModelSelector({
   placeholder,
   disabled,
   allowClear = true,
+  size,
+  variant,
+  popupMatchSelectWidth,
   style,
 }: ModelSelectorProps) {
   const { t } = useI18n();
@@ -75,6 +81,9 @@ export function ModelSelector({
       showSearch
       allowClear={allowClear}
       disabled={disabled}
+      size={size}
+      variant={variant}
+      popupMatchSelectWidth={popupMatchSelectWidth}
       loading={query.isLoading}
       style={{ minWidth: 220, ...style }}
       placeholder={placeholder ?? t("models.selector.placeholder")}

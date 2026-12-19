@@ -2,7 +2,7 @@ import type {
   OperationLogItem,
   OperationLogOutcome,
   PaginatedResult,
-} from "@af/shared";
+} from "@pc/shared";
 import {
   type SQL,
   and,

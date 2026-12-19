@@ -31,6 +31,6 @@ describe("loadConfig profiles", () => {
     expect(config.profile).toBe("production");
     expect(config.isProduction).toBe(true);
     expect(config.port).toBe(8080);
-    expect(config.s3.bucket).toBe("agentic-function");
+    expect(config.s3.bucket).toBe("playcraft");
   });
 });

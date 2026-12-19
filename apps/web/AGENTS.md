@@ -2,7 +2,7 @@
 
 ## Purpose
 
-React 19 + Ant Design Pro web console (static SPA) for `agentic-function`.
+React 19 + Ant Design Pro web console (static SPA) for **Playcraft**.
 Server-side business logic belongs in `apps/api/`, and contracts shared with the
 API belong in `packages/shared/`.
 
@@ -19,4 +19,5 @@ API belong in `packages/shared/`.
 ## Rules
 
 - Route all backend requests through `src/api/` instead of calling `fetch` directly inside pages or components.
-- Follow the project UI design specifications in `.agents/skills/af-design/specs/` when adding or modifying pages, menus, tables, or routes.
+- Before adding or modifying UI pages, menus, tables, or routes, run `python3 .agents/skills/pc-taste/scripts/list-tastes.py --scope ui` to discover Taste metadata, then read only the full text of the matching documents under `.agents/skills/pc-taste/tastes/`. Never rely on memory after context compaction or across phases—re-load matching Taste documents on demand.
+- High-frequency UI red lines (full principles live in the loaded Taste documents): do not place explanatory paragraphs or `<Alert>` banners for non-blocking states (express state via `Tag` or active highlight), and do not hardcode colors instead of Ant Design semantic tokens.

@@ -21,6 +21,7 @@ function BodyThemeSync() {
   const { token } = theme.useToken();
 
   useEffect(() => {
+    document.documentElement.style.scrollbarGutter = "stable";
     document.body.style.backgroundColor = token.colorBgLayout;
     document.body.style.color = token.colorText;
   }, [token.colorBgLayout, token.colorText]);
@@ -31,9 +32,25 @@ function BodyThemeSync() {
 function ThemedRoot() {
   const { antdLocale } = useI18n();
   const { algorithm } = useThemeMode();
+  const baseToken = theme.getDesignToken({ algorithm });
 
   return (
-    <ConfigProvider locale={antdLocale} theme={{ algorithm }}>
+    <ConfigProvider
+      locale={antdLocale}
+      theme={{
+        algorithm,
+        components: {
+          Breadcrumb: {
+            fontSize: 13,
+            itemColor: baseToken.colorTextSecondary,
+            linkColor: baseToken.colorTextSecondary,
+            separatorColor: baseToken.colorTextQuaternary,
+            lastItemColor: baseToken.colorText,
+            linkHoverColor: baseToken.colorText,
+          },
+        },
+      }}
+    >
       <BodyThemeSync />
       <AntdApp>
         <QueryClientProvider client={queryClient}>

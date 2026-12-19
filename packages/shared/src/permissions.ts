@@ -73,6 +73,22 @@ export const PERMISSION_CATALOG = [
     description: "配置模型供应商、密钥、拉取模型与测试连通性",
   },
   {
+    code: "playbook:read",
+    scope: "tenant",
+    group: "playbook",
+    groupLabel: "剧本",
+    label: "查看剧本",
+    description: "查看当前租户的剧本列表、详情、草稿与发布版本",
+  },
+  {
+    code: "playbook:write",
+    scope: "tenant",
+    group: "playbook",
+    groupLabel: "剧本",
+    label: "管理剧本",
+    description: "创建与编辑剧本草稿、使用 AI 生成代码、发布与回滚版本",
+  },
+  {
     code: "user:read",
     scope: "platform",
     group: "user",

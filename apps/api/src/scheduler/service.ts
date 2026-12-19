@@ -12,7 +12,7 @@ import {
   type ScheduledJobItem,
   type ScheduledJobLogItem,
   type UpdateScheduledJobRequest,
-} from "@af/shared";
+} from "@pc/shared";
 import {
   normalizePage,
   normalizePageSize,

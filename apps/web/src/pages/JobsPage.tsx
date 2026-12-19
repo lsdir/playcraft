@@ -1,3 +1,11 @@
+import { DownOutlined } from "@ant-design/icons";
+import {
+  type ActionType,
+  PageContainer,
+  type ProColumns,
+  type ProFormInstance,
+  ProTable,
+} from "@ant-design/pro-components";
 import {
   type CronScheduleConfig,
   type IntervalScheduleConfig,
@@ -12,15 +20,7 @@ import {
   type ScheduledJobItem,
   type ScheduledJobLogItem,
   type UpdateScheduledJobRequest,
-} from "@af/shared";
-import { DownOutlined } from "@ant-design/icons";
-import {
-  type ActionType,
-  PageContainer,
-  type ProColumns,
-  type ProFormInstance,
-  ProTable,
-} from "@ant-design/pro-components";
+} from "@pc/shared";
 import { useMutation } from "@tanstack/react-query";
 import {
   App as AntdApp,

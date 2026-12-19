@@ -3,7 +3,7 @@ import type {
   ChangePasswordRequest,
   LoginRequest,
   UpdateProfileRequest,
-} from "@af/shared";
+} from "@pc/shared";
 import { ApiError, apiRequest } from "./client.ts";
 
 export async function fetchCurrentUser(): Promise<AuthResponse["user"] | null> {

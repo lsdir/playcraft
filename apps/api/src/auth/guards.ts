@@ -1,4 +1,4 @@
-import { type AuthUser, type PermissionCode, isSystemAdmin } from "@af/shared";
+import { type AuthUser, type PermissionCode, isSystemAdmin } from "@pc/shared";
 import type { FastifyRequest, preHandlerHookHandler } from "fastify";
 import { AppError } from "../errors.ts";
 import type { AuthService } from "./service.ts";

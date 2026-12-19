@@ -2,7 +2,7 @@ import type {
   ModelDefinition,
   ModelProtocol,
   PaginatedResult,
-} from "@af/shared";
+} from "@pc/shared";
 import { type SQL, and, asc, count, eq, ilike } from "drizzle-orm";
 import type { Database } from "../db/client.ts";
 import { escapeLike } from "../db/query.ts";

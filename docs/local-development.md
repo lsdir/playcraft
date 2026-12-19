@@ -12,10 +12,10 @@
 
 ```bash
 pnpm install
-pnpm --filter @af/shared build
+pnpm --filter @pc/shared build
 ```
 
-`@af/shared` must be compiled into `dist/` before running `apps/api` directly on Node.js 24, and rebuilt whenever `packages/shared/src/` changes.
+`@pc/shared` must be compiled into `dist/` before running `apps/api` directly on Node.js 24, and rebuilt whenever `packages/shared/src/` changes.
 
 ## 2. Start local infrastructure
 
@@ -34,7 +34,7 @@ When `NODE_ENV` is not `production`, `apps/api` uses local development defaults 
 ## 3. Run database migrations
 
 ```bash
-pnpm --filter @af/api db:migrate
+pnpm --filter @pc/api db:migrate
 ```
 
 ## 4. Start development servers

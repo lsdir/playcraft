@@ -5,7 +5,7 @@ import {
   type OperationLogOutcome,
   type PaginatedResult,
   isSystemAdmin,
-} from "@af/shared";
+} from "@pc/shared";
 import type { FastifyInstance } from "fastify";
 import { type AuthGuards, requireTenantId } from "../auth/guards.ts";
 import {
