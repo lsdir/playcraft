@@ -115,145 +115,34 @@ import {
 } from "../utils/monacoTheme.ts";
 import { parseEnumParam, withTenantQuery } from "../utils/urlQuery.ts";
 
-const STEP_KEYS = ["sop", "schema", "tests", "code"] as const;
-
-function StepsFlowIcon({
-  size = 14,
-  color,
-}: {
-  size?: number;
-  color?: string;
-}) {
-  return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 16 16"
-      fill="none"
-      aria-hidden="true"
-      style={{ display: "block", color }}
-    >
-      <circle cx="2.75" cy="8" r="1.75" fill="currentColor" />
-      <circle cx="8" cy="8" r="1.75" fill="currentColor" />
-      <circle
-        cx="13.25"
-        cy="8"
-        r="1.65"
-        stroke="currentColor"
-        strokeWidth="1.4"
-      />
-      <path
-        d="M4.5 8h1.75M9.75 8h1.85"
-        stroke="currentColor"
-        strokeWidth="1.4"
-        strokeLinecap="round"
-      />
-    </svg>
-  );
-}
-const OUTLINE_OPEN_STORAGE_KEY = "pc:sop:outline-open:v2";
-const AI_SIDEBAR_OPEN_STORAGE_KEY = "pc:sop:ai-open";
-const OUTLINE_WIDTH_STORAGE_KEY = "pc:sop:outline-width";
-const AI_WIDTH_STORAGE_KEY = "pc:sop:ai-width";
-const DEFAULT_OUTLINE_WIDTH = 224;
-const DEFAULT_AI_WIDTH = 348;
-const MIN_OUTLINE_WIDTH = 160;
-const MAX_OUTLINE_WIDTH = 380;
-const MIN_AI_WIDTH = 280;
-const MAX_AI_WIDTH = 560;
-const MIN_SOP_CENTER_WIDTH = 340;
-const PANEL_TRANSITION =
-  "width 0.24s cubic-bezier(0.22, 1, 0.36, 1), margin 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease, transform 0.24s cubic-bezier(0.22, 1, 0.36, 1)";
-
-function readStoredBool(key: string, fallback: boolean): boolean {
-  try {
-    const raw = window.localStorage.getItem(key);
-    if (raw === "true") return true;
-    if (raw === "false") return false;
-  } catch {
-    // ignore storage errors
-  }
-  return fallback;
-}
-
-function readStoredWidth(
-  key: string,
-  fallback: number,
-  min: number,
-  max: number,
-): number {
-  try {
-    const raw = Number(window.localStorage.getItem(key));
-    if (Number.isFinite(raw) && raw >= min && raw <= max) {
-      return Math.round(raw);
-    }
-  } catch {
-    // ignore storage errors
-  }
-  return fallback;
-}
+import {
+  AI_SIDEBAR_OPEN_STORAGE_KEY,
+  AI_WIDTH_STORAGE_KEY,
+  DEFAULT_AI_WIDTH,
+  DEFAULT_OUTLINE_WIDTH,
+  type DiffModalState,
+  type FloatingSelectionAction,
+  MAX_AI_WIDTH,
+  MAX_OUTLINE_WIDTH,
+  MIN_AI_WIDTH,
+  MIN_OUTLINE_WIDTH,
+  MIN_SOP_CENTER_WIDTH,
+  type MonacoCodeEditor,
+  OUTLINE_OPEN_STORAGE_KEY,
+  OUTLINE_WIDTH_STORAGE_KEY,
+  PANEL_TRANSITION,
+  type PendingSopDiff,
+  STATUS_TAG_COLOR,
+  STEP_KEYS,
+  type SettingsFormValues,
+  StepsFlowIcon,
+  isSchemaEmpty,
+  parseJsonObject,
+  readStoredBool,
+  readStoredWidth,
+} from "./playbook-editor/editorHelpers.tsx";
 
 const { Text } = Typography;
-
-const STATUS_TAG_COLOR: Record<PlaybookStatus, string> = {
-  draft: "default",
-  published: "success",
-  disabled: "error",
-};
-
-interface DiffModalState {
-  title: string;
-  original: string;
-  modified: string;
-  language: "typescript" | "json";
-}
-
-interface PendingSopDiff {
-  original: string;
-  modified: string;
-}
-
-interface FloatingSelectionAction {
-  top: number;
-  left: number;
-  startLine: number;
-  startColumn: number;
-  endLine: number;
-  endColumn: number;
-  text: string;
-}
-
-type MonacoCodeEditor = Parameters<OnMount>[0];
-
-interface SettingsFormValues {
-  name: string;
-  description?: string;
-  iconUrl?: string | null;
-}
-
-function parseJsonObject(raw: string): Record<string, unknown> | null {
-  try {
-    const parsed = JSON.parse(raw);
-    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-      return parsed as Record<string, unknown>;
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
-
-function isSchemaEmpty(text: string): boolean {
-  const parsed = parseJsonObject(text);
-  if (!parsed) return false;
-  const props = parsed.properties;
-  return (
-    !props ||
-    typeof props !== "object" ||
-    Array.isArray(props) ||
-    Object.keys(props as Record<string, unknown>).length === 0
-  );
-}
 
 export function PlaybookEditorPage() {
   const navigate = useNavigate();
