@@ -2,7 +2,7 @@ import type {
   PaginatedResult,
   ScheduledJobItem,
   ScheduledJobLogItem,
-} from "@af/shared";
+} from "@pc/shared";
 import type { LightMyRequestResponse } from "fastify";
 import { describe, expect, it } from "vitest";
 import { buildApp } from "../app.ts";

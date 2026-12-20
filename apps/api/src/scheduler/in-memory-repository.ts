@@ -6,7 +6,7 @@ import type {
   ScheduleType,
   ScheduledJobItem,
   ScheduledJobLogItem,
-} from "@af/shared";
+} from "@pc/shared";
 import type {
   CreateJobLogInput,
   FinishJobLogInput,

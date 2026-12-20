@@ -3,7 +3,7 @@
 # Architecture
 
 This document records the agreed language, repository layout, technology stack,
-and core runtime boundaries for `agentic-function`. It is a design baseline;
+and core runtime boundaries for **Playcraft**. It is a design baseline;
 implementation details not yet settled are intentionally left out.
 
 ## Language and repository layout
@@ -49,6 +49,11 @@ Development and verification tooling:
   object storage)
 - **Schema validation**: **Ajv** (JSON Schema validation for function inputs and
   outputs)
+- **AI SDK & orchestration**: **Vercel AI SDK (`ai`)** with
+  **`@ai-sdk/openai`** / **`@ai-sdk/anthropic`** / **`@ai-sdk/google`** and
+  **`zod`** (runs server-side only, dynamically injecting decrypted tenant API
+  keys per request for multi-protocol calls, structured outputs, SSE streaming,
+  and deterministic verify-repair loops)
 - **Static check**: **TypeScript Compiler API** (pre-publish syntax and import
   checks)
 - **Container integration**: Abstract `SandboxRuntime` interface, targeting the

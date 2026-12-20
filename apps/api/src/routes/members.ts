@@ -4,7 +4,7 @@ import type {
   PaginatedResult,
   TenantMemberItem,
   UserStatus,
-} from "@af/shared";
+} from "@pc/shared";
 import type { FastifyInstance } from "fastify";
 import { type AuthGuards, requireTenantId } from "../auth/guards.ts";
 import type { AuthService } from "../auth/service.ts";

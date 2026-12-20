@@ -1,4 +1,4 @@
-import type { ApiErrorBody } from "@af/shared";
+import type { ApiErrorBody } from "@pc/shared";
 import type { FastifyError, FastifyReply, FastifyRequest } from "fastify";
 
 export class AppError extends Error {

@@ -6,7 +6,7 @@ import {
   type RoleItem,
   type UpdateRoleRequest,
   isSystemAdmin,
-} from "@af/shared";
+} from "@pc/shared";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { type AuthGuards, requireTenantId } from "../auth/guards.ts";
 import type { AuthService } from "../auth/service.ts";

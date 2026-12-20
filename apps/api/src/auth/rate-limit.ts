@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 const DEFAULT_WINDOW_MS = 15 * 60 * 1000;
 const DEFAULT_MAX_ATTEMPTS_PER_IP = 30;
 const DEFAULT_MAX_ATTEMPTS_PER_ACCOUNT = 10;
-const DEFAULT_KEY_PREFIX = "af:ratelimit:login";
+const DEFAULT_KEY_PREFIX = "pc:ratelimit:login";
 const MAX_IP_SEGMENT_LENGTH = 64;
 
 const CONSUME_SLIDING_WINDOW_LUA = `

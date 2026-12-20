@@ -36,7 +36,7 @@ import type {
   UpdateTenantRequest,
   UpdateUserRequest,
   UserOptionItem,
-} from "@af/shared";
+} from "@pc/shared";
 import { apiRequest } from "./client.ts";
 
 function buildQuerySuffix(

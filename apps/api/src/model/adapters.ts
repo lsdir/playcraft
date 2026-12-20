@@ -3,7 +3,7 @@ import type {
   ModelProtocol,
   ModelType,
   RemoteModelItem,
-} from "@af/shared";
+} from "@pc/shared";
 import { AppError } from "../errors.ts";
 
 export interface ModelChatMessage {
@@ -324,7 +324,10 @@ export class FetchModelProtocolAdapter implements ModelProtocolAdapter {
     apiKey: string,
     timeoutMs: number,
   ): Promise<RemoteModelItem[]> {
-    const headers = buildProtocolHeaders("gemini", apiKey, false);
+    const headers: Record<string, string> = {
+      ...buildProtocolHeaders("gemini", apiKey, false),
+      ...(apiKey.startsWith("AQ.") ? { "Api-Revision": "2026-05-20" } : {}),
+    };
     const url = `${ensureVersionSuffix(cleanBase, "/v1beta")}/models`;
     const json = await this.#requestJson(
       url,
@@ -466,6 +469,17 @@ export class FetchModelProtocolAdapter implements ModelProtocolAdapter {
     timeoutMs: number,
     started: number,
   ): Promise<AdapterChatResult> {
+    if (apiKey.startsWith("AQ.") || modelId.includes("helium")) {
+      return this.#chatGeminiInteractions(
+        cleanBase,
+        apiKey,
+        modelId,
+        request,
+        timeoutMs,
+        started,
+      );
+    }
+
     const headers = buildProtocolHeaders("gemini", apiKey, true);
     const { systemText, conversation } = splitSystemMessages(request.messages);
     const contents = conversation.map((m) => ({
@@ -523,6 +537,89 @@ export class FetchModelProtocolAdapter implements ModelProtocolAdapter {
             promptTokens: json.usageMetadata.promptTokenCount,
             completionTokens: json.usageMetadata.candidatesTokenCount,
             totalTokens: json.usageMetadata.totalTokenCount,
+          }
+        : undefined,
+      latencyMs: Math.max(0, Date.now() - started),
+    };
+  }
+
+  async #chatGeminiInteractions(
+    cleanBase: string,
+    apiKey: string,
+    modelId: string,
+    request: AdapterChatRequest,
+    timeoutMs: number,
+    started: number,
+  ): Promise<AdapterChatResult> {
+    const headers: Record<string, string> = {
+      ...buildProtocolHeaders("gemini", apiKey, true),
+      "Api-Revision": "2026-05-20",
+    };
+    const { systemText, conversation } = splitSystemMessages(request.messages);
+    const input =
+      conversation.length === 1 && conversation[0]?.role === "user"
+        ? conversation[0].content
+        : conversation.map((m) => ({
+            role: m.role === "assistant" ? "model" : "user",
+            content: [{ type: "text", text: m.content }],
+          }));
+
+    const body: Record<string, unknown> = {
+      model: modelId,
+      input,
+    };
+    if (systemText) {
+      body.system_instruction = systemText;
+    }
+
+    const urlBase = ensureVersionSuffix(cleanBase, "/v1beta");
+    const json = (await this.#requestJson(
+      `${urlBase}/interactions`,
+      {
+        method: "POST",
+        headers,
+        body: JSON.stringify(body),
+      },
+      timeoutMs,
+    )) as {
+      output_text?: string;
+      outputs?: Array<{ type?: string; text?: string }>;
+      steps?: Array<{
+        type?: string;
+        content?: Array<{ type?: string; text?: string }>;
+      }>;
+      usage?: {
+        total_input_tokens?: number;
+        total_output_tokens?: number;
+        total_tokens?: number;
+      };
+    };
+
+    const stepText = (json.steps ?? [])
+      .filter((step) => step.type === "model_output")
+      .flatMap((step) => step.content ?? [])
+      .filter((item) => item.type === "text" || typeof item.text === "string")
+      .map((item) => item.text ?? "")
+      .join("");
+
+    const content =
+      typeof json.output_text === "string"
+        ? json.output_text
+        : stepText ||
+          (json.outputs ?? [])
+            .filter(
+              (item) => item.type === "text" || typeof item.text === "string",
+            )
+            .map((item) => item.text ?? "")
+            .join("");
+
+    return {
+      content,
+      usage: json.usage
+        ? {
+            promptTokens: json.usage.total_input_tokens,
+            completionTokens: json.usage.total_output_tokens,
+            totalTokens: json.usage.total_tokens,
           }
         : undefined,
       latencyMs: Math.max(0, Date.now() - started),

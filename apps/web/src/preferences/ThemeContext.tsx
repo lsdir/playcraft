@@ -9,7 +9,7 @@ import {
 
 export type ThemeMode = "light" | "dark";
 
-const STORAGE_KEY = "af_theme";
+const STORAGE_KEY = "pc_theme";
 
 function readInitialTheme(): ThemeMode {
   try {

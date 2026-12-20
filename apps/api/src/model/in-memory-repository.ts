@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { PaginatedResult } from "@af/shared";
+import type { PaginatedResult } from "@pc/shared";
 import type {
   CreateModelProviderRecordInput,
   ModelProviderListFilter,

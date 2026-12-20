@@ -4,7 +4,7 @@ import type {
   JobTriggerType,
   OnceScheduleConfig,
   ScheduledJobItem,
-} from "@af/shared";
+} from "@pc/shared";
 import { Queue, Worker } from "bullmq";
 import { Redis } from "ioredis";
 

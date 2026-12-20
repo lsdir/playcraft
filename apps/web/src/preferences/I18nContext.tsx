@@ -12,7 +12,7 @@ import { type MessageKey, enUSMessages, zhCNMessages } from "./messages.ts";
 
 export type AppLocale = "zh-CN" | "en-US";
 
-const STORAGE_KEY = "af_locale";
+const STORAGE_KEY = "pc_locale";
 
 const DICTIONARIES: Record<AppLocale, Record<MessageKey, string>> = {
   "zh-CN": zhCNMessages,

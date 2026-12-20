@@ -1,15 +1,4 @@
 import {
-  MODEL_PROTOCOLS,
-  MODEL_PROVIDER_PRESETS,
-  MODEL_TYPES,
-  type ModelDefinition,
-  type ModelProtocol,
-  type ModelProviderItem,
-  type ModelType,
-  type RemoteModelItem,
-  type TestModelResponse,
-} from "@af/shared";
-import {
   CheckCircleOutlined,
   CloseCircleOutlined,
   CloudDownloadOutlined,
@@ -17,6 +6,7 @@ import {
   DownOutlined,
   PlusOutlined,
   SearchOutlined,
+  SettingOutlined,
   ThunderboltOutlined,
 } from "@ant-design/icons";
 import {
@@ -26,6 +16,17 @@ import {
   type ProFormInstance,
   ProTable,
 } from "@ant-design/pro-components";
+import {
+  MODEL_PROTOCOLS,
+  MODEL_PROVIDER_PRESETS,
+  MODEL_TYPES,
+  type ModelDefinition,
+  type ModelProtocol,
+  type ModelProviderItem,
+  type ModelType,
+  type RemoteModelItem,
+  type TestModelResponse,
+} from "@pc/shared";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   App as AntdApp,
@@ -60,7 +61,13 @@ import {
   updateModelProvider,
 } from "../api/admin.ts";
 import { resolveApiErrorMessage } from "../api/errorMessage.ts";
+import {
+  type TenantDefaultModels,
+  loadTenantDefaultModels,
+  saveTenantDefaultModels,
+} from "../api/playbooks.ts";
 import { useAuth } from "../auth/AuthContext.tsx";
+import { ModelSelector } from "../components/ModelSelector.tsx";
 import { useI18n } from "../preferences/I18nContext.tsx";
 import type { MessageKey } from "../preferences/messages.ts";
 import {
@@ -476,6 +483,8 @@ export function ModelsPage() {
   const canWrite = hasPermission("model:write");
 
   const [createOpen, setCreateOpen] = useState(false);
+  const [defaultsOpen, setDefaultsOpen] = useState(false);
+  const [defaultsForm] = Form.useForm<TenantDefaultModels>();
   const [selectedPresetKey, setSelectedPresetKey] = useState("openai");
   const [editingProvider, setEditingProvider] =
     useState<ModelProviderItem | null>(null);
@@ -1073,6 +1082,20 @@ export function ModelsPage() {
           canWrite
             ? [
                 <Button
+                  key="defaults"
+                  icon={<SettingOutlined />}
+                  onClick={() => {
+                    const current = loadTenantDefaultModels();
+                    defaultsForm.setFieldsValue({
+                      generateModel: current.generateModel ?? undefined,
+                      executeModel: current.executeModel ?? undefined,
+                    });
+                    setDefaultsOpen(true);
+                  }}
+                >
+                  {t("models.defaults.button")}
+                </Button>,
+                <Button
                   key="create"
                   type="primary"
                   icon={<PlusOutlined />}
@@ -1560,6 +1583,40 @@ export function ModelsPage() {
         token={token}
         onCopied={() => message.success(t("models.detail.copied"))}
       />
+
+      <Modal
+        title={t("models.defaults.title")}
+        open={defaultsOpen}
+        onCancel={() => setDefaultsOpen(false)}
+        onOk={() => defaultsForm.submit()}
+        destroyOnHidden
+      >
+        <Form<TenantDefaultModels>
+          form={defaultsForm}
+          layout="vertical"
+          onFinish={(values) => {
+            saveTenantDefaultModels({
+              generateModel: values.generateModel ?? null,
+              executeModel: values.executeModel ?? null,
+            });
+            setDefaultsOpen(false);
+            message.success(t("models.defaults.saved"));
+          }}
+        >
+          <Form.Item
+            label={t("models.defaults.generateModel")}
+            name="generateModel"
+          >
+            <ModelSelector modelType="chat" style={{ width: "100%" }} />
+          </Form.Item>
+          <Form.Item
+            label={t("models.defaults.executeModel")}
+            name="executeModel"
+          >
+            <ModelSelector modelType="chat" style={{ width: "100%" }} />
+          </Form.Item>
+        </Form>
+      </Modal>
     </PageContainer>
   );
 }

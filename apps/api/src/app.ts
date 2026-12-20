@@ -1,6 +1,6 @@
-import type { HealthResponse } from "@af/shared";
 import cookie from "@fastify/cookie";
 import multipart from "@fastify/multipart";
+import type { HealthResponse } from "@pc/shared";
 import Fastify, { type FastifyInstance } from "fastify";
 import { createAuthGuards } from "./auth/guards.ts";
 import type { LoginRateLimiter } from "./auth/rate-limit.ts";
@@ -9,11 +9,13 @@ import { sendErrorHandler } from "./errors.ts";
 import type { ModelService } from "./model/service.ts";
 import { registerOperationLogHooks } from "./operation-log/plugin.ts";
 import type { OperationLogRepository } from "./operation-log/repository.ts";
+import type { PlaybookService } from "./playbook/service.ts";
 import { registerAuthRoutes } from "./routes/auth.ts";
 import { registerJobRoutes } from "./routes/jobs.ts";
 import { registerMemberRoutes } from "./routes/members.ts";
 import { registerModelRoutes } from "./routes/models.ts";
 import { registerOperationLogRoutes } from "./routes/operation-logs.ts";
+import { registerPlaybookRoutes } from "./routes/playbooks.ts";
 import { registerRoleRoutes } from "./routes/roles.ts";
 import { registerTenantRoutes } from "./routes/tenants.ts";
 import { registerUserRoutes } from "./routes/users.ts";
@@ -25,6 +27,7 @@ export interface BuildAppOptions {
   readonly operationLogRepository?: OperationLogRepository;
   readonly schedulerService?: SchedulerService;
   readonly modelService?: ModelService;
+  readonly playbookService?: PlaybookService;
   readonly isProduction?: boolean;
   readonly logger?: boolean;
 }
@@ -91,6 +94,12 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     if (options.modelService) {
       registerModelRoutes(app, {
         modelService: options.modelService,
+        guards,
+      });
+    }
+    if (options.playbookService) {
+      registerPlaybookRoutes(app, {
+        playbookService: options.playbookService,
         guards,
       });
     }

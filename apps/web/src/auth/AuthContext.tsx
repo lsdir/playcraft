@@ -1,4 +1,4 @@
-import { type AuthUser, type PermissionCode, isSystemAdmin } from "@af/shared";
+import { type AuthUser, type PermissionCode, isSystemAdmin } from "@pc/shared";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, createContext, useContext } from "react";
 import {

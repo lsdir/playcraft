@@ -1,4 +1,4 @@
-import type { OperationLogItem, PaginatedResult } from "@af/shared";
+import type { OperationLogItem, PaginatedResult } from "@pc/shared";
 import type { LightMyRequestResponse } from "fastify";
 import { describe, expect, it } from "vitest";
 import { buildApp } from "../app.ts";

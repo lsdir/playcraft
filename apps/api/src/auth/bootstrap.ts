@@ -1,4 +1,4 @@
-import { PERMISSION_CATALOG, SYSTEM_ADMIN_USERNAME } from "@af/shared";
+import { PERMISSION_CATALOG, SYSTEM_ADMIN_USERNAME } from "@pc/shared";
 import { hashPassword } from "./password.ts";
 import type { AuthRepository } from "./repository.ts";
 

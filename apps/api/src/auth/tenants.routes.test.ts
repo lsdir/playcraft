@@ -1,4 +1,4 @@
-import { DEFAULT_TENANT_CODE, SYSTEM_ADMIN_USERNAME } from "@af/shared";
+import { DEFAULT_TENANT_CODE, SYSTEM_ADMIN_USERNAME } from "@pc/shared";
 import { describe, expect, it } from "vitest";
 import { buildApp } from "../app.ts";
 import { InMemoryOperationLogRepository } from "../operation-log/in-memory-repository.ts";

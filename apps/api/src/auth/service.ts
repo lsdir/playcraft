@@ -38,7 +38,7 @@ import {
   type UserOptionItem,
   type UserStatus,
   isSystemAdmin,
-} from "@af/shared";
+} from "@pc/shared";
 import {
   normalizePage,
   normalizePageSize,

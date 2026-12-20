@@ -12,10 +12,10 @@
 
 ```bash
 pnpm install
-pnpm --filter @af/shared build
+pnpm --filter @pc/shared build
 ```
 
-`apps/api` 直接运行在 Node.js 24 上，启动前需先将 `@af/shared` 编译到 `dist/`；后续修改 `packages/shared/src/` 后也需重新构建一次。
+`apps/api` 直接运行在 Node.js 24 上，启动前需先将 `@pc/shared` 编译到 `dist/`；后续修改 `packages/shared/src/` 后也需重新构建一次。
 
 ## 2. 启动本地基础设施
 
@@ -34,7 +34,7 @@ docker compose up -d
 ## 3. 执行数据库迁移
 
 ```bash
-pnpm --filter @af/api db:migrate
+pnpm --filter @pc/api db:migrate
 ```
 
 ## 4. 启动前后端开发服务

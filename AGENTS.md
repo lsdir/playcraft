@@ -1,4 +1,4 @@
-# agentic-function
+# Playcraft
 
 ## Purpose
 
@@ -30,13 +30,13 @@ work actually requires.
 
 | When | Skill |
 |---|---|
-| Deciding which directory a new file belongs in, or about to touch a file or directory | [af-project-conventions](.agents/skills/af-project-conventions/SKILL.md) |
-| Architecture decisions, keeping the architecture document true, adopting a new technology | [af-architecture](.agents/skills/af-architecture/SKILL.md) |
-| Designing UI pages, interaction flows, or product features against project design specs | [af-design](.agents/skills/af-design/SKILL.md) |
-| Reviewing code before a merge; before closing an iteration | [af-code-review](.agents/skills/af-code-review/SKILL.md) |
-| Tidying structure and naming after code has changed | [af-code-simplifier](.agents/skills/af-code-simplifier/SKILL.md) |
-| Committing; fixing a commit message | [af-git](.agents/skills/af-git/SKILL.md) |
-| Running a goal-driven stretch of work isolated from the main line; assigning a session's work to an iteration | [af-iterator](.agents/skills/af-iterator/SKILL.md) |
+| Deciding which directory a new file belongs in, or about to touch a file or directory | [pc-project-conventions](.agents/skills/pc-project-conventions/SKILL.md) |
+| Architecture decisions, keeping the architecture document true, adopting a new technology | [pc-architecture](.agents/skills/pc-architecture/SKILL.md) |
+| Designing UI pages, interaction flows, or product features aligned with distilled user Taste | [pc-taste](.agents/skills/pc-taste/SKILL.md) |
+| Reviewing code before a merge; before closing an iteration | [pc-code-review](.agents/skills/pc-code-review/SKILL.md) |
+| Tidying structure and naming after code has changed | [pc-code-simplifier](.agents/skills/pc-code-simplifier/SKILL.md) |
+| Committing; fixing a commit message | [pc-git](.agents/skills/pc-git/SKILL.md) |
+| Opening, routing, modifying, recording, or closing an iteration — including any requirement that lands in `.worktree/<name>/` | [pc-iterator](.agents/skills/pc-iterator/SKILL.md) |
 
 ## Rules
 
@@ -63,3 +63,16 @@ work actually requires.
   boundaries. When a local change makes the surrounding structure worse, straighten
   it or extract what belongs elsewhere, rather than leaving the complexity for
   someone else to maintain.
+
+### 3. Follow the iteration protocol whenever work belongs to an iteration
+
+- **Requirement:** when a request lands in an open iteration or modifies files
+  inside `.worktree/<name>/`, read
+  [pc-iterator](.agents/skills/pc-iterator/SKILL.md) on demand and follow its
+  protocol: confirm the owning iteration, work in its worktree, and record
+  meaningful steps in `iteration.md` as they complete via `iterate.py action`.
+  After context compaction, treat the skill as unread and re-check it before
+  continuing.
+- **Prohibited:** implementing requirements inside an iteration worktree while
+  skipping `pc-iterator` or leaving `iteration.md` out of sync with the work
+  actually done.

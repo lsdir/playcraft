@@ -98,7 +98,7 @@ describe("RedisLoginRateLimiter", () => {
       allowed: true,
     });
     expect(evalCalls[0]?.numkeys).toBe(2);
-    expect(evalCalls[0]?.keys[0]).toBe("af:ratelimit:login:ip:10.0.0.1");
+    expect(evalCalls[0]?.keys[0]).toBe("pc:ratelimit:login:ip:10.0.0.1");
     expect(evalCalls[0]?.keys[1]?.length).toBeLessThan(80);
 
     await limiter.recordSuccess("10.0.0.1", hugeUsername);

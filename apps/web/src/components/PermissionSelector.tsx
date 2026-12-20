@@ -1,5 +1,5 @@
-import type { PermissionCode } from "@af/shared";
 import { QuestionCircleOutlined, SearchOutlined } from "@ant-design/icons";
+import type { PermissionCode } from "@pc/shared";
 import {
   Button,
   Checkbox,

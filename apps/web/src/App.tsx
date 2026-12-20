@@ -12,6 +12,9 @@ import { LoginPage } from "./pages/LoginPage.tsx";
 import { MembersPage } from "./pages/MembersPage.tsx";
 import { ModelsPage } from "./pages/ModelsPage.tsx";
 import { OperationLogsPage } from "./pages/OperationLogsPage.tsx";
+import { PlaybookDetailPage } from "./pages/PlaybookDetailPage.tsx";
+import { PlaybookEditorPage } from "./pages/PlaybookEditorPage.tsx";
+import { PlaybooksPage } from "./pages/PlaybooksPage.tsx";
 import { ProfilePage } from "./pages/ProfilePage.tsx";
 import { RolesPage } from "./pages/RolesPage.tsx";
 import { TenantsPage } from "./pages/TenantsPage.tsx";
@@ -48,6 +51,38 @@ export function App() {
         <Route index element={<HomePage />} />
         <Route path="profile" element={<ProfilePage />} />
         <Route path="ai" element={<HomePage scope="ai" />} />
+        <Route
+          path="ai/playbooks"
+          element={
+            <RequirePermission permission="playbook:read">
+              <PlaybooksPage />
+            </RequirePermission>
+          }
+        />
+        <Route
+          path="ai/playbooks/detail"
+          element={
+            <RequirePermission permission="playbook:read">
+              <PlaybookDetailPage />
+            </RequirePermission>
+          }
+        />
+        <Route
+          path="ai/playbooks/edit"
+          element={
+            <RequirePermission permission="playbook:read">
+              <PlaybookEditorPage />
+            </RequirePermission>
+          }
+        />
+        <Route
+          path="ai/functions"
+          element={<Navigate to="/ai/playbooks" replace />}
+        />
+        <Route
+          path="ai/functions/:id"
+          element={<Navigate to="/ai/playbooks" replace />}
+        />
         <Route
           path="ai/model-providers"
           element={

@@ -3,12 +3,19 @@ import type {
   JobTriggerType,
   ModelDefinition,
   ModelProtocol,
+  ModelRef,
   OperationLogOutcome,
+  PlaybookAiMessageMetadata,
+  PlaybookDraft,
+  PlaybookIcon,
+  PlaybookSchemas,
+  PlaybookStatus,
+  PlaybookTestCase,
   ScheduleConfig,
   ScheduleType,
   TenantStatus,
   UserStatus,
-} from "@af/shared";
+} from "@pc/shared";
 import {
   boolean,
   index,
@@ -279,5 +286,184 @@ export const modelProviders = pgTable(
       table.name,
     ),
     index("model_providers_tenant_id_idx").on(table.tenantId),
+  ],
+);
+
+export const playbooks = pgTable(
+  "playbooks",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    code: varchar("code", { length: 64 }).notNull(),
+    name: varchar("name", { length: 128 }).notNull(),
+    description: text("description").notNull().default(""),
+    icon: jsonb("icon").$type<PlaybookIcon | null>(),
+    status: varchar("status", { length: 16 })
+      .$type<PlaybookStatus>()
+      .notNull()
+      .default("draft"),
+    // Stored as raw JSON text so valid RFC 8259 sequences like \u0000 never hit jsonb limits
+    draft: text("draft"),
+    createdBy: varchar("created_by", { length: 64 }).notNull().default(""),
+    updatedBy: varchar("updated_by", { length: 64 }).notNull().default(""),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("playbooks_tenant_id_code_unique").on(
+      table.tenantId,
+      table.code,
+    ),
+    index("playbooks_tenant_id_status_updated_at_idx").on(
+      table.tenantId,
+      table.status,
+      table.updatedAt,
+    ),
+  ],
+);
+
+export const playbookVersions = pgTable(
+  "playbook_versions",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    playbookId: uuid("playbook_id")
+      .notNull()
+      .references(() => playbooks.id, { onDelete: "cascade" }),
+    version: integer("version").notNull(),
+    isActive: boolean("is_active").notNull().default(false),
+    sop: text("sop").notNull().default(""),
+    schemas: jsonb("schemas").$type<PlaybookSchemas>().notNull(),
+    // Stored as raw JSON text so valid RFC 8259 sequences like \u0000 never hit jsonb limits
+    testCases: text("test_cases").notNull().default("[]"),
+    sourceCode: text("source_code").notNull().default(""),
+    generateModel: jsonb("generate_model").$type<ModelRef | null>(),
+    executeModel: jsonb("execute_model").$type<ModelRef | null>(),
+    changelog: text("changelog").notNull().default(""),
+    createdBy: varchar("created_by", { length: 64 }).notNull().default(""),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("playbook_versions_playbook_id_version_unique").on(
+      table.playbookId,
+      table.version,
+    ),
+    index("playbook_versions_tenant_id_playbook_id_idx").on(
+      table.tenantId,
+      table.playbookId,
+    ),
+  ],
+);
+
+export const playbookInvocations = pgTable(
+  "playbook_invocations",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    playbookId: uuid("playbook_id")
+      .notNull()
+      .references(() => playbooks.id, { onDelete: "cascade" }),
+    versionId: uuid("version_id").references(() => playbookVersions.id, {
+      onDelete: "set null",
+    }),
+    source: varchar("source", { length: 16 }).notNull().default("test_run"),
+    status: varchar("status", { length: 16 }).notNull().default("pending"),
+    callbackTokenHash: varchar("callback_token_hash", { length: 64 }),
+    input: jsonb("input").$type<Record<string, unknown>>().notNull(),
+    output: jsonb("output").$type<Record<string, unknown> | null>(),
+    logs: jsonb("logs")
+      .$type<
+        Array<{
+          timestamp: string;
+          level: "info" | "success" | "error";
+          message: string;
+        }>
+      >()
+      .notNull()
+      .default([]),
+    errorMessage: text("error_message").notNull().default(""),
+    durationMs: integer("duration_ms"),
+    containerId: varchar("container_id", { length: 128 }).notNull().default(""),
+    timeoutAt: timestamp("timeout_at", { withTimezone: true }),
+    createdBy: varchar("created_by", { length: 64 }).notNull().default(""),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+  },
+  (table) => [
+    index("playbook_invocations_tenant_playbook_created_idx").on(
+      table.tenantId,
+      table.playbookId,
+      table.createdAt,
+    ),
+    index("playbook_invocations_status_timeout_idx").on(
+      table.status,
+      table.timeoutAt,
+    ),
+  ],
+);
+
+export const playbookAiMessages = pgTable(
+  "playbook_ai_messages",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    playbookId: uuid("playbook_id")
+      .notNull()
+      .references(() => playbooks.id, { onDelete: "cascade" }),
+    scope: varchar("scope", { length: 16 }).notNull(),
+    role: varchar("role", { length: 16 }).notNull(),
+    content: text("content").notNull(),
+    metadata: jsonb("metadata").$type<PlaybookAiMessageMetadata | null>(),
+    createdBy: varchar("created_by", { length: 64 }).notNull().default(""),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index("playbook_ai_messages_lookup_idx").on(
+      table.tenantId,
+      table.playbookId,
+      table.scope,
+      table.createdAt,
+    ),
+  ],
+);
+
+export const playbookAiSummaries = pgTable(
+  "playbook_ai_summaries",
+  {
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    playbookId: uuid("playbook_id")
+      .notNull()
+      .references(() => playbooks.id, { onDelete: "cascade" }),
+    scope: varchar("scope", { length: 16 }).notNull(),
+    summary: text("summary").notNull(),
+    coveredUntilId: uuid("covered_until_id").notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [table.tenantId, table.playbookId, table.scope],
+    }),
   ],
 );

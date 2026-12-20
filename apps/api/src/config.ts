@@ -41,18 +41,18 @@ const BASE_DEFAULTS: ProfileDefaults = {
   port: 3000,
   sessionTtlDays: 7,
   s3Region: "us-east-1",
-  s3Bucket: "agentic-function",
+  s3Bucket: "playcraft",
   s3ForcePathStyle: true,
 };
 
 const DEVELOPMENT_DEFAULTS: ProfileDefaults = {
   ...BASE_DEFAULTS,
-  databaseUrl: "postgres://af:af_dev_password@localhost:5432/agentic_function",
+  databaseUrl: "postgres://pc:pc_dev_password@localhost:5432/playcraft",
   redisUrl: "redis://localhost:6379",
   secretEncryptionKey: "af-dev-secret-encryption-key-change-in-production",
   s3Endpoint: "http://localhost:9000",
-  s3AccessKey: "af_s3_access",
-  s3SecretKey: "af_s3_secret_key",
+  s3AccessKey: "pc_s3_access",
+  s3SecretKey: "pc_s3_secret_key",
 };
 
 const PRODUCTION_DEFAULTS: ProfileDefaults = {

@@ -1,8 +1,3 @@
-import {
-  type TenantMemberItem,
-  USER_STATUSES,
-  type UserStatus,
-} from "@af/shared";
 import { DownOutlined, PlusOutlined } from "@ant-design/icons";
 import {
   type ActionType,
@@ -11,6 +6,11 @@ import {
   type ProFormInstance,
   ProTable,
 } from "@ant-design/pro-components";
+import {
+  type TenantMemberItem,
+  USER_STATUSES,
+  type UserStatus,
+} from "@pc/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   App as AntdApp,

@@ -9,6 +9,11 @@ import { createDatabase } from "./db/client.ts";
 import { PgModelProviderRepository } from "./model/repository.ts";
 import { ModelService } from "./model/service.ts";
 import { PgOperationLogRepository } from "./operation-log/repository.ts";
+import { PlaybookAiAssistant } from "./playbook/ai-assistant.ts";
+import { HttpPlaybookRunner } from "./playbook/http-runner.ts";
+import { PgPlaybookRepository } from "./playbook/repository.ts";
+import { PlaybookRunnerRegistry } from "./playbook/runner.ts";
+import { PlaybookService } from "./playbook/service.ts";
 import { registerBuiltinJobs } from "./scheduler/builtin-jobs.ts";
 import { BullMqJobScheduler } from "./scheduler/engine.ts";
 import { PgScheduledJobRepository } from "./scheduler/repository.ts";
@@ -53,6 +58,7 @@ const authRepository = new PgAuthRepository(db);
 const operationLogRepository = new PgOperationLogRepository(db);
 const scheduledJobRepository = new PgScheduledJobRepository(db);
 const modelProviderRepository = new PgModelProviderRepository(db);
+const playbookRepository = new PgPlaybookRepository(db);
 const objectStorage = new S3ObjectStorage(config.s3);
 
 await bootstrapAuthData(authRepository);
@@ -79,6 +85,24 @@ const modelService = new ModelService(
   modelProviderRepository,
   config.secretEncryptionKey,
 );
+const playbookAiAssistant = new PlaybookAiAssistant(modelService);
+const runtimeUrl = (
+  process.env.PLAYBOOK_RUNTIME_URL ?? "http://127.0.0.1:4100"
+).trim();
+const playbookRunnerRegistry = new PlaybookRunnerRegistry().register(
+  "http",
+  () =>
+    new HttpPlaybookRunner({
+      baseUrl: runtimeUrl,
+      authToken: process.env.PLAYBOOK_RUNTIME_TOKEN,
+    }),
+);
+const playbookRunner = playbookRunnerRegistry.get("http");
+const playbookService = new PlaybookService(
+  playbookRepository,
+  playbookAiAssistant,
+  playbookRunner,
+);
 
 const loginRateLimiter = new RedisLoginRateLimiter(redis, {
   onError(error) {
@@ -92,6 +116,7 @@ const app = buildApp({
   operationLogRepository,
   schedulerService,
   modelService,
+  playbookService,
   isProduction: config.isProduction,
 });
 

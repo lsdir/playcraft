@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Fastify control plane for `agentic-function`: REST/HTTP APIs, authentication and
+Fastify control plane for **Playcraft**: REST/HTTP APIs, authentication and
 RBAC, object storage access, internal runtime callbacks, and container
 orchestration. UI code belongs in `apps/web/`, container-side execution code
 belongs in `apps/runtime/`, and contracts shared across apps belong in

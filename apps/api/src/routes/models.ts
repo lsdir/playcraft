@@ -10,7 +10,7 @@ import {
   type TestModelRequest,
   type TestModelResponse,
   type UpdateModelProviderRequest,
-} from "@af/shared";
+} from "@pc/shared";
 import type { FastifyInstance } from "fastify";
 import { type AuthGuards, requireTenantId } from "../auth/guards.ts";
 import { AppError } from "../errors.ts";

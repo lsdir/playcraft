@@ -3,6 +3,7 @@ import {
   DeploymentUnitOutlined,
   DownOutlined,
   FileSearchOutlined,
+  FunctionOutlined,
   LogoutOutlined,
   SafetyCertificateOutlined,
   ScheduleOutlined,
@@ -14,11 +15,13 @@ import {
 import { type MenuDataItem, ProLayout } from "@ant-design/pro-components";
 import {
   App as AntdApp,
+  Breadcrumb,
   Button,
   Dropdown,
   type MenuProps,
   Space,
   Spin,
+  theme,
 } from "antd";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -41,6 +44,7 @@ export function AdminLayout() {
   const { t } = useI18n();
   const { mode } = useThemeMode();
   const { message } = AntdApp.useApp();
+  const { token } = theme.useToken();
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -100,6 +104,25 @@ export function AdminLayout() {
   ]);
 
   const aiChildren: MenuDataItem[] = [];
+  if (hasPermission("playbook:read")) {
+    aiChildren.push({
+      path: "/ai/playbooks",
+      name: t("menu.playbooks"),
+      icon: <FunctionOutlined />,
+      children: [
+        {
+          path: "/ai/playbooks/detail",
+          name: t("playbooks.detailTitle"),
+          hideInMenu: true,
+        },
+        {
+          path: "/ai/playbooks/edit",
+          name: t("playbooks.editorTitle"),
+          hideInMenu: true,
+        },
+      ],
+    });
+  }
   if (hasPermission("model:read")) {
     aiChildren.push({
       path: "/ai/model-providers",
@@ -204,89 +227,29 @@ export function AdminLayout() {
     },
   ];
 
+  const headerBreadcrumbs = buildHeaderBreadcrumbs(
+    routes,
+    location.pathname,
+    t("menu.home"),
+  );
+  const displayName = user ? user.nickName || user.username : "";
+
   return (
     <ProLayout
       title={t("app.title")}
       logo="/logo.svg"
-      layout="mix"
+      layout="side"
       navTheme={mode === "dark" ? "realDark" : "light"}
       fixSiderbar
-      fixedHeader
       location={{ pathname: location.pathname }}
       route={{ path: "/", routes }}
       menu={{ defaultOpenAll: true }}
       menuRender={visibleMenuCount > 0 ? undefined : false}
       onMenuHeaderClick={() => navigate(withTenantQuery("/", activeTenantCode))}
-      actionsRender={() => [
-        ...(user && user.tenants.length > 0
-          ? [
-              <Dropdown
-                key="tenant-switcher"
-                disabled={user.tenants.length <= 1}
-                placement="bottomRight"
-                menu={{
-                  items: user.tenants.map((tenant) => ({
-                    key: tenant.id,
-                    label: tenant.name,
-                  })),
-                  selectedKeys: user.tenantId ? [user.tenantId] : [],
-                  onClick: async ({ key }) => {
-                    if (key === user.tenantId) return;
-                    setSwitchingTenant(true);
-                    try {
-                      const updated = await switchTenant(key);
-                      if (updated.currentTenant) {
-                        setSearchParams(
-                          { [TENANT_QUERY_KEY]: updated.currentTenant.code },
-                          { replace: true },
-                        );
-                      }
-                      message.success(
-                        t("tenantSwitcher.switched", {
-                          name: updated.currentTenant?.name ?? "",
-                        }),
-                      );
-                    } catch (error) {
-                      message.error(
-                        resolveApiErrorMessage(
-                          error,
-                          t,
-                          "tenantSwitcher.switchFailed",
-                        ),
-                      );
-                    } finally {
-                      setSwitchingTenant(false);
-                    }
-                  },
-                }}
-              >
-                <Button
-                  type="text"
-                  icon={<ApartmentOutlined />}
-                  loading={switchingTenant}
-                  style={
-                    user.tenants.length <= 1 ? { cursor: "default" } : undefined
-                  }
-                >
-                  <Space size={4}>
-                    <span>
-                      {user.currentTenant?.name ??
-                        t("tenantSwitcher.placeholder")}
-                    </span>
-                    {user.tenants.length > 1 && (
-                      <DownOutlined style={{ fontSize: 10 }} />
-                    )}
-                  </Space>
-                </Button>
-              </Dropdown>,
-            ]
-          : []),
-        <PreferenceControls key="preferences" />,
-      ]}
-      breadcrumbRender={(routers = []) => [
-        { path: "/", title: t("menu.home") },
-        ...routers,
-      ]}
+      headerRender={false}
+      actionsRender={() => []}
+      breadcrumbRender={() => []}
+      contentStyle={{ padding: 0 }}
       itemRender={(route) => {
         const linkPath =
           "linkPath" in route && typeof route.linkPath === "string"
@@ -322,33 +285,154 @@ export function AdminLayout() {
           </a>
         );
       }}
-      avatarProps={
-        user
-          ? {
-              title: user.nickName || user.username,
-              render: () => {
-                const displayName = user.nickName || user.username;
-                return (
-                  <Dropdown
-                    menu={{ items: userMenuItems }}
-                    placement="bottomRight"
-                  >
-                    <Space size={8} style={{ cursor: "pointer" }}>
-                      <UserAvatar
-                        src={user.avatar}
-                        name={displayName}
-                        size="small"
-                      />
-                      <span>{displayName}</span>
-                    </Space>
-                  </Dropdown>
-                );
-              },
-            }
-          : undefined
-      }
       style={{ minHeight: "100vh" }}
     >
+      <header
+        style={{
+          position: "sticky",
+          top: 0,
+          zIndex: 19,
+          height: 56,
+          padding: "0 24px 0 32px",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 16,
+          background: token.colorBgContainer,
+          borderBottom: `1px solid ${token.colorBorderSecondary}`,
+        }}
+      >
+        <div style={{ display: "flex", alignItems: "center", minWidth: 0 }}>
+          {headerBreadcrumbs.length > 0 && (
+            <Breadcrumb
+              items={headerBreadcrumbs.map((crumb, idx) => {
+                const isLast = idx === headerBreadcrumbs.length - 1;
+                const menu =
+                  crumb.options && crumb.options.length > 0
+                    ? {
+                        style: {
+                          padding: 4,
+                          minWidth: 136,
+                          border: `1px solid ${token.colorBorderSecondary}`,
+                          boxShadow: token.boxShadowSecondary,
+                        },
+                        items: crumb.options.map((opt) => ({
+                          key: opt.key,
+                          icon: opt.icon,
+                          label: opt.title,
+                          style: {
+                            fontSize: 13,
+                            lineHeight: "22px",
+                            paddingBlock: 4,
+                            paddingInline: 10,
+                          },
+                          onClick: () =>
+                            navigate(
+                              withTenantQuery(opt.targetPath, activeTenantCode),
+                            ),
+                        })),
+                        selectedKeys: crumb.selectedOptionKey
+                          ? [crumb.selectedOptionKey]
+                          : [],
+                      }
+                    : undefined;
+
+                const dropdownProps = menu
+                  ? ({ placement: "bottomLeft" } as const)
+                  : undefined;
+
+                if (isLast || !crumb.path) {
+                  return { title: crumb.title, menu, dropdownProps };
+                }
+                return {
+                  title: (
+                    <Link to={withTenantQuery(crumb.path, activeTenantCode)}>
+                      {crumb.title}
+                    </Link>
+                  ),
+                  menu,
+                  dropdownProps,
+                };
+              })}
+            />
+          )}
+        </div>
+
+        <Space size={8} style={{ flexShrink: 0 }}>
+          {user && user.tenants.length > 0 && (
+            <Dropdown
+              disabled={user.tenants.length <= 1}
+              placement="bottomRight"
+              menu={{
+                items: user.tenants.map((tenant) => ({
+                  key: tenant.id,
+                  label: tenant.name,
+                })),
+                selectedKeys: user.tenantId ? [user.tenantId] : [],
+                onClick: async ({ key }) => {
+                  if (key === user.tenantId) return;
+                  setSwitchingTenant(true);
+                  try {
+                    const updated = await switchTenant(key);
+                    if (updated.currentTenant) {
+                      setSearchParams(
+                        { [TENANT_QUERY_KEY]: updated.currentTenant.code },
+                        { replace: true },
+                      );
+                    }
+                    message.success(
+                      t("tenantSwitcher.switched", {
+                        name: updated.currentTenant?.name ?? "",
+                      }),
+                    );
+                  } catch (error) {
+                    message.error(
+                      resolveApiErrorMessage(
+                        error,
+                        t,
+                        "tenantSwitcher.switchFailed",
+                      ),
+                    );
+                  } finally {
+                    setSwitchingTenant(false);
+                  }
+                },
+              }}
+            >
+              <Button
+                type="text"
+                icon={<ApartmentOutlined />}
+                loading={switchingTenant}
+                style={
+                  user.tenants.length <= 1 ? { cursor: "default" } : undefined
+                }
+              >
+                <Space size={4}>
+                  <span>
+                    {user.currentTenant?.name ??
+                      t("tenantSwitcher.placeholder")}
+                  </span>
+                  {user.tenants.length > 1 && (
+                    <DownOutlined style={{ fontSize: 10 }} />
+                  )}
+                </Space>
+              </Button>
+            </Dropdown>
+          )}
+          <PreferenceControls />
+          {user && (
+            <Dropdown menu={{ items: userMenuItems }} placement="bottomRight">
+              <Space
+                size={8}
+                style={{ cursor: "pointer", paddingInlineStart: 4 }}
+              >
+                <UserAvatar src={user.avatar} name={displayName} size="small" />
+                <span>{displayName}</span>
+              </Space>
+            </Dropdown>
+          )}
+        </Space>
+      </header>
       {pendingUrlTenant ? (
         <div
           style={{
@@ -365,4 +449,99 @@ export function AdminLayout() {
       )}
     </ProLayout>
   );
+}
+
+interface CrumbOption {
+  key: string;
+  title: string;
+  icon?: React.ReactNode;
+  targetPath: string;
+}
+
+interface CrumbEntry {
+  path?: string;
+  title: string;
+  options?: CrumbOption[];
+  selectedOptionKey?: string;
+}
+
+function resolveFirstLeafPath(item: MenuDataItem): string {
+  const visibleChildren = (item.children ?? []).filter((c) => !c.hideInMenu);
+  if (visibleChildren.length > 0 && visibleChildren[0]) {
+    return resolveFirstLeafPath(visibleChildren[0]);
+  }
+  return item.path ?? "/";
+}
+
+function toCrumbOptions(items: MenuDataItem[]): CrumbOption[] {
+  return items
+    .filter((item) => !item.hideInMenu && typeof item.name === "string")
+    .map((item) => ({
+      key: item.path ?? String(item.name),
+      title: String(item.name),
+      icon: item.icon,
+      targetPath: resolveFirstLeafPath(item),
+    }));
+}
+
+function matchRoutePattern(pattern: string, pathname: string): boolean {
+  if (pattern === pathname) return true;
+  if (!pattern.includes(":")) return false;
+  const patternParts = pattern.split("/").filter(Boolean);
+  const pathParts = pathname.split("/").filter(Boolean);
+  if (patternParts.length !== pathParts.length) return false;
+  return patternParts.every(
+    (part, i) => part.startsWith(":") || part === pathParts[i],
+  );
+}
+
+function findBreadcrumbTrail(
+  items: MenuDataItem[],
+  pathname: string,
+): CrumbEntry[] | null {
+  for (const item of items) {
+    const itemPath = item.path ?? "";
+    const label = typeof item.name === "string" ? item.name : "";
+    if (itemPath && matchRoutePattern(itemPath, pathname)) {
+      return label ? [{ path: itemPath, title: label }] : [];
+    }
+    if (Array.isArray(item.children) && item.children.length > 0) {
+      const childTrail = findBreadcrumbTrail(item.children, pathname);
+      if (childTrail) {
+        const options = toCrumbOptions(item.children);
+        const selectedOptionKey = childTrail[0]?.path;
+        return label
+          ? [
+              {
+                path: itemPath || undefined,
+                title: label,
+                options: options.length > 0 ? options : undefined,
+                selectedOptionKey,
+              },
+              ...childTrail,
+            ]
+          : childTrail;
+      }
+    }
+  }
+  return null;
+}
+
+function buildHeaderBreadcrumbs(
+  routes: MenuDataItem[],
+  pathname: string,
+  homeLabel: string,
+): CrumbEntry[] {
+  const trail = findBreadcrumbTrail(routes, pathname);
+  if (!trail || trail.length === 0) return [];
+  const rootOptions = toCrumbOptions(routes);
+  return [
+    {
+      path: "/",
+      title: homeLabel,
+      options: rootOptions.length > 0 ? rootOptions : undefined,
+      selectedOptionKey: trail[0]?.path,
+    },
+    ...trail,
+  ];
 }

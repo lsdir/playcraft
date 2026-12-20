@@ -7,6 +7,6 @@ export default defineConfig({
   dbCredentials: {
     url:
       process.env.DATABASE_URL ??
-      "postgres://af:af_dev_password@localhost:5432/agentic_function",
+      "postgres://pc:pc_dev_password@localhost:5432/playcraft",
   },
 });
