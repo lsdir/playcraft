@@ -746,26 +746,28 @@ export class PgPlaybookRepository implements PlaybookRepository {
     playbookId: string,
     scope: PlaybookAiScope,
   ): Promise<number> {
-    const deleted = await this.#db
-      .delete(playbookAiMessages)
-      .where(
-        and(
-          eq(playbookAiMessages.tenantId, tenantId),
-          eq(playbookAiMessages.playbookId, playbookId),
-          eq(playbookAiMessages.scope, scope),
-        ),
-      )
-      .returning({ id: playbookAiMessages.id });
-    await this.#db
-      .delete(playbookAiSummaries)
-      .where(
-        and(
-          eq(playbookAiSummaries.tenantId, tenantId),
-          eq(playbookAiSummaries.playbookId, playbookId),
-          eq(playbookAiSummaries.scope, scope),
-        ),
-      );
-    return deleted.length;
+    return this.#db.transaction(async (tx) => {
+      const deleted = await tx
+        .delete(playbookAiMessages)
+        .where(
+          and(
+            eq(playbookAiMessages.tenantId, tenantId),
+            eq(playbookAiMessages.playbookId, playbookId),
+            eq(playbookAiMessages.scope, scope),
+          ),
+        )
+        .returning({ id: playbookAiMessages.id });
+      await tx
+        .delete(playbookAiSummaries)
+        .where(
+          and(
+            eq(playbookAiSummaries.tenantId, tenantId),
+            eq(playbookAiSummaries.playbookId, playbookId),
+            eq(playbookAiSummaries.scope, scope),
+          ),
+        );
+      return deleted.length;
+    });
   }
 
   async getAiSummary(

@@ -571,6 +571,16 @@ export class FetchModelProtocolAdapter implements ModelProtocolAdapter {
     if (systemText) {
       body.system_instruction = systemText;
     }
+    const generationConfig: Record<string, unknown> = {};
+    if (request.temperature !== undefined) {
+      generationConfig.temperature = request.temperature;
+    }
+    if (request.maxTokens !== undefined) {
+      generationConfig.max_output_tokens = request.maxTokens;
+    }
+    if (Object.keys(generationConfig).length > 0) {
+      body.generation_config = generationConfig;
+    }
 
     const urlBase = ensureVersionSuffix(cleanBase, "/v1beta");
     const json = (await this.#requestJson(
@@ -598,20 +608,21 @@ export class FetchModelProtocolAdapter implements ModelProtocolAdapter {
     const stepText = (json.steps ?? [])
       .filter((step) => step.type === "model_output")
       .flatMap((step) => step.content ?? [])
-      .filter((item) => item.type === "text" || typeof item.text === "string")
+      .filter((item) => item.type === "text" && typeof item.text === "string")
       .map((item) => item.text ?? "")
       .join("");
 
-    const content =
-      typeof json.output_text === "string"
+    const outputText =
+      typeof json.output_text === "string" && json.output_text.length > 0
         ? json.output_text
-        : stepText ||
-          (json.outputs ?? [])
-            .filter(
-              (item) => item.type === "text" || typeof item.text === "string",
-            )
-            .map((item) => item.text ?? "")
-            .join("");
+        : "";
+    const content =
+      outputText ||
+      stepText ||
+      (json.outputs ?? [])
+        .filter((item) => item.type === "text" && typeof item.text === "string")
+        .map((item) => item.text ?? "")
+        .join("");
 
     return {
       content,

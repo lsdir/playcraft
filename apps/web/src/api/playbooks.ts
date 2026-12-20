@@ -364,10 +364,7 @@ export async function verifyPlaybookDraftRemote(
       expectedOutput: tc.expectedOutput ?? {},
       error: tc.errorMessage,
     })),
-    totalDurationMs: res.testResults.reduce(
-      (sum, item) => sum + item.durationMs,
-      Math.max(1, Date.now() - started),
-    ),
+    totalDurationMs: Math.max(1, Date.now() - started),
     logs: res.logs.map((entry) => ({
       timestamp: entry.timestamp.includes("T")
         ? entry.timestamp.slice(11, 19)
@@ -460,11 +457,7 @@ async function consumeAiChatSse(
   let buffer = "";
   let doneResult: StreamAiChatDone | null = null;
 
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-
+  const processBuffer = () => {
     const chunks = buffer.split("\n\n");
     buffer = chunks.pop() ?? "";
 
@@ -510,15 +503,26 @@ async function consumeAiChatSse(
         };
       }
     }
+  };
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) {
+      buffer += decoder.decode();
+      if (buffer.trim()) {
+        buffer += "\n\n";
+      }
+      processBuffer();
+      break;
+    }
+    buffer += decoder.decode(value, { stream: true });
+    processBuffer();
   }
 
-  return (
-    doneResult ?? {
-      replyText: "",
-      hasDocumentUpdate: false,
-      model: { providerId: "", modelId: "" },
-    }
-  );
+  if (!doneResult) {
+    throw new Error("AI 回复流意外中断");
+  }
+  return doneResult;
 }
 
 export async function streamSopWithAiRemote(

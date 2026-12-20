@@ -270,7 +270,11 @@ export class PlaybookAiAssistant {
 
     const lastWithUsage = [...input.messages]
       .reverse()
-      .find((m) => typeof m.metadata?.inputTokens === "number");
+      .find(
+        (m) =>
+          typeof m.metadata?.inputTokens === "number" &&
+          m.metadata.inputTokens > 0,
+      );
     const estimated =
       lastWithUsage?.metadata?.inputTokens ??
       estimateTokens(
@@ -288,7 +292,10 @@ export class PlaybookAiAssistant {
       };
     }
 
-    const splitIndex = input.messages.length - TAIL_KEEP_MESSAGES;
+    let splitIndex = input.messages.length - TAIL_KEEP_MESSAGES;
+    while (splitIndex > 1 && input.messages[splitIndex]?.role === "assistant") {
+      splitIndex -= 1;
+    }
     const toCompact = input.messages.slice(0, splitIndex);
     const tail = input.messages.slice(splitIndex);
     const lastCompacted = toCompact[toCompact.length - 1];
@@ -1476,6 +1483,10 @@ ${PLAYBOOK_CONTEXT_CONTRACT}
         if (repairedCheck.ok) {
           currentCode = repaired.sourceCode;
           runRes = await runAllCases(currentCode);
+        } else {
+          appendLine(
+            `- **自动修复跳过**：修复代码未通过静态检查（${repairedCheck.issues[0]?.message ?? "语法或规范不符"}）`,
+          );
         }
       }
 
