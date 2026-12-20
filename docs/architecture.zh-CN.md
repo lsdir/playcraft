@@ -14,7 +14,7 @@
 apps/
   api/          控制面服务（REST/HTTP 接口、内部回调、容器调度）
   web/          Web 控制台（纯静态 SPA）
-  runtime/      容器内函数执行入口
+  runtime/      隔离执行剧本/函数的运行时服务（Node.js HTTP 服务 + worker）
 packages/
   shared/       前后端共享的 TypeScript 类型与契约
 ```
@@ -46,8 +46,10 @@ packages/
 - **Schema 校验**：**Ajv**（校验函数输入与输出的 JSON Schema）
 - **AI 调用与编排**：**Vercel AI SDK（`ai`）** 配合 **`@ai-sdk/openai`** / **`@ai-sdk/anthropic`** / **`@ai-sdk/google`** 与 **`zod`**（全部运行在服务端，按请求动态注入租户解密后的 API Key，统一承载多协议调用、结构化输出、流式 SSE 与可控的验证-修复 Loop）
 - **静态检查**：**TypeScript Compiler API**（发布前校验语法与允许的 `import`）
-- **容器调度**：抽象 `SandboxRuntime` 接口，一期通过 **`dockerode`** 对接
-  **Docker Engine API**
+- **执行运行时（`apps/api` → `apps/runtime`）**：`apps/runtime` 提供 HTTP 执行
+  服务（`GET /health`、`POST /invoke`，支持可选 `x-runtime-token` 校验），在
+  Node.js 24 LTS 中通过 `executor.ts` / `worker.ts` 隔离执行调用。控制面同时
+  保留 **`dockerode`** 依赖用于 Docker Engine API 容器编排。
 
 ### Web 控制台（`apps/web`）
 
@@ -58,12 +60,14 @@ packages/
 - **接口与状态管理**：**TanStack Query**
 - **代码与 Diff 视图**：**Monaco Editor**
 
-### 函数运行时（`apps/runtime`）
+### 执行运行时（`apps/runtime`）
 
-- 函数直接在 **Node.js 24 LTS** 上运行（采用原生支持的可擦除 TypeScript 子集），
-  每次执行无需编译步骤。
-- 禁止在运行时安装第三方包；允许使用的第三方包由平台统一决定，并提前打入基础
-  运行时容器镜像中。
+- 运行在 **Node.js 24 LTS** 上，采用原生支持的可擦除 TypeScript 子集，每次执行
+  无需编译步骤。
+- 通过 HTTP 服务（`src/server.ts`）暴露 `GET /health` 与 `POST /invoke` 接口，
+  由 `src/executor.ts` 与 `src/worker.ts` 负责隔离执行。
+- 禁止在运行时安装第三方包；允许使用的第三方包由平台统一决定，并提前打入运行
+  时镜像中。
 
 ## 核心边界
 
@@ -73,19 +77,24 @@ packages/
           ▼
   ┌────────────────────────────┐       SQL + LISTEN/NOTIFY       ┌────────────┐
   │ 控制面（Fastify）           │ ◀─────────────────────────────▶ │ PostgreSQL │
-  └───────┬───────────▲────────┘                                 └────────────┘
-          │ Docker API│ 回调结果（一次性 token）
-          ▼           │
-  ┌────────────────────────────┐       Egress Proxy（白名单）
-  │ 隔离容器                    │ ──────────────────────────────▶ 外部服务
-  │ (runtime.ts + function.ts) │
+  └───────┬───────────┬────────┘                                 └────────────┘
+          │           │  Redis / BullMQ                          ┌────────────┐
+          │           └────────────────────────────────────────▶ │   Redis    │
+          │ HTTP /invoke (x-runtime-token)                       └────────────┘
+          ▼
+  ┌────────────────────────────┐
+  │ 执行运行时                  │
+  │ (server.ts + worker.ts)    │
   └────────────────────────────┘
 ```
 
-- **数据存储**：PostgreSQL 作为函数定义、版本与执行记录的唯一真相源，并通过
-  `LISTEN/NOTIFY` 完成执行结束后的唤醒协作。
-- **对外暴露**：控制面提供简单的 REST/HTTP API，短任务支持同步返回结果，长耗时
-  任务支持异步查询获取结果。
-- **隔离与执行**：每次调用使用独立的短生命周期只读容器并限制资源。容器不直连
-  PostgreSQL；外部网络访问走受控的 Egress Proxy，执行结果由 `runtime.ts` 携带
-  一次性 token 回调控制面提交，超时或异常退出的容器由后台 Reaper 兜底清理。
+- **数据存储**：PostgreSQL 作为租户、用户、模型、定时任务、剧本、版本与执行记
+  录的唯一真相源，并通过 `LISTEN/NOTIFY` 完成通知协作。Redis 承载分布式限流、
+  BullMQ 定时任务调度与共享短态。
+- **控制面领域划分**：`apps/api/src/` 按领域组织为 `auth`、`operation-log`、
+  `model`、`scheduler`、`playbook`、`storage` 与 `db`，HTTP 路由层（`src/routes/`）
+  保持轻量。
+- **对外暴露**：控制面向 Web 控制台和外部调用方提供 REST/HTTP API（以及用于
+  AI 辅助编写剧本的 SSE 流式接口）。
+- **隔离与执行**：调用由控制面转发至 `apps/runtime`（`POST /invoke`），在隔离
+  worker 中执行，不直连 PostgreSQL 或对象存储。

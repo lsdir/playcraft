@@ -15,7 +15,7 @@ The project uses **TypeScript** throughout on **Node.js 24 LTS**, organized as a
 apps/
   api/          Control plane (REST/HTTP API, internal callback, container orchestration)
   web/          Web console (static SPA)
-  runtime/      Container entrypoint for executing functions
+  runtime/      Isolated playbook/function execution service (Node.js HTTP server + worker)
 packages/
   shared/       Shared TypeScript types and contracts
 ```
@@ -56,8 +56,11 @@ Development and verification tooling:
   and deterministic verify-repair loops)
 - **Static check**: **TypeScript Compiler API** (pre-publish syntax and import
   checks)
-- **Container integration**: Abstract `SandboxRuntime` interface, targeting the
-  **Docker Engine API** via **`dockerode`** initially
+- **Execution runtime (`apps/api` → `apps/runtime`)**: `apps/runtime` exposes an
+  HTTP execution server (`GET /health`, `POST /invoke`, protected by optional
+  `x-runtime-token`) that runs each invocation through `executor.ts` /
+  `worker.ts` inside Node.js 24 LTS. The control plane also retains the
+  **`dockerode`** dependency for Docker Engine API container orchestration.
 
 ### Web console (`apps/web`)
 
@@ -68,12 +71,15 @@ Development and verification tooling:
 - **Data fetching**: **TanStack Query**
 - **Code & diff viewer**: **Monaco Editor**
 
-### Function runtime (`apps/runtime`)
+### Execution runtime (`apps/runtime`)
 
-- Functions run directly on **Node.js 24 LTS** using its natively supported
-  erasable TypeScript subset, with no compile step per invocation.
+- Runs on **Node.js 24 LTS** using its natively supported erasable TypeScript
+  subset, with no compile step per invocation.
+- Exposes an HTTP server (`src/server.ts`) with `GET /health` and
+  `POST /invoke` endpoints and executes untrusted code in isolation via
+  `src/executor.ts` and `src/worker.ts`.
 - Third-party packages are not installed at runtime; packages approved by the
-  platform are pre-baked into the base runtime container image.
+  platform are pre-baked into the runtime image.
 
 ## Core boundaries
 
@@ -83,24 +89,26 @@ Development and verification tooling:
           ▼
   ┌────────────────────────────┐       SQL + LISTEN/NOTIFY       ┌────────────┐
   │ Control Plane (Fastify)    │ ◀─────────────────────────────▶ │ PostgreSQL │
-  └───────┬───────────▲────────┘                                 └────────────┘
-          │ Docker API│ callback (single-use token)
-          ▼           │
-  ┌────────────────────────────┐       Egress Proxy (allowlist)
-  │ Isolated Container         │ ──────────────────────────────▶ External Services
-  │ (runtime.ts + function.ts) │
+  └───────┬───────────┬────────┘                                 └────────────┘
+          │           │  Redis / BullMQ                          ┌────────────┐
+          │           └────────────────────────────────────────▶ │   Redis    │
+          │ HTTP /invoke (x-runtime-token)                       └────────────┘
+          ▼
+  ┌────────────────────────────┐
+  │ Execution Runtime          │
+  │ (server.ts + worker.ts)    │
   └────────────────────────────┘
 ```
 
-- **Storage**: PostgreSQL is the single source of truth for functions, versions,
-  and execution records, and coordinates completion notifications via
-  `LISTEN/NOTIFY`.
-- **Exposure**: The control plane exposes functions through a simple REST/HTTP
-  API supporting both synchronous waiting for short runs and asynchronous status
-  retrieval for long-running functions.
-- **Isolation & execution**: Each invocation runs in a dedicated short-lived
-  container with read-only root filesystem and resource limits. Containers never
-  connect directly to PostgreSQL; external network access passes through a
-  controlled Egress Proxy, and `runtime.ts` posts execution results back to the
-  control plane with a single-use run token. A background Reaper handles crashed
-  or timed-out containers.
+- **Storage**: PostgreSQL is the single source of truth for tenants, users,
+  models, scheduled jobs, playbooks, versions, and execution records, and
+  coordinates notifications via `LISTEN/NOTIFY`. Redis backs distributed rate
+  limiting, BullMQ job scheduling, and short-lived shared state.
+- **Control plane domains**: `apps/api/src/` is organized by domain:
+  `auth`, `operation-log`, `model`, `scheduler`, `playbook`, `storage`, and
+  `db`, with thin Fastify route handlers in `src/routes/`.
+- **Exposure**: The control plane exposes REST/HTTP APIs (and SSE streams for
+  AI-assisted playbook authoring) to the web console and external callers.
+- **Isolation & execution**: Invocations are dispatched from the control plane
+  to `apps/runtime` (`POST /invoke`), which executes code via an isolated
+  worker without connecting directly to PostgreSQL or object storage.
