@@ -21,6 +21,8 @@ import {
   Drawer,
   Empty,
   Result,
+  Segmented,
+  Select,
   Space,
   Spin,
   Table,
@@ -59,6 +61,7 @@ import {
   SchemaIcon,
   ensureDetailLayoutStyle,
 } from "./playbook-detail/ReadonlySchemaSection.tsx";
+import { PlaygroundInputForm } from "./playbook-detail/PlaygroundInputForm.tsx";
 
 const { Paragraph, Text, Title } = Typography;
 
@@ -119,6 +122,7 @@ export function PlaybookDetailPage() {
   const [debugOutputTab, setDebugOutputTab] = useState<"output" | "logs">(
     "output",
   );
+  const [debugInputMode, setDebugInputMode] = useState<"form" | "json">("form");
   const [expandedTestId, setExpandedTestId] = useState<string | null>(null);
   const [playgroundInput, setPlaygroundInput] = useState("{}");
   const [playgroundResult, setPlaygroundResult] =
@@ -1081,9 +1085,39 @@ export function PlaybookDetailPage() {
               borderBottom: `1px solid ${token.colorBorderSecondary}`,
             }}
           >
-            <Text strong style={{ fontSize: 13 }}>
-              {t("playbooks.schema.inputTitle")}
-            </Text>
+            <Space size={8}>
+              <Text strong style={{ fontSize: 13 }}>
+                {t("playbooks.schema.inputTitle")}
+              </Text>
+              <Segmented
+                size="small"
+                value={debugInputMode}
+                options={[
+                  { label: "表单", value: "form" },
+                  { label: "JSON", value: "json" },
+                ]}
+                onChange={(val) => setDebugInputMode(val as "form" | "json")}
+              />
+              {pb.testCases.length > 0 && (
+                <Select
+                  size="small"
+                  allowClear={false}
+                  placeholder={t("playbooks.detail.playgroundLoadCase")}
+                  style={{ width: 150 }}
+                  options={pb.testCases.map((tc) => ({
+                    label: tc.name,
+                    value: tc.id,
+                  }))}
+                  onChange={(tcId) => {
+                    const chosen = pb.testCases.find((tc) => tc.id === tcId);
+                    if (chosen) {
+                      setPlaygroundInput(JSON.stringify(chosen.input, null, 2));
+                      setPlaygroundResult(null);
+                    }
+                  }}
+                />
+              )}
+            </Space>
             <Button
               size="small"
               type="primary"
@@ -1094,33 +1128,57 @@ export function PlaybookDetailPage() {
               {t("playbooks.detail.playgroundRun")}
             </Button>
           </div>
-          <div style={{ flex: 1, minHeight: 220 }}>
-            <Editor
-              height="100%"
-              language="json"
-              theme={monacoTheme}
-              beforeMount={registerPlaycraftMonacoThemes}
-              value={playgroundInput}
-              onChange={(val) => setPlaygroundInput(val ?? "")}
-              options={{
-                contextmenu: false,
-                fixedOverflowWidgets: true,
-                minimap: { enabled: false },
-                ...MONACO_GUTTER_OPTIONS,
-                fontFamily: CODE_FONT_FAMILY,
-                fontSize: 13,
-                lineHeight: 22,
-                tabSize: 2,
-                padding: { top: 12, bottom: 12 },
-                unicodeHighlight: {
-                  ambiguousCharacters: false,
-                  invisibleCharacters: false,
-                },
-                scrollBeyondLastLine: false,
-                scrollbar: { alwaysConsumeMouseWheel: false },
-                automaticLayout: true,
-              }}
-            />
+          <div style={{ flex: 1, minHeight: 220, overflow: "hidden" }}>
+            {debugInputMode === "form" ? (
+              <PlaygroundInputForm
+                schema={activeVersion?.inputSchema ?? pb.draftInputSchema}
+                value={(() => {
+                  try {
+                    const parsed = JSON.parse(playgroundInput);
+                    if (
+                      parsed &&
+                      typeof parsed === "object" &&
+                      !Array.isArray(parsed)
+                    ) {
+                      return parsed as Record<string, unknown>;
+                    }
+                  } catch {
+                    // fall back to empty object
+                  }
+                  return {};
+                })()}
+                onChange={(nextObj) =>
+                  setPlaygroundInput(JSON.stringify(nextObj, null, 2))
+                }
+              />
+            ) : (
+              <Editor
+                height="100%"
+                language="json"
+                theme={monacoTheme}
+                beforeMount={registerPlaycraftMonacoThemes}
+                value={playgroundInput}
+                onChange={(val) => setPlaygroundInput(val ?? "")}
+                options={{
+                  contextmenu: false,
+                  fixedOverflowWidgets: true,
+                  minimap: { enabled: false },
+                  ...MONACO_GUTTER_OPTIONS,
+                  fontFamily: CODE_FONT_FAMILY,
+                  fontSize: 13,
+                  lineHeight: 22,
+                  tabSize: 2,
+                  padding: { top: 12, bottom: 12 },
+                  unicodeHighlight: {
+                    ambiguousCharacters: false,
+                    invisibleCharacters: false,
+                  },
+                  scrollBeyondLastLine: false,
+                  scrollbar: { alwaysConsumeMouseWheel: false },
+                  automaticLayout: true,
+                }}
+              />
+            )}
           </div>
         </div>
 

@@ -17,6 +17,8 @@ import Editor, {
 } from "@monaco-editor/react";
 import type {
   AdmissionGateStep,
+  AutopilotStageKey,
+  AutopilotStageState,
   ModelRef,
   PlaybookDetail,
   PlaybookStatus,
@@ -36,6 +38,7 @@ import {
   type MenuProps,
   Modal,
   Result,
+  Segmented,
   Space,
   Spin,
   Steps,
@@ -58,10 +61,15 @@ import {
   fetchPlaybookAiMessages,
   fetchPlaybookDetail,
   generateTestCasesWithAiRemote,
+  loadLastUsedAiModel,
+  loadLastUsedExecuteModel,
   publishPlaybook,
   restoreVersionToDraft,
   rollbackPlaybookVersion,
   runAdmissionGenerationRemote,
+  runPlaybookAutopilotRemote,
+  saveLastUsedAiModel,
+  saveLastUsedExecuteModel,
   streamCodeWithAiRemote,
   streamSchemaWithAiRemote,
   streamSopWithAiRemote,
@@ -115,6 +123,7 @@ import {
 } from "../utils/monacoTheme.ts";
 import { parseEnumParam, withTenantQuery } from "../utils/urlQuery.ts";
 
+import { AutopilotBar } from "./playbook-editor/AutopilotBar.tsx";
 import {
   AI_SIDEBAR_OPEN_STORAGE_KEY,
   AI_WIDTH_STORAGE_KEY,
@@ -132,14 +141,18 @@ import {
   OUTLINE_WIDTH_STORAGE_KEY,
   PANEL_TRANSITION,
   type PendingSopDiff,
+  type PlaybookEditorMode,
   STATUS_TAG_COLOR,
   STEP_KEYS,
   type SettingsFormValues,
   StepsFlowIcon,
+  countSchemaProperties,
   isSchemaEmpty,
   parseJsonObject,
   readStoredBool,
+  readStoredEditorMode,
   readStoredWidth,
+  saveStoredEditorMode,
 } from "./playbook-editor/editorHelpers.tsx";
 
 const { Text } = Typography;
@@ -248,6 +261,17 @@ export function PlaybookEditorPage() {
   >(null);
   const [gateSteps, setGateSteps] = useState<AdmissionGateStep[] | null>(null);
   const [generating, setGenerating] = useState(false);
+  const [editorMode, setEditorMode] = useState<PlaybookEditorMode>(() =>
+    stepParam && stepParam !== "sop" ? "pro" : readStoredEditorMode(),
+  );
+  const [autopilotRunning, setAutopilotRunning] = useState(false);
+  const [autopilotStages, setAutopilotStages] = useState<AutopilotStageState[]>(
+    [],
+  );
+  const [autopilotLogs, setAutopilotLogs] = useState<string[]>([]);
+  const [preserveSchema, setPreserveSchema] = useState(false);
+  const [preserveTests, setPreserveTests] = useState(false);
+  const autopilotAbortRef = useRef<AbortController | null>(null);
 
   const [outlineOpen, setOutlineOpen] = useState(() =>
     readStoredBool(OUTLINE_OPEN_STORAGE_KEY, false),
@@ -500,8 +524,18 @@ export function PlaybookEditorPage() {
 
   const aiModelStorageKey = id ? `pc:playbook:${id}:ai-model` : null;
 
-  const handleAiChatModelChange = (next: ModelRef | undefined) => {
+  const handleAiChatModelChange = (
+    next: ModelRef | undefined,
+    source: "user" | "auto" = "user",
+  ) => {
+    // Ignore auto-fallback before the playbook draft has finished hydrating,
+    // so the first model in the dropdown never overwrites the remembered choice.
+    if (source === "auto" && id && hydratedPlaybookIdRef.current !== id) {
+      return;
+    }
     setAiChatModel(next);
+    if (source === "auto") return;
+    saveLastUsedAiModel(activeTenantCode, next);
     if (!aiModelStorageKey) return;
     try {
       if (next) {
@@ -512,6 +546,11 @@ export function PlaybookEditorPage() {
     } catch {
       // Ignore storage errors
     }
+  };
+
+  const handleExecuteModelChange = (next: ModelRef | undefined) => {
+    setExecuteModel(next);
+    saveLastUsedExecuteModel(activeTenantCode, next);
   };
 
   const hydratedPlaybookIdRef = useRef<string | null>(null);
@@ -526,7 +565,8 @@ export function PlaybookEditorPage() {
     setCode(fn.draftCode);
     setInputSchemaText(JSON.stringify(fn.draftInputSchema, null, 2));
     setOutputSchemaText(JSON.stringify(fn.draftOutputSchema, null, 2));
-    setExecuteModel(fn.executeModel ?? undefined);
+    const lastExecModel = loadLastUsedExecuteModel(activeTenantCode);
+    setExecuteModel(lastExecModel ?? fn.executeModel ?? undefined);
     setVerificationResult(null);
     setVerifiedCodeSnapshot(null);
     setGateSteps(null);
@@ -553,9 +593,12 @@ export function PlaybookEditorPage() {
         // Ignore storage errors
       }
     }
-    setAiChatModel(savedModel ?? fn.generateModel ?? undefined);
+    const lastUsedModel = loadLastUsedAiModel(activeTenantCode);
+    // Always prioritize the user's most recently selected model globally so
+    // stale per-playbook cache or older published versions never revert it.
+    setAiChatModel(lastUsedModel ?? savedModel ?? fn.generateModel ?? undefined);
     setSopCursorLine(1);
-  }, [detailQuery.data, aiModelStorageKey]);
+  }, [detailQuery.data, aiModelStorageKey, activeTenantCode]);
 
   useEffect(() => {
     if (!id) {
@@ -691,6 +734,7 @@ export function PlaybookEditorPage() {
         draftCode: code,
         draftInputSchema: inputSchema,
         draftOutputSchema: outputSchema,
+        generateModel: aiChatModel ?? null,
         executeModel: executeModel ?? null,
       });
       return { updated, silent: Boolean(opts?.silent) };
@@ -1529,6 +1573,97 @@ export function PlaybookEditorPage() {
     },
   });
 
+  const handleEditorModeChange = (nextMode: PlaybookEditorMode) => {
+    setEditorMode(nextMode);
+    saveStoredEditorMode(nextMode);
+    if (nextMode === "express" && step !== 0) {
+      setStep(0);
+    }
+  };
+
+  const handleInspectAutopilotStage = (stageKey: AutopilotStageKey) => {
+    setEditorMode("pro");
+    saveStoredEditorMode("pro");
+    const targetStep =
+      stageKey === "schema"
+        ? 1
+        : stageKey === "tests"
+          ? 2
+          : stageKey === "code" || stageKey === "verify"
+            ? 3
+            : 0;
+    setStep(targetStep, { advance: true });
+  };
+
+  const handleRunAutopilot = async () => {
+    if (!id) return;
+    if (autopilotRunning) {
+      autopilotAbortRef.current?.abort();
+      return;
+    }
+    if (!sop.trim() || isDefaultOrEmptySop) {
+      message.warning(t("playbooks.sop.requiredForGenerate"));
+      return;
+    }
+    const abortController = new AbortController();
+    autopilotAbortRef.current = abortController;
+    setAutopilotRunning(true);
+    setAutopilotStages([]);
+    setAutopilotLogs([]);
+    try {
+      const parsedInput = parseJsonObject(inputSchemaText);
+      const parsedOutput = parseJsonObject(outputSchemaText);
+      const result = await runPlaybookAutopilotRemote(
+        id,
+        {
+          sop,
+          ...(parsedInput ? { inputSchema: parsedInput } : {}),
+          ...(parsedOutput ? { outputSchema: parsedOutput } : {}),
+          testCases,
+          model: aiChatModel ?? null,
+          preserveExistingSchema: preserveSchema,
+          preserveExistingTests: preserveTests,
+          maxRepairAttempts: 3,
+        },
+        {
+          onProgress: (stages) => setAutopilotStages(stages),
+          onLog: (line) =>
+            setAutopilotLogs((prev) => [...prev.slice(-49), line]),
+          signal: abortController.signal,
+        },
+      );
+      const updated = result.playbook;
+      setSop(updated.sop);
+      setInputSchemaText(JSON.stringify(updated.draftInputSchema, null, 2));
+      setOutputSchemaText(JSON.stringify(updated.draftOutputSchema, null, 2));
+      setTestCases(updated.testCases);
+      setCode(updated.draftCode);
+      setReachedStep(3);
+      persistReachedStep(3);
+      if (updated.generateModel) {
+        handleAiChatModelChange(updated.generateModel, "auto");
+      }
+      queryClient.setQueryData(["playbook-detail", updated.id], updated);
+      void queryClient.invalidateQueries({ queryKey: ["playbooks-list"] });
+      if (result.passed) {
+        message.success("全流程自校验与验证全部通过，可直接发布或试运行");
+      } else {
+        message.warning(
+          "已自动完成构建与多轮修复，仍有部分用例未通过，可点击对应阶段进入专业模式查看",
+        );
+      }
+    } catch (error) {
+      if (!abortController.signal.aborted) {
+        message.error(
+          resolveApiErrorMessage(error, t, "playbooks.msg.saveFailed"),
+        );
+      }
+    } finally {
+      autopilotAbortRef.current = null;
+      setAutopilotRunning(false);
+    }
+  };
+
   const handleGenerateWithGate = async (snapshot?: {
     sop: string;
     inputSchema: Record<string, unknown>;
@@ -2151,6 +2286,7 @@ export function PlaybookEditorPage() {
                   hasCode &&
                   hasChangesToPublish &&
                   !generating &&
+                  !autopilotRunning &&
                   !pendingSopDiff &&
                   !pendingCodeDiff;
                 return (
@@ -2175,12 +2311,23 @@ export function PlaybookEditorPage() {
         style={{ width: "100%" }}
         styles={{ item: { minWidth: 0 } }}
       >
-        {/* Block 1: Steps Control Card (Header + Body) */}
+        {/* Block 1: Steps / Express Autopilot Control Card */}
         <Card
           title={
-            <Space size={6}>
+            <Space size={10}>
               <StepsFlowIcon size={14} color={token.colorTextSecondary} />
-              <span>{t("playbooks.stepsCard.title")}</span>
+              <Segmented
+                size="small"
+                value={editorMode}
+                disabled={autopilotRunning}
+                options={[
+                  { label: "极速模式", value: "express" },
+                  { label: "专业模式", value: "pro" },
+                ]}
+                onChange={(val) =>
+                  handleEditorModeChange(val as PlaybookEditorMode)
+                }
+              />
             </Space>
           }
           extra={
@@ -2191,6 +2338,7 @@ export function PlaybookEditorPage() {
                   <Button
                     icon={<RollbackOutlined />}
                     loading={resetDraftMutation.isPending}
+                    disabled={autopilotRunning}
                     onClick={() => {
                       const targetVersionId = fn.publishedVersionId;
                       if (!targetVersionId) return;
@@ -2208,10 +2356,24 @@ export function PlaybookEditorPage() {
                     {t("playbooks.action.reset")}
                   </Button>
                 )}
-              {step < 3 && (
+              {canWrite && (editorMode === "express" || step === 0) && (
+                <Button
+                  type={editorMode === "express" ? "primary" : "default"}
+                  danger={autopilotRunning}
+                  icon={
+                    autopilotRunning ? undefined : <AiSparkleIcon size={14} />
+                  }
+                  disabled={generating}
+                  onClick={() => void handleRunAutopilot()}
+                >
+                  {autopilotRunning ? "取消构建" : "一键构建并验证"}
+                </Button>
+              )}
+              {editorMode === "pro" && step < 3 && (
                 <Button
                   type="primary"
                   icon={<ArrowRightOutlined />}
+                  disabled={autopilotRunning}
                   onClick={() => {
                     const nextStep = step + 1;
                     if (
@@ -2264,39 +2426,63 @@ export function PlaybookEditorPage() {
           style={{ borderRadius: token.borderRadiusLG }}
           styles={{
             header: { height: 52, minHeight: 52, padding: "0 24px" },
-            body: { padding: "22px 24px" },
+            body: { padding: editorMode === "express" ? "16px 24px" : "22px 24px" },
           }}
         >
-          <style>{`.pc-playbook-steps .pc-step-tail-done .ant-steps-item-title::after { background-color: ${token.colorPrimary} !important; }`}</style>
-          <Steps
-            className="pc-playbook-steps"
-            size="small"
-            current={step}
-            onChange={(nextStep) => {
-              if (nextStep <= reachedStep) {
-                setStep(nextStep);
+          {editorMode === "express" ? (
+            <AutopilotBar
+              stages={autopilotStages}
+              logs={autopilotLogs}
+              running={autopilotRunning}
+              hasSop={Boolean(sop.trim()) && !isDefaultOrEmptySop}
+              inputFieldCount={countSchemaProperties(inputSchemaText)}
+              outputFieldCount={countSchemaProperties(outputSchemaText)}
+              testCaseCount={testCases.length}
+              hasCode={
+                Boolean(code.trim()) &&
+                code.trim() !== DEFAULT_TEMPLATE_CODE.trim()
               }
-            }}
-            items={STEP_KEYS.map((key, idx) => ({
-              title: t(
-                key === "sop"
-                  ? "playbooks.step.sop"
-                  : key === "schema"
-                    ? "playbooks.step.schema"
-                    : key === "tests"
-                      ? "playbooks.step.tests"
-                      : "playbooks.step.code",
-              ),
-              className: idx < reachedStep ? "pc-step-tail-done" : undefined,
-              disabled: idx > reachedStep,
-              status:
-                idx === step
-                  ? "process"
-                  : idx < step || idx <= reachedStep
-                    ? "finish"
-                    : "wait",
-            }))}
-          />
+              preserveSchema={preserveSchema}
+              preserveTests={preserveTests}
+              onPreserveSchemaChange={setPreserveSchema}
+              onPreserveTestsChange={setPreserveTests}
+              onInspectStage={handleInspectAutopilotStage}
+            />
+          ) : (
+            <>
+              <style>{`.pc-playbook-steps .pc-step-tail-done .ant-steps-item-title::after { background-color: ${token.colorPrimary} !important; }`}</style>
+              <Steps
+                className="pc-playbook-steps"
+                size="small"
+                current={step}
+                onChange={(nextStep) => {
+                  if (nextStep <= reachedStep) {
+                    setStep(nextStep);
+                  }
+                }}
+                items={STEP_KEYS.map((key, idx) => ({
+                  title: t(
+                    key === "sop"
+                      ? "playbooks.step.sop"
+                      : key === "schema"
+                        ? "playbooks.step.schema"
+                        : key === "tests"
+                          ? "playbooks.step.tests"
+                          : "playbooks.step.code",
+                  ),
+                  className:
+                    idx < reachedStep ? "pc-step-tail-done" : undefined,
+                  disabled: idx > reachedStep,
+                  status:
+                    idx === step
+                      ? "process"
+                      : idx < step || idx <= reachedStep
+                        ? "finish"
+                        : "wait",
+                }))}
+              />
+            </>
+          )}
         </Card>
 
         {/* Block 2: Step 0 uses 3 independent Card containers with left/right expand buttons */}
@@ -2994,7 +3180,7 @@ export function PlaybookEditorPage() {
               pendingDiff={pendingCodeDiff}
               floatingAction={codeFloatingAction}
               executeModel={executeModel}
-              onExecuteModelChange={setExecuteModel}
+              onExecuteModelChange={handleExecuteModelChange}
               onChangeCode={setCode}
               onEditorMount={handleCodeEditorMount}
               onAddSelectionToChat={handleAddCodeSelectionToChat}

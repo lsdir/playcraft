@@ -4,7 +4,7 @@
 
 ## Prerequisites
 
-- **Node.js** `>= 24.0.0` (LTS)
+- **Node.js** `>= 24.5.0` (LTS; required by `--use-env-proxy` in `@pc/api`)
 - **pnpm** (`10.x`)
 - **Docker** and **Docker Compose**
 
@@ -43,7 +43,10 @@ pnpm --filter @pc/api db:migrate
 # Terminal 1: Fastify control plane (http://localhost:3000)
 pnpm dev:api
 
-# Terminal 2: Vite web console (http://localhost:5173, proxies /api -> :3000)
+# Terminal 2: Isolated execution runtime sandbox (http://localhost:4100)
+pnpm dev:runtime
+
+# Terminal 3: Vite web console (http://localhost:5173, proxies /api -> :3000)
 pnpm dev:web
 ```
 
