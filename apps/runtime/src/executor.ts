@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -72,7 +72,9 @@ export async function executePlaybookIsolated(
     };
   }
 
-  const workDir = await mkdtemp(join(tmpdir(), "pc-pb-"));
+  const rawWorkDir = await mkdtemp(join(tmpdir(), "pc-pb-"));
+  const workDir = await realpath(rawWorkDir);
+  const runtimeDir = await realpath(CURRENT_DIR);
   const modulePath = join(workDir, "playbook.ts");
 
   try {
@@ -91,7 +93,7 @@ export async function executePlaybookIsolated(
         [
           "--permission",
           `--allow-fs-read=${workDir}`,
-          `--allow-fs-read=${CURRENT_DIR}`,
+          `--allow-fs-read=${runtimeDir}`,
           `--max-old-space-size=${memoryMb}`,
           WORKER_ENTRY,
         ],
