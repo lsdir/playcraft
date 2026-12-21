@@ -48,6 +48,9 @@ pnpm dev:runtime
 
 # 终端 3：Vite Web 控制台（http://localhost:5173，自动代理 /api -> :3000）
 pnpm dev:web
+
+# 终端 3：隔离执行运行时（apps/runtime）
+pnpm --filter @pc/runtime dev
 ```
 
 首次启动时，`apps/api` 会自动初始化内置超级管理员账号 `admin`（初始密码 `admin123`），首次登录后需按提示强制修改密码。

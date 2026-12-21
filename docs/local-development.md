@@ -48,6 +48,9 @@ pnpm dev:runtime
 
 # Terminal 3: Vite web console (http://localhost:5173, proxies /api -> :3000)
 pnpm dev:web
+
+# Terminal 3: Isolated execution runtime (apps/runtime)
+pnpm --filter @pc/runtime dev
 ```
 
 On first startup, `apps/api` seeds the built-in `admin` account with initial password `admin123` (`resetPassword: true`), which requires setting a new password on first login.
