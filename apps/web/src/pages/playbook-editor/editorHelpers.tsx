@@ -3,6 +3,34 @@ import type { PlaybookStatus } from "@pc/shared";
 
 export const STEP_KEYS = ["sop", "schema", "tests", "code"] as const;
 
+export type PlaybookEditorMode = "express" | "pro";
+export const EDITOR_MODE_STORAGE_KEY = "pc:playbook:editor-mode";
+
+export function readStoredEditorMode(): PlaybookEditorMode {
+  try {
+    const raw = window.localStorage.getItem(EDITOR_MODE_STORAGE_KEY);
+    if (raw === "express" || raw === "pro") return raw;
+  } catch {
+    // ignore storage errors
+  }
+  return "express";
+}
+
+export function saveStoredEditorMode(mode: PlaybookEditorMode): void {
+  try {
+    window.localStorage.setItem(EDITOR_MODE_STORAGE_KEY, mode);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function countSchemaProperties(raw: string): number {
+  const parsed = parseJsonObject(raw);
+  const props = parsed?.properties;
+  if (!props || typeof props !== "object" || Array.isArray(props)) return 0;
+  return Object.keys(props).length;
+}
+
 export function StepsFlowIcon({
   size = 14,
   color,

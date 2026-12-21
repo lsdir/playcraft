@@ -53,6 +53,45 @@ export interface AdmissionGateStep {
   detail?: string;
 }
 
+export type AutopilotStageKey =
+  | "sop_check"
+  | "schema"
+  | "tests"
+  | "code"
+  | "verify";
+
+export type AutopilotStageStatus =
+  | "pending"
+  | "running"
+  | "repairing"
+  | "passed"
+  | "failed";
+
+export interface AutopilotStageState {
+  key: AutopilotStageKey;
+  status: AutopilotStageStatus;
+  attempts: number;
+  detail?: string;
+}
+
+export interface PlaybookAutopilotRequest {
+  sop?: string;
+  inputSchema?: Record<string, unknown>;
+  outputSchema?: Record<string, unknown>;
+  testCases?: PlaybookTestCase[];
+  model?: ModelRef | null;
+  preserveExistingSchema?: boolean;
+  preserveExistingTests?: boolean;
+  maxRepairAttempts?: number;
+}
+
+export interface PlaybookAutopilotResult {
+  playbook: PlaybookDetail;
+  stages: AutopilotStageState[];
+  passed: boolean;
+  summary: string;
+}
+
 export interface PlaybookVersionItem {
   id: string;
   versionNumber: number;

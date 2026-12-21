@@ -92,7 +92,7 @@ export interface SopAiSidebarProps {
     | "updating_doc"
     | null;
   onStop?: () => void;
-  onModelChange: (next: ModelRef | undefined) => void;
+  onModelChange: (next: ModelRef | undefined, source?: "user" | "auto") => void;
   onFocusReference: (ref: SopAiReference) => void;
   onRemoveReference: (id: string) => void;
   onSend: (prompt: string, usedRefIds: string[]) => void;
@@ -222,12 +222,15 @@ export function SopAiSidebar({
     }
     const first = effectiveGroups[0]?.models[0];
     if (first) {
-      onModelChange({
-        providerId: first.providerId,
-        modelId: first.modelId,
-      });
+      onModelChange(
+        {
+          providerId: first.providerId,
+          modelId: first.modelId,
+        },
+        "auto",
+      );
     } else if (model) {
-      onModelChange(undefined);
+      onModelChange(undefined, "auto");
     }
   }, [modelOptionsQuery.isSuccess, model, effectiveGroups, onModelChange]);
 
@@ -780,10 +783,13 @@ export function SopAiSidebar({
                               onMouseEnter={() => setHoveredModelKey(key)}
                               onMouseLeave={() => setHoveredModelKey(null)}
                               onClick={() => {
-                                onModelChange({
-                                  providerId: item.providerId,
-                                  modelId: item.modelId,
-                                });
+                                onModelChange(
+                                  {
+                                    providerId: item.providerId,
+                                    modelId: item.modelId,
+                                  },
+                                  "user",
+                                );
                                 setModelPopoverOpen(false);
                                 setModelSearch("");
                               }}

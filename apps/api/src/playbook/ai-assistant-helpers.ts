@@ -136,11 +136,58 @@ export function parseJsonObjectFromModel(raw: string, label: string): unknown {
 }
 
 export function extractStreamErrorMessage(err: unknown): string {
-  if (err instanceof Error && err.message) return err.message;
-  if (err && typeof err === "object" && "message" in err) {
-    const msg = (err as { message?: unknown }).message;
-    if (typeof msg === "string" && msg.trim()) return msg.trim();
+  const statusCode =
+    err && typeof err === "object" && "statusCode" in err
+      ? Number((err as { statusCode?: unknown }).statusCode)
+      : undefined;
+  const responseBody =
+    err && typeof err === "object" && "responseBody" in err
+      ? String((err as { responseBody?: unknown }).responseBody ?? "")
+      : "";
+  const rawMessage =
+    err instanceof Error && err.message
+      ? err.message
+      : err && typeof err === "object" && "message" in err
+        ? String((err as { message?: unknown }).message ?? "")
+        : "";
+  const combined = `${rawMessage} ${responseBody}`.toLowerCase();
+
+  if (
+    statusCode === 429 ||
+    combined.includes("too_many_requests") ||
+    combined.includes("rate limit") ||
+    combined.includes("quota") ||
+    combined.includes("insufficient_quota")
+  ) {
+    return "模型调用达到限流或配额上限（HTTP 429），请稍后重试、切换其他模型，或前往供应商控制台检查额度与计费。";
   }
+  if (
+    statusCode === 401 ||
+    combined.includes("unauthorized") ||
+    combined.includes("invalid api key") ||
+    combined.includes("invalid_api_key") ||
+    combined.includes("authentication")
+  ) {
+    return "模型 API Key 无效或已过期（HTTP 401），请前往「模型供应商」检查密钥配置。";
+  }
+  if (
+    statusCode === 404 ||
+    combined.includes("model not found") ||
+    combined.includes("does not exist")
+  ) {
+    return "未找到该模型（HTTP 404），请确认模型 ID 是否正确或已在供应商侧启用。";
+  }
+  if (
+    combined.includes("runner_unavailable") ||
+    combined.includes("econnrefused")
+  ) {
+    return "无法连接运行沙箱服务（默认 http://127.0.0.1:4100），请确认 @pc/runtime 已启动。";
+  }
+  if (combined.includes("timeout") || combined.includes("etimedout")) {
+    return "模型或服务请求超时，请检查网络连接或稍后重试。";
+  }
+
+  if (rawMessage.trim()) return rawMessage.trim();
   return "模型调用失败，请检查模型配置或余额";
 }
 

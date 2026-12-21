@@ -4,7 +4,7 @@
 
 ## 环境要求
 
-- **Node.js** `>= 24.0.0`（LTS）
+- **Node.js** `>= 24.5.0`（LTS；`@pc/api` 的 `--use-env-proxy` 启动参数需要）
 - **pnpm**（`10.x`）
 - **Docker** 与 **Docker Compose**
 
@@ -43,7 +43,10 @@ pnpm --filter @pc/api db:migrate
 # 终端 1：Fastify 控制面（http://localhost:3000）
 pnpm dev:api
 
-# 终端 2：Vite Web 控制台（http://localhost:5173，自动代理 /api -> :3000）
+# 终端 2：隔离执行运行时沙箱（http://localhost:4100）
+pnpm dev:runtime
+
+# 终端 3：Vite Web 控制台（http://localhost:5173，自动代理 /api -> :3000）
 pnpm dev:web
 ```
 

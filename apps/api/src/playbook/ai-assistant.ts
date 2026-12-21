@@ -738,6 +738,7 @@ export class PlaybookAiAssistant {
       sop: string;
       model?: ModelRef | null;
       defaultModel?: ModelRef | null;
+      feedback?: string;
     },
   ): Promise<{
     inputSchema: Record<string, unknown>;
@@ -772,10 +773,17 @@ export class PlaybookAiAssistant {
   }
 }`;
 
+    const promptParts = [input.sop];
+    if (input.feedback?.trim()) {
+      promptParts.push(
+        `上一次提取未通过校验，请重点修复以下问题：\n${input.feedback.trim()}`,
+      );
+    }
+
     const result = await generateText({
       model: languageModel,
       system: systemPrompt,
-      prompt: input.sop,
+      prompt: promptParts.join("\n\n"),
       temperature: 0.1,
     });
 
@@ -817,6 +825,8 @@ export class PlaybookAiAssistant {
       outputSchema: Record<string, unknown>;
       model?: ModelRef | null;
       defaultModel?: ModelRef | null;
+      feedback?: string;
+      existingTestCases?: readonly PlaybookTestCase[];
     },
   ): Promise<{ testCases: PlaybookTestCase[]; model: ModelRef }> {
     const model = await this.#resolveModel(
@@ -830,7 +840,7 @@ export class PlaybookAiAssistant {
       model.modelId,
     );
 
-    const systemPrompt = `你是 Playcraft 的测试用例生成助手。请根据 SOP 与输入/输出 Schema 生成 2-4 条高质量测试用例（包含常规场景与边界场景）。
+    const systemPrompt = `你是 Playcraft 的测试用例生成助手。请根据 SOP 与输入/输出 Schema 生成 2-4 条高质量测试用例（包含常规场景与边界场景），每条用例的 input 和 expectedOutput 必须严格符合对应的 JSON Schema。
 严格只返回一个 JSON 对象，不要包含任何解释、思考过程或 Markdown 代码围栏，格式示例：
 {
   "testCases": [
@@ -842,10 +852,26 @@ export class PlaybookAiAssistant {
   ]
 }`;
 
+    const promptParts = [
+      `SOP：\n${input.sop}`,
+      `输入 Schema：\n${JSON.stringify(input.inputSchema, null, 2)}`,
+      `输出 Schema：\n${JSON.stringify(input.outputSchema, null, 2)}`,
+    ];
+    if (input.existingTestCases && input.existingTestCases.length > 0) {
+      promptParts.push(
+        `当前待修复的测试用例：\n${JSON.stringify(input.existingTestCases, null, 2)}`,
+      );
+    }
+    if (input.feedback?.trim()) {
+      promptParts.push(
+        `上一次生成未通过 Schema 或逻辑校验，请修复以下所有问题：\n${input.feedback.trim()}`,
+      );
+    }
+
     const result = await generateText({
       model: languageModel,
       system: systemPrompt,
-      prompt: `SOP：\n${input.sop}\n\n输入 Schema：\n${JSON.stringify(input.inputSchema, null, 2)}\n\n输出 Schema：\n${JSON.stringify(input.outputSchema, null, 2)}`,
+      prompt: promptParts.join("\n\n"),
       temperature: 0.2,
     });
 
