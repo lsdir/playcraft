@@ -596,7 +596,9 @@ export function PlaybookEditorPage() {
     const lastUsedModel = loadLastUsedAiModel(activeTenantCode);
     // Always prioritize the user's most recently selected model globally so
     // stale per-playbook cache or older published versions never revert it.
-    setAiChatModel(lastUsedModel ?? savedModel ?? fn.generateModel ?? undefined);
+    setAiChatModel(
+      lastUsedModel ?? savedModel ?? fn.generateModel ?? undefined,
+    );
     setSopCursorLine(1);
   }, [detailQuery.data, aiModelStorageKey, activeTenantCode]);
 
@@ -2426,7 +2428,9 @@ export function PlaybookEditorPage() {
           style={{ borderRadius: token.borderRadiusLG }}
           styles={{
             header: { height: 52, minHeight: 52, padding: "0 24px" },
-            body: { padding: editorMode === "express" ? "16px 24px" : "22px 24px" },
+            body: {
+              padding: editorMode === "express" ? "16px 24px" : "22px 24px",
+            },
           }}
         >
           {editorMode === "express" ? (

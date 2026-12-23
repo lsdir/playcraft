@@ -99,7 +99,9 @@ function validateSchemaPair(
 function checkSopStructure(sop: string): string[] {
   const trimmed = sop.trim();
   if (!trimmed || trimmed === DEFAULT_PLAYBOOK_SOP.trim()) {
-    return ["请先在流程说明（SOP）中填写具体的业务意图，不能使用空白或默认模板"];
+    return [
+      "请先在流程说明（SOP）中填写具体的业务意图，不能使用空白或默认模板",
+    ];
   }
   const issues: string[] = [];
   if (trimmed.length < MIN_SOP_LENGTH) {
@@ -170,21 +172,21 @@ export async function executePlaybookAutopilot(
   // ---------------------------------------------------------------------------
   assertNotAborted(input.abortSignal);
   let sop = input.sop.trim();
-  let resolvedModel: ModelRef | null = input.model ?? input.defaultModel ?? null;
+  let resolvedModel: ModelRef | null =
+    input.model ?? input.defaultModel ?? null;
 
   updateStage("sop_check", { status: "running", attempts: 1 });
   const initialSopIssues = checkSopStructure(sop);
-  if (
-    !sop ||
-    sop === DEFAULT_PLAYBOOK_SOP.trim()
-  ) {
+  if (!sop || sop === DEFAULT_PLAYBOOK_SOP.trim()) {
     const msg = initialSopIssues[0] ?? "请先填写有效的流程说明（SOP）";
     updateStage("sop_check", { status: "failed", detail: msg });
     throw new AppError(400, "SOP_REQUIRED", msg);
   }
 
   if (initialSopIssues.length > 0) {
-    log(`- **流程说明**：发现待完善项（${initialSopIssues.join("；")}），自动补全结构…`);
+    log(
+      `- **流程说明**：发现待完善项（${initialSopIssues.join("；")}），自动补全结构…`,
+    );
     updateStage("sop_check", {
       status: "repairing",
       attempts: 1,
@@ -327,7 +329,9 @@ export async function executePlaybookAutopilot(
           break;
         }
         feedback = testIssues.join("\n");
-        log(`- **测试用例**：Schema 校验未通过，触发自动修复（${testIssues[0]}）`);
+        log(
+          `- **测试用例**：Schema 校验未通过，触发自动修复（${testIssues[0]}）`,
+        );
       } catch (err) {
         const errMsg = err instanceof Error ? err.message : String(err);
         if (attempt > maxRepairs) {

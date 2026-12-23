@@ -55,13 +55,13 @@ import {
   registerPlaycraftMonacoThemes,
 } from "../utils/monacoTheme.ts";
 import { parseEnumParam, withTenantQuery } from "../utils/urlQuery.ts";
+import { PlaygroundInputForm } from "./playbook-detail/PlaygroundInputForm.tsx";
 import {
   CodeTagIcon,
   ReadonlySchemaSection,
   SchemaIcon,
   ensureDetailLayoutStyle,
 } from "./playbook-detail/ReadonlySchemaSection.tsx";
-import { PlaygroundInputForm } from "./playbook-detail/PlaygroundInputForm.tsx";
 
 const { Paragraph, Text, Title } = Typography;
 
