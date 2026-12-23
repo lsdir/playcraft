@@ -3,6 +3,8 @@ __pycache__/
 .worktree/
 node_modules/
 dist/
+apps/docs/.vitepress/cache/
+apps/docs/.vitepress/dist/
 coverage/
 *.tsbuildinfo
 .env
