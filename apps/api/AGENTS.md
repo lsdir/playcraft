@@ -17,6 +17,9 @@ belongs in `apps/runtime/`, and contracts shared across apps belong in
   - `src/operation-log/` — declarative `config.audit` Fastify hooks, payload redaction, and append-only operation log repositories
   - `src/model/` — tenant-scoped model provider & model management (AES-256-GCM API key encryption, OpenAI/Anthropic/Gemini protocol adapters, metadata sync, unified `ModelService`, and PostgreSQL / in-memory repositories)
   - `src/scheduler/` — distributed scheduled job infrastructure (BullMQ/Redis engine, PostgreSQL repositories, `SchedulerService`, Cron/interval/once validation, and built-in job definitions)
+  - `src/playbook/` — playbook lifecycle (`active_version_id` version pointer), draft/publish management, static checker (including `no-direct-network`), runtime runner registry, AI authoring assistant (SOP/Spec Agent with tool calling/Code), and repositories
+  - `src/connector/` — tenant-scoped HTTP connector management (`active_version_id`, immutable versions, user/role grants, reference-protected deletion, structured config validation, runtime `POST /connector-test` forwarding, and playbook version bindings)
+  - `src/agent-build/` — shared Agent-guided creation pipeline for playbooks and connectors (`agent_build_jobs` persistence, structured multi-round clarification with `search_connectors` / `set_connectors` tools, 3-round verify-repair loop with generalized `fix_code` / `revise_test` triage, and AI build/failure summaries)
   - `src/db/` — PostgreSQL client setup, Drizzle schema definitions, and migration runner
   - `src/storage/` — `ObjectStorage` abstraction and S3-compatible / in-memory implementations
 

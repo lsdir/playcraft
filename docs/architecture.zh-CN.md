@@ -45,11 +45,16 @@ packages/
   剥离 EXIF、降分辨率缩放与重编码压缩）
 - **Schema 校验**：**Ajv**（校验函数输入与输出的 JSON Schema）
 - **AI 调用与编排**：**Vercel AI SDK（`ai`）** 配合 **`@ai-sdk/openai`** / **`@ai-sdk/anthropic`** / **`@ai-sdk/google`** 与 **`zod`**（全部运行在服务端，按请求动态注入租户解密后的 API Key，统一承载多协议调用、结构化输出、流式 SSE 与可控的验证-修复 Loop）
-- **静态检查**：**TypeScript Compiler API**（发布前校验语法与允许的 `import`）
+- **静态检查**：**TypeScript Compiler API**（发布前校验语法、允许的 `import` 与
+  `no-direct-network` 规则，阻断直接调用 `fetch` / `WebSocket` /
+  `XMLHttpRequest` / `EventSource` / `process.getBuiltinModule`）
 - **执行运行时（`apps/api` → `apps/runtime`）**：`apps/runtime` 提供 HTTP 执行
-  服务（`GET /health`、`POST /invoke`，支持可选 `x-runtime-token` 校验），在
-  Node.js 24 LTS 中通过 `executor.ts` / `worker.ts` 隔离执行调用。控制面同时
-  保留 **`dockerode`** 依赖用于 Docker Engine API 容器编排。
+  服务（`GET /health`、`POST /invoke`、`POST /connector-test`，支持可选
+  `x-runtime-token` 校验），在 Node.js 24 LTS 中通过 `executor.ts` /
+  `worker.ts` 隔离执行调用。剧本 Worker 仅能通过 stdio RPC 调用
+  `ctx.connector(alias).call(params)`，由父进程 `connector-executor.ts` 受控发起
+  出站 HTTP 请求（Origin 锁定、`redirect: "manual"`、SSRF 拦截、上下文感知占位符
+  转义）。控制面同时保留 **`dockerode`** 依赖用于 Docker Engine API 容器编排。
 
 ### Web 控制台（`apps/web`）
 
@@ -64,8 +69,9 @@ packages/
 
 - 运行在 **Node.js 24 LTS** 上，采用原生支持的可擦除 TypeScript 子集，每次执行
   无需编译步骤。
-- 通过 HTTP 服务（`src/server.ts`）暴露 `GET /health` 与 `POST /invoke` 接口，
-  由 `src/executor.ts` 与 `src/worker.ts` 负责隔离执行。
+- 通过 HTTP 服务（`src/server.ts`）暴露 `GET /health`、`POST /invoke` 与
+  `POST /connector-test` 接口，由 `src/executor.ts` 与 `src/worker.ts` 负责隔离
+  执行，受控出站 HTTP 请求由 `src/connector-executor.ts` 统一处理。
 - 禁止在运行时安装第三方包；允许使用的第三方包由平台统一决定，并提前打入运行
   时镜像中。
 
@@ -88,13 +94,16 @@ packages/
   └────────────────────────────┘
 ```
 
-- **数据存储**：PostgreSQL 作为租户、用户、模型、定时任务、剧本、版本与执行记
-  录的唯一真相源，并通过 `LISTEN/NOTIFY` 完成通知协作。Redis 承载分布式限流、
-  BullMQ 定时任务调度与共享短态。
+- **数据存储**：PostgreSQL 作为租户、用户、模型、定时任务、剧本、连接器、
+  `agent_build_jobs`、版本、授权与执行记录的唯一真相源，并通过 `LISTEN/NOTIFY`
+  完成通知协作。`playbooks` 与 `connectors` 均通过主表 `active_version_id` 指向
+  当前激活版本（不可变版本表不设 `is_active`）。Redis 承载分布式限流、BullMQ
+  定时任务调度与共享短态。
 - **控制面领域划分**：`apps/api/src/` 按领域组织为 `auth`、`operation-log`、
-  `model`、`scheduler`、`playbook`、`storage` 与 `db`，HTTP 路由层（`src/routes/`）
-  保持轻量。
+  `model`、`scheduler`、`playbook`、`connector`、`agent-build`、`storage` 与
+  `db`，HTTP 路由层（`src/routes/`）保持轻量。
 - **对外暴露**：控制面向 Web 控制台和外部调用方提供 REST/HTTP API（以及用于
   AI 辅助编写剧本的 SSE 流式接口）。
-- **隔离与执行**：调用由控制面转发至 `apps/runtime`（`POST /invoke`），在隔离
-  worker 中执行，不直连 PostgreSQL 或对象存储。
+- **隔离与执行**：调用由控制面转发至 `apps/runtime`（`POST /invoke` 与
+  `POST /connector-test`），在禁用全局网络 API 的隔离 worker 中执行，仅放行已
+  绑定的 `ctx.connector(alias).call(params)` 调用，不直连 PostgreSQL 或对象存储。

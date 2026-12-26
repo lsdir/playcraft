@@ -21,6 +21,7 @@ export default defineConfig({
         items: [
           { text: "多租户与权限", link: "/guide/tenants-and-rbac" },
           { text: "模型管理", link: "/guide/models" },
+          { text: "连接器管理", link: "/guide/connectors" },
           { text: "剧本管理", link: "/guide/playbooks" },
           { text: "定时任务与操作日志", link: "/guide/jobs-and-logs" },
         ],

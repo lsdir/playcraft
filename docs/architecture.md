@@ -54,13 +54,18 @@ Development and verification tooling:
   **`zod`** (runs server-side only, dynamically injecting decrypted tenant API
   keys per request for multi-protocol calls, structured outputs, SSE streaming,
   and deterministic verify-repair loops)
-- **Static check**: **TypeScript Compiler API** (pre-publish syntax and import
-  checks)
+- **Static check**: **TypeScript Compiler API** (pre-publish syntax, import,
+  and `no-direct-network` checks blocking direct `fetch` / `WebSocket` /
+  `XMLHttpRequest` / `EventSource` / `process.getBuiltinModule` calls)
 - **Execution runtime (`apps/api` → `apps/runtime`)**: `apps/runtime` exposes an
-  HTTP execution server (`GET /health`, `POST /invoke`, protected by optional
-  `x-runtime-token`) that runs each invocation through `executor.ts` /
-  `worker.ts` inside Node.js 24 LTS. The control plane also retains the
-  **`dockerode`** dependency for Docker Engine API container orchestration.
+  HTTP execution server (`GET /health`, `POST /invoke`, `POST /connector-test`,
+  protected by optional `x-runtime-token`) that runs each invocation through
+  `executor.ts` / `worker.ts` inside Node.js 24 LTS. Playbook workers access
+  external HTTP resources exclusively through `ctx.connector(alias).call(params)`
+  over stdio RPC routed to `connector-executor.ts` (Origin-locked,
+  `redirect: "manual"`, SSRF-guarded, context-aware placeholder escaping). The
+  control plane also retains the **`dockerode`** dependency for Docker Engine
+  API container orchestration.
 
 ### Web console (`apps/web`)
 
@@ -75,9 +80,10 @@ Development and verification tooling:
 
 - Runs on **Node.js 24 LTS** using its natively supported erasable TypeScript
   subset, with no compile step per invocation.
-- Exposes an HTTP server (`src/server.ts`) with `GET /health` and
-  `POST /invoke` endpoints and executes untrusted code in isolation via
-  `src/executor.ts` and `src/worker.ts`.
+- Exposes an HTTP server (`src/server.ts`) with `GET /health`, `POST /invoke`,
+  and `POST /connector-test` endpoints, and executes untrusted code in
+  isolation via `src/executor.ts` and `src/worker.ts` with controlled outbound
+  HTTP handled by `src/connector-executor.ts`.
 - Third-party packages are not installed at runtime; packages approved by the
   platform are pre-baked into the runtime image.
 
@@ -101,14 +107,20 @@ Development and verification tooling:
 ```
 
 - **Storage**: PostgreSQL is the single source of truth for tenants, users,
-  models, scheduled jobs, playbooks, versions, and execution records, and
-  coordinates notifications via `LISTEN/NOTIFY`. Redis backs distributed rate
-  limiting, BullMQ job scheduling, and short-lived shared state.
+  models, scheduled jobs, playbooks, connectors, `agent_build_jobs`, versions,
+  grants, and execution records, and coordinates notifications via
+  `LISTEN/NOTIFY`. Both `playbooks` and `connectors` point to their live version
+  via `active_version_id` on the parent table (immutable version rows carry no
+  `is_active` flag). Redis backs distributed rate limiting, BullMQ job
+  scheduling, and short-lived shared state.
 - **Control plane domains**: `apps/api/src/` is organized by domain:
-  `auth`, `operation-log`, `model`, `scheduler`, `playbook`, `storage`, and
-  `db`, with thin Fastify route handlers in `src/routes/`.
+  `auth`, `operation-log`, `model`, `scheduler`, `playbook`, `connector`,
+  `agent-build`, `storage`, and `db`, with thin Fastify route handlers in
+  `src/routes/`.
 - **Exposure**: The control plane exposes REST/HTTP APIs (and SSE streams for
   AI-assisted playbook authoring) to the web console and external callers.
 - **Isolation & execution**: Invocations are dispatched from the control plane
-  to `apps/runtime` (`POST /invoke`), which executes code via an isolated
-  worker without connecting directly to PostgreSQL or object storage.
+  to `apps/runtime` (`POST /invoke` and `POST /connector-test`), which executes
+  code via an isolated worker with global network APIs disabled and forwards
+  only bound `ctx.connector(alias).call(params)` requests through the runtime
+  parent process without connecting directly to PostgreSQL or object storage.

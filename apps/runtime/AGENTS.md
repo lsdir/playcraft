@@ -9,7 +9,10 @@ web UI code do not belong here.
 
 ## Layout
 
-- `src/` — container invocation entrypoint and execution harness; split into focused subdirectories once the invocation contract grows beyond a single module
+- `src/server.ts` — HTTP execution server (`GET /health`, `POST /invoke`, `POST /connector-test`, guarded by optional `x-runtime-token`)
+- `src/executor.ts` — isolated worker orchestration, stdio RPC routing for `ctx.connector(alias).call(params)`, and stdout line-buffer bounds
+- `src/worker.ts` — sandboxed execution entrypoint that disables direct network globals before loading user code
+- `src/connector-executor.ts` — controlled outbound HTTP executor (Origin lock, `redirect: "manual"`, SSRF blocking, context-aware placeholder escaping, response cap, timeout)
 
 ## Rules
 

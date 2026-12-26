@@ -11,8 +11,8 @@ API belong in `packages/shared/`.
 - `src/` — application bootstrap, root router, and provider composition
   - `src/api/` — HTTP client wrapper and typed API request functions; no UI state or React components
   - `src/auth/` — authentication context, session state, and route/permission guards
-  - `src/components/` — reusable layout shells and cross-page UI components
-  - `src/pages/` — route-level page components composed from Ant Design Pro, `src/components/`, and `src/api/`
+  - `src/components/` — reusable layout shells and cross-page UI components (including `AgentBuildModal`, `AgentBuildProgressDrawer`, `ConnectorBindingsCard`, `ConnectorDrawers`, `ConnectorAiSidebar`, `SchemaPanelCard`, `TestSuiteCard`, and `PlaybookIconPicker`)
+  - `src/pages/` — route-level page components composed from Ant Design Pro, `src/components/`, and `src/api/` (including `PlaybooksPage`, `PlaybookEditorPage`, `PlaybookDetailPage`, `ConnectorsPage`, `ConnectorEditorPage`, and `ConnectorDetailPage`)
   - `src/preferences/` — i18n message catalogs, locale context, and light/dark theme context
   - `src/utils/` — pure frontend helpers (such as URL query parsing and synchronization) with no UI or API dependencies
 
