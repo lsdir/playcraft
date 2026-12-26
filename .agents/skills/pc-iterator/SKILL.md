@@ -174,17 +174,9 @@ Exit `3` lists every open goal and every open gap, naming the goal each gap
 hangs under. Report that list to the user and stop; closing does not proceed
 until they are resolved.
 
-### 2. Offer a simplification pass (optional)
+### 2. Simplify the change
 
-Ask the user whether they want the change simplified before it is reviewed, and
-wait for the answer. Do not run the pass unasked, and do not skip asking because
-the code looks fine — the choice belongs to whoever owns the iteration.
-
-If the answer is no, go straight to step 3. The iteration can close on work that
-was never simplified; this step exists to offer the cleanup, not to require it.
-
-If the answer is yes, run the `pc-code-simplifier` skill over the iteration's
-diff:
+Run the `pc-code-simplifier` skill over the iteration's diff before code review:
 
 ```bash
 git diff --stat main...iteration/<name>

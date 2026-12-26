@@ -132,11 +132,10 @@ State, briefly:
 
 ## When this runs inside an iteration
 
-`pc-iterator` offers this pass while closing an iteration, before the review
-step. It is optional: it runs only when the user asks for it, and should be
-delegated to a fresh subagent so it does not carry or bloat the iteration's
-main conversation context. Record the outcome as an action on the iteration's
-document.
+`pc-iterator` runs this pass as a mandatory step while closing an iteration,
+before the review step. Delegate it to a fresh subagent so it does not carry or
+bloat the iteration's main conversation context. Record the outcome as an
+action on the iteration's document.
 
 ## Attribution
 
