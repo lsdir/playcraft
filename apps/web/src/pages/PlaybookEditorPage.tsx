@@ -50,7 +50,7 @@ import {
 } from "antd";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
-import { listMockConnectors } from "../api/connectors.ts";
+import { listConnectors } from "../api/connectors.ts";
 import { resolveApiErrorMessage } from "../api/errorMessage.ts";
 import {
   type CodeVerificationResult,
@@ -273,6 +273,10 @@ export function PlaybookEditorPage() {
   const [autopilotLogs, setAutopilotLogs] = useState<string[]>([]);
   const [preserveSchema, setPreserveSchema] = useState(false);
   const [preserveTests, setPreserveTests] = useState(false);
+  const [autopilotElapsedSec, setAutopilotElapsedSec] = useState(0);
+  const [autopilotLastDurationSec, setAutopilotLastDurationSec] = useState<
+    number | null
+  >(null);
   const autopilotAbortRef = useRef<AbortController | null>(null);
 
   const [outlineOpen, setOutlineOpen] = useState(() =>
@@ -666,6 +670,7 @@ export function PlaybookEditorPage() {
     queryClient.setQueryData(["playbook-detail", updated.id], updated);
     setSop(updated.sop || SOP_TEMPLATE);
     setTestCases(updated.testCases);
+    setConnectorBindings(updated.connectors ?? []);
     setCode(updated.draftCode);
     setInputSchemaText(JSON.stringify(updated.draftInputSchema, null, 2));
     setOutputSchemaText(JSON.stringify(updated.draftOutputSchema, null, 2));
@@ -684,6 +689,19 @@ export function PlaybookEditorPage() {
       return true;
     }
     if (JSON.stringify(testCases) !== JSON.stringify(fn.testCases)) return true;
+    const savedBindings = (fn.connectors ?? []).map((b) => ({
+      alias: b.alias,
+      connectorId: b.connectorId,
+      connectorVersionId: b.connectorVersionId,
+    }));
+    const currentBindings = connectorBindings.map((b) => ({
+      alias: b.alias,
+      connectorId: b.connectorId,
+      connectorVersionId: b.connectorVersionId,
+    }));
+    if (JSON.stringify(currentBindings) !== JSON.stringify(savedBindings)) {
+      return true;
+    }
     const savedExec = fn.executeModel ?? null;
     const currentExec = executeModel ?? null;
     if (
@@ -700,6 +718,7 @@ export function PlaybookEditorPage() {
     inputSchemaText,
     outputSchemaText,
     testCases,
+    connectorBindings,
     executeModel,
   ]);
 
@@ -1524,13 +1543,30 @@ export function PlaybookEditorPage() {
         }),
       );
       void queryClient.invalidateQueries({ queryKey: ["playbooks-list"] });
-      navigate(
-        withTenantQuery(
-          `/ai/playbooks/detail?id=${encodeURIComponent(updated.id)}&tab=overview`,
-          activeTenantCode,
-        ),
-        { replace: true },
-      );
+      modal.confirm({
+        title: `发布成功（v${updated.publishedVersionNumber ?? 1}）`,
+        content: "是否立即打开表单化试运行抽屉验证线上版本？",
+        okText: "立即试运行",
+        cancelText: "查看详情",
+        onOk: () => {
+          navigate(
+            withTenantQuery(
+              `/ai/playbooks/detail?id=${encodeURIComponent(updated.id)}&tab=overview&debug=1`,
+              activeTenantCode,
+            ),
+            { replace: true },
+          );
+        },
+        onCancel: () => {
+          navigate(
+            withTenantQuery(
+              `/ai/playbooks/detail?id=${encodeURIComponent(updated.id)}&tab=overview`,
+              activeTenantCode,
+            ),
+            { replace: true },
+          );
+        },
+      });
     },
     onError(error) {
       if (error instanceof Error && error.message === "__INVALID_SCHEMA__") {
@@ -1622,9 +1658,15 @@ export function PlaybookEditorPage() {
     }
     const abortController = new AbortController();
     autopilotAbortRef.current = abortController;
+    const startedAt = Date.now();
     setAutopilotRunning(true);
+    setAutopilotElapsedSec(0);
+    setAutopilotLastDurationSec(null);
     setAutopilotStages([]);
     setAutopilotLogs([]);
+    const timer = window.setInterval(() => {
+      setAutopilotElapsedSec(Math.floor((Date.now() - startedAt) / 1000));
+    }, 1000);
     try {
       const parsedInput = parseJsonObject(inputSchemaText);
       const parsedOutput = parseJsonObject(outputSchemaText);
@@ -1661,7 +1703,10 @@ export function PlaybookEditorPage() {
       queryClient.setQueryData(["playbook-detail", updated.id], updated);
       void queryClient.invalidateQueries({ queryKey: ["playbooks-list"] });
       if (result.passed) {
-        message.success("全流程自校验与验证全部通过，可直接发布或试运行");
+        const dur = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
+        message.success(
+          `全流程自校验与验证全部通过（耗时 ${dur}s），可直接发布或试运行`,
+        );
       } else {
         message.warning(
           "已自动完成构建与多轮修复，仍有部分用例未通过，可点击对应阶段进入专业模式查看",
@@ -1674,6 +1719,10 @@ export function PlaybookEditorPage() {
         );
       }
     } finally {
+      window.clearInterval(timer);
+      setAutopilotLastDurationSec(
+        Math.max(1, Math.round((Date.now() - startedAt) / 1000)),
+      );
       autopilotAbortRef.current = null;
       setAutopilotRunning(false);
     }
@@ -2412,7 +2461,7 @@ export function PlaybookEditorPage() {
                       if (needConnectors) {
                         void (async () => {
                           try {
-                            const res = await listMockConnectors({
+                            const res = await listConnectors({
                               status: "enabled",
                               usableOnly: true,
                               page: 1,
@@ -2513,6 +2562,8 @@ export function PlaybookEditorPage() {
               stages={autopilotStages}
               logs={autopilotLogs}
               running={autopilotRunning}
+              elapsedSec={autopilotElapsedSec}
+              lastDurationSec={autopilotLastDurationSec}
               hasSop={Boolean(sop.trim()) && !isDefaultOrEmptySop}
               inputFieldCount={countSchemaProperties(inputSchemaText)}
               outputFieldCount={countSchemaProperties(outputSchemaText)}
@@ -2525,6 +2576,7 @@ export function PlaybookEditorPage() {
               preserveTests={preserveTests}
               onPreserveSchemaChange={setPreserveSchema}
               onPreserveTestsChange={setPreserveTests}
+              onSelectExample={(exampleSop) => setSop(exampleSop)}
               onInspectStage={handleInspectAutopilotStage}
             />
           ) : (

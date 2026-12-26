@@ -129,6 +129,9 @@ export function PlaybooksPage() {
   const activeTenantCode = user?.currentTenant?.code ?? "";
 
   const [createOpen, setCreateOpen] = useState(false);
+  const [codeManuallyEdited, setCodeManuallyEdited] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<PlaybookItem | null>(null);
+  const [deleteForm] = Form.useForm<{ reason: string }>();
   const [hoveredCardId, setHoveredCardId] = useState<string | null>(null);
   const [columns, setColumns] = useState<number>(loadStoredColumns);
   const [layoutPopoverOpen, setLayoutPopoverOpen] = useState(false);
@@ -230,9 +233,12 @@ export function PlaybooksPage() {
   });
 
   const deleteMutation = useMutation({
-    mutationFn: deletePlaybook,
+    mutationFn: ({ id, reason }: { id: string; reason: string }) =>
+      deletePlaybook(id, reason),
     onSuccess() {
       message.success(t("playbooks.msg.deleteSuccess"));
+      setDeleteTarget(null);
+      deleteForm.resetFields();
       invalidateList();
     },
     onError(error) {
@@ -326,11 +332,8 @@ export function PlaybooksPage() {
         danger: true,
         onClick: ({ domEvent }) => {
           domEvent.stopPropagation();
-          modal.confirm({
-            title: t("playbooks.confirm.delete", { name: record.name }),
-            okButtonProps: { danger: true },
-            onOk: () => deleteMutation.mutateAsync(record.id),
-          });
+          deleteForm.resetFields();
+          setDeleteTarget(record);
         },
       },
     ];
@@ -825,7 +828,10 @@ export function PlaybooksPage() {
         title={t("playbooks.modal.createTitle")}
         open={createOpen}
         confirmLoading={createMutation.isPending}
-        onCancel={() => setCreateOpen(false)}
+        onCancel={() => {
+          setCreateOpen(false);
+          setCodeManuallyEdited(false);
+        }}
         onOk={() => createForm.submit()}
         destroyOnHidden
       >
@@ -833,7 +839,21 @@ export function PlaybooksPage() {
           form={createForm}
           layout="vertical"
           autoComplete="off"
-          onFinish={(values) => createMutation.mutate(values)}
+          onFinish={(values) => {
+            const rawCode = values.code?.trim();
+            const finalCode =
+              rawCode ||
+              (() => {
+                const slug = values.name
+                  .toLowerCase()
+                  .replace(/[^a-z0-9]+/g, "-")
+                  .replace(/^-+|-+$/g, "")
+                  .slice(0, 48);
+                const suffix = Math.random().toString(36).slice(2, 8);
+                return slug.length >= 2 ? slug : `pb-${suffix}`;
+              })();
+            createMutation.mutate({ ...values, code: finalCode });
+          }}
         >
           <Form.Item
             label={`${t("playbooks.form.icon")} & ${t("playbooks.col.name")}`}
@@ -857,15 +877,27 @@ export function PlaybooksPage() {
                   placeholder={t("playbooks.form.namePlaceholder")}
                   maxLength={128}
                   style={{ flex: 1 }}
+                  onChange={(e) => {
+                    if (codeManuallyEdited) return;
+                    const slug = e.target.value
+                      .toLowerCase()
+                      .replace(/[^a-z0-9]+/g, "-")
+                      .replace(/^-+|-+$/g, "")
+                      .slice(0, 48);
+                    if (slug.length >= 2) {
+                      createForm.setFieldValue("code", slug);
+                    } else if (!e.target.value.trim()) {
+                      createForm.setFieldValue("code", "");
+                    }
+                  }}
                 />
               </Form.Item>
             </div>
           </Form.Item>
           <Form.Item
-            label={t("playbooks.col.code")}
+            label={`${t("playbooks.col.code")}（留空自动生成）`}
             name="code"
             rules={[
-              { required: true, message: t("playbooks.form.codeRequired") },
               {
                 pattern: /^[a-z0-9][a-z0-9-]{1,63}$/,
                 message: t("playbooks.form.codePattern"),
@@ -874,12 +906,58 @@ export function PlaybooksPage() {
           >
             <Input
               autoComplete="off"
-              placeholder={t("playbooks.form.codePlaceholder")}
+              placeholder="可留空自动生成，如 order-summary"
               maxLength={64}
+              onChange={() => setCodeManuallyEdited(true)}
             />
           </Form.Item>
           <Form.Item label={t("playbooks.col.description")} name="description">
             <Input.TextArea rows={3} maxLength={500} />
+          </Form.Item>
+        </Form>
+      </Modal>
+      <Modal
+        title={
+          deleteTarget
+            ? t("playbooks.confirm.delete", { name: deleteTarget.name })
+            : t("playbooks.action.delete")
+        }
+        open={Boolean(deleteTarget)}
+        confirmLoading={deleteMutation.isPending}
+        okText="确认删除"
+        okButtonProps={{ danger: true }}
+        onCancel={() => {
+          setDeleteTarget(null);
+          deleteForm.resetFields();
+        }}
+        onOk={() => deleteForm.submit()}
+        destroyOnHidden
+      >
+        <Form<{ reason: string }>
+          form={deleteForm}
+          layout="vertical"
+          autoComplete="off"
+          onFinish={(values) => {
+            if (!deleteTarget) return;
+            deleteMutation.mutate({
+              id: deleteTarget.id,
+              reason: values.reason.trim(),
+            });
+          }}
+        >
+          <Form.Item
+            label="删除原因"
+            name="reason"
+            rules={[
+              { required: true, message: "请填写删除原因（用于审计留痕）" },
+            ]}
+          >
+            <Input.TextArea
+              rows={3}
+              maxLength={300}
+              showCount
+              placeholder="例如：业务流程已废弃 / 已被新版本替代"
+            />
           </Form.Item>
         </Form>
       </Modal>

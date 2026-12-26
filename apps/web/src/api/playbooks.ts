@@ -260,9 +260,13 @@ export async function togglePlaybookStatus(
   );
 }
 
-export async function deletePlaybook(id: string): Promise<void> {
+export async function deletePlaybook(
+  id: string,
+  reason?: string,
+): Promise<void> {
   await apiRequest<void>(`/api/playbooks/${encodeURIComponent(id)}`, {
     method: "DELETE",
+    body: JSON.stringify({ reason: reason?.trim() ?? "" }),
   });
 }
 

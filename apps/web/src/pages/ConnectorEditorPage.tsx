@@ -37,9 +37,9 @@ import {
   type ConnectorDetail,
   type ConnectorOutputDef,
   type ConnectorOutputType,
-  getMockConnector,
-  publishMockConnector,
-  updateMockConnectorDraft,
+  getConnector,
+  publishConnector,
+  updateConnectorDraft,
 } from "../api/connectors.ts";
 import { useAuth } from "../auth/AuthContext.tsx";
 import { AiSparkleIcon } from "../components/AiSparkleIcon.tsx";
@@ -262,7 +262,7 @@ export function ConnectorEditorPage() {
     }
     setLoading(true);
     try {
-      const data = await getMockConnector(id);
+      const data = await getConnector(id);
       const activeVersion = data.versions.find((v) => v.isActive) ?? null;
       const base = data.draft ?? activeVersion;
       const initialConfig: HttpConnectorConfig = base
@@ -366,7 +366,7 @@ export function ConnectorEditorPage() {
     const values = await metaForm.validateFields();
     setSavingMeta(true);
     try {
-      const updated = await updateMockConnectorDraft(detail.id, {
+      const updated = await updateConnectorDraft(detail.id, {
         name: values.name,
         description: values.description ?? "",
         iconUrl: values.iconUrl ?? null,
@@ -384,7 +384,7 @@ export function ConnectorEditorPage() {
     setSaving(true);
     try {
       const syncedParams = syncParamsWithConfig(config, params);
-      const updated = await updateMockConnectorDraft(detail.id, {
+      const updated = await updateConnectorDraft(detail.id, {
         draft: { config, params: syncedParams, output },
       });
       setDetail(updated);
@@ -401,7 +401,7 @@ export function ConnectorEditorPage() {
       content: t("connectors.confirm.resetDesc"),
       okButtonProps: { danger: true },
       onOk: async () => {
-        await updateMockConnectorDraft(detail.id, { draft: null });
+        await updateConnectorDraft(detail.id, { draft: null });
         message.success(t("connectors.toast.reset"));
         await loadConnector();
       },
@@ -413,10 +413,10 @@ export function ConnectorEditorPage() {
     setPublishing(true);
     try {
       const syncedParams = syncParamsWithConfig(config, params);
-      await updateMockConnectorDraft(detail.id, {
+      await updateConnectorDraft(detail.id, {
         draft: { config, params: syncedParams, output },
       });
-      const published = await publishMockConnector(detail.id, changelog);
+      const published = await publishConnector(detail.id, changelog);
       setPublishOpen(false);
       setChangelog("");
       message.success(

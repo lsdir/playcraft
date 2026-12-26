@@ -149,7 +149,10 @@ export function PlaybookDetailPage() {
       );
     setPlaygroundInput(JSON.stringify(sampleInput, null, 2));
     setPlaygroundResult(null);
-  }, [pb, activeVersion, navigate, activeTenantCode]);
+    if (searchParams.get("debug") === "1") {
+      setDebugOpen(true);
+    }
+  }, [pb, activeVersion, navigate, activeTenantCode, searchParams]);
 
   const toggleStatusMutation = useMutation({
     mutationFn: (status: "published" | "disabled") =>

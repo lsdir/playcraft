@@ -305,7 +305,7 @@ function toViewDetail(raw: ApiConnectorDetail): ConnectorDetail {
   };
 }
 
-export async function listMockConnectors(query: {
+export async function listConnectors(query: {
   keyword?: string;
   type?: ConnectorType;
   status?: "enabled" | "disabled" | "draft";
@@ -329,14 +329,14 @@ export async function listMockConnectors(query: {
   };
 }
 
-export async function getMockConnector(id: string): Promise<ConnectorDetail> {
+export async function getConnector(id: string): Promise<ConnectorDetail> {
   const res = await apiRequest<ApiConnectorDetail>(
     `/api/connectors/${encodeURIComponent(id)}`,
   );
   return toViewDetail(res);
 }
 
-export async function createMockConnector(input: {
+export async function createConnector(input: {
   code: string;
   name: string;
   type: ConnectorType;
@@ -356,7 +356,7 @@ export async function createMockConnector(input: {
   return toViewDetail(res);
 }
 
-export async function updateMockConnectorDraft(
+export async function updateConnectorDraft(
   id: string,
   input: {
     name?: string;
@@ -391,7 +391,7 @@ export async function updateMockConnectorDraft(
   return toViewDetail(res);
 }
 
-export async function publishMockConnector(
+export async function publishConnector(
   id: string,
   changelog: string,
 ): Promise<ConnectorDetail> {
@@ -405,11 +405,11 @@ export async function publishMockConnector(
   return toViewDetail(res);
 }
 
-export async function updateMockConnectorGrants(
+export async function updateConnectorGrants(
   id: string,
   grants: ConnectorGrantItem[],
 ): Promise<ConnectorDetail> {
-  const current = await getMockConnector(id);
+  const current = await getConnector(id);
   const currentKeys = new Set(
     current.grants.map((g) => `${g.subjectType}:${g.subjectId}`),
   );
@@ -436,10 +436,10 @@ export async function updateMockConnectorGrants(
       );
     }
   }
-  return getMockConnector(id);
+  return getConnector(id);
 }
 
-export async function deleteMockConnector(id: string): Promise<void> {
+export async function deleteConnector(id: string): Promise<void> {
   await apiRequest(`/api/connectors/${encodeURIComponent(id)}`, {
     method: "DELETE",
   });

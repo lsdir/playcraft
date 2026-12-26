@@ -22,7 +22,7 @@ import {
 } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { useEffect, useMemo, useState } from "react";
-import { type ConnectorItem, listMockConnectors } from "../api/connectors.ts";
+import { type ConnectorItem, listConnectors } from "../api/connectors.ts";
 import { updatePlaybookDraft } from "../api/playbooks.ts";
 import { useI18n } from "../preferences/I18nContext.tsx";
 
@@ -56,7 +56,7 @@ export function ConnectorBindingsCard({
   useEffect(() => {
     let active = true;
     setLoadingList(true);
-    void listMockConnectors({
+    void listConnectors({
       status: "enabled",
       usableOnly: true,
       page: 1,

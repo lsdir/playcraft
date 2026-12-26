@@ -66,6 +66,16 @@ export interface ListModelOptionsFilter {
   readonly modelType?: ModelType;
 }
 
+const NON_CHAT_MODEL_PATTERN =
+  /(^|[-_/])(lyria|nano-banana|imagen|veo|tts|whisper|embedding|embed|rerank|aqa|moderation|dall-e|audio|music|image-gen|video-gen)([-_/.\d]|$)/i;
+
+function isLikelyChatModel(modelId: string, modelName: string): boolean {
+  return (
+    !NON_CHAT_MODEL_PATTERN.test(modelId) &&
+    !NON_CHAT_MODEL_PATTERN.test(modelName)
+  );
+}
+
 export class ModelService {
   readonly #repo: ModelProviderRepository;
   readonly #secretBox: SecretBox;
@@ -375,6 +385,12 @@ export class ModelService {
         .filter((model) => {
           if (!model.enabled) return false;
           if (filter.modelType && model.type !== filter.modelType) return false;
+          if (
+            filter.modelType === "chat" &&
+            !isLikelyChatModel(model.id, model.name)
+          ) {
+            return false;
+          }
           return true;
         })
         .map((model) => ({

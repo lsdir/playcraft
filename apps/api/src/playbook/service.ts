@@ -1395,8 +1395,18 @@ export class PlaybookService {
     return toPlaybookDetail(updated, versions);
   }
 
-  async deletePlaybook(tenantId: string, id: string): Promise<void> {
-    const ok = await this.#repo.delete(tenantId, id);
+  async deletePlaybook(
+    tenantId: string,
+    id: string,
+    actorUsername = "system",
+    reason = "",
+  ): Promise<void> {
+    const ok = await this.#repo.softDelete(
+      tenantId,
+      id,
+      actorUsername,
+      reason.trim(),
+    );
     if (!ok) {
       throw new AppError(404, "PLAYBOOK_NOT_FOUND", "剧本不存在");
     }

@@ -10,12 +10,24 @@ import type {
   PlaybookStatus,
   PlaybookTestCase,
 } from "@pc/shared";
-import { type SQL, and, count, desc, eq, ilike, or, sql } from "drizzle-orm";
+import {
+  type SQL,
+  and,
+  count,
+  desc,
+  eq,
+  ilike,
+  isNull,
+  or,
+  sql,
+} from "drizzle-orm";
 import type { Database } from "../db/client.ts";
 import { escapeLike } from "../db/query.ts";
 import {
+  connectorVersions,
   playbookAiMessages,
   playbookAiSummaries,
+  playbookVersionConnectors,
   playbookVersions,
   playbooks,
 } from "../db/schema.ts";
@@ -73,6 +85,9 @@ export interface PlaybookRecord {
   draft: PlaybookDraft | null;
   createdBy: string;
   updatedBy: string;
+  deletedAt: Date | null;
+  deletedBy: string;
+  deleteReason: string;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -194,6 +209,12 @@ export interface PlaybookRepository {
     updatedBy: string,
   ): Promise<PlaybookRecord | null>;
   delete(tenantId: string, id: string): Promise<boolean>;
+  softDelete(
+    tenantId: string,
+    id: string,
+    deletedBy: string,
+    reason: string,
+  ): Promise<boolean>;
   listAiMessages(
     tenantId: string,
     playbookId: string,
@@ -228,7 +249,10 @@ export class PgPlaybookRepository implements PlaybookRepository {
   async listPage(
     filter: PlaybookListFilter,
   ): Promise<PaginatedResult<PlaybookListRow>> {
-    const conditions: SQL[] = [eq(playbooks.tenantId, filter.tenantId)];
+    const conditions: SQL[] = [
+      eq(playbooks.tenantId, filter.tenantId),
+      isNull(playbooks.deletedAt),
+    ];
     if (filter.status) {
       conditions.push(eq(playbooks.status, filter.status));
     }
@@ -286,7 +310,13 @@ export class PgPlaybookRepository implements PlaybookRepository {
     const [row] = await this.#db
       .select()
       .from(playbooks)
-      .where(and(eq(playbooks.tenantId, tenantId), eq(playbooks.id, id)))
+      .where(
+        and(
+          eq(playbooks.tenantId, tenantId),
+          eq(playbooks.id, id),
+          isNull(playbooks.deletedAt),
+        ),
+      )
       .limit(1);
     return row ? decodePlaybookRow(row) : null;
   }
@@ -298,7 +328,13 @@ export class PgPlaybookRepository implements PlaybookRepository {
     const [row] = await this.#db
       .select()
       .from(playbooks)
-      .where(and(eq(playbooks.tenantId, tenantId), eq(playbooks.code, code)))
+      .where(
+        and(
+          eq(playbooks.tenantId, tenantId),
+          eq(playbooks.code, code),
+          isNull(playbooks.deletedAt),
+        ),
+      )
       .limit(1);
     return row ? decodePlaybookRow(row) : null;
   }
@@ -595,20 +631,40 @@ export class PgPlaybookRepository implements PlaybookRepository {
         .limit(1);
       if (!target) return null;
 
-      // Resetting to the active version simply clears draft; restoring an older version loads it into draft
-      const nextDraft: PlaybookDraft | null =
-        target.id === current.activeVersionId
-          ? null
-          : {
-              sop: target.sop,
-              schemas: target.schemas,
-              testCases: target.testCases
-                ? (JSON.parse(target.testCases) as PlaybookTestCase[])
-                : [],
-              sourceCode: target.sourceCode,
-              generateModel: target.generateModel,
-              executeModel: target.executeModel,
-            };
+      let nextDraft: PlaybookDraft | null = null;
+      if (target.id !== current.activeVersionId) {
+        const targetBindings = await tx
+          .select({
+            alias: playbookVersionConnectors.alias,
+            connectorId: connectorVersions.connectorId,
+            connectorVersionId: playbookVersionConnectors.connectorVersionId,
+          })
+          .from(playbookVersionConnectors)
+          .innerJoin(
+            connectorVersions,
+            eq(
+              connectorVersions.id,
+              playbookVersionConnectors.connectorVersionId,
+            ),
+          )
+          .where(
+            and(
+              eq(playbookVersionConnectors.tenantId, tenantId),
+              eq(playbookVersionConnectors.playbookVersionId, target.id),
+            ),
+          );
+        nextDraft = {
+          sop: target.sop,
+          schemas: target.schemas,
+          testCases: target.testCases
+            ? (JSON.parse(target.testCases) as PlaybookTestCase[])
+            : [],
+          sourceCode: target.sourceCode,
+          generateModel: target.generateModel,
+          executeModel: target.executeModel,
+          ...(targetBindings.length > 0 ? { connectors: targetBindings } : {}),
+        };
+      }
 
       const [updated] = await tx
         .update(playbooks)
@@ -651,6 +707,33 @@ export class PgPlaybookRepository implements PlaybookRepository {
       .where(and(eq(playbooks.tenantId, tenantId), eq(playbooks.id, id)))
       .returning({ id: playbooks.id });
     return deleted.length > 0;
+  }
+
+  async softDelete(
+    tenantId: string,
+    id: string,
+    deletedBy: string,
+    reason: string,
+  ): Promise<boolean> {
+    const now = new Date();
+    const updated = await this.#db
+      .update(playbooks)
+      .set({
+        deletedAt: now,
+        deletedBy,
+        deleteReason: reason,
+        updatedBy: deletedBy,
+        updatedAt: now,
+      })
+      .where(
+        and(
+          eq(playbooks.tenantId, tenantId),
+          eq(playbooks.id, id),
+          isNull(playbooks.deletedAt),
+        ),
+      )
+      .returning({ id: playbooks.id });
+    return updated.length > 0;
   }
 
   async listAiMessages(

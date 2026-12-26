@@ -29,12 +29,12 @@ import {
   type ConnectorDetail,
   type ConnectorItem,
   type ConnectorType,
-  createMockConnector,
-  deleteMockConnector,
-  getMockConnector,
-  listMockConnectors,
-  updateMockConnectorDraft,
-  updateMockConnectorGrants,
+  createConnector,
+  deleteConnector,
+  getConnector,
+  listConnectors,
+  updateConnectorDraft,
+  updateConnectorGrants,
 } from "../api/connectors.ts";
 import { useAuth } from "../auth/AuthContext.tsx";
 import { ConnectorGrantsDrawer } from "../components/ConnectorDrawers.tsx";
@@ -154,7 +154,7 @@ export function ConnectorsPage() {
   const loadCards = useCallback(async () => {
     setCardLoading(true);
     try {
-      const result = await listMockConnectors({
+      const result = await listConnectors({
         keyword: cardKeyword.trim() || undefined,
         type: cardType,
         status: cardStatus,
@@ -200,7 +200,7 @@ export function ConnectorsPage() {
   };
 
   const handleOpenGrants = async (record: ConnectorItem) => {
-    const detail = await getMockConnector(record.id);
+    const detail = await getConnector(record.id);
     setGrantsTarget(detail);
   };
 
@@ -212,7 +212,7 @@ export function ConnectorsPage() {
         : t("connectors.confirm.disableTitle"),
       content: record.name,
       onOk: async () => {
-        await updateMockConnectorDraft(record.id, { enabled: nextEnabled });
+        await updateConnectorDraft(record.id, { enabled: nextEnabled });
         message.success(
           nextEnabled
             ? t("connectors.toast.enabled")
@@ -224,7 +224,7 @@ export function ConnectorsPage() {
   };
 
   const handleDelete = async (record: ConnectorItem) => {
-    const detail = await getMockConnector(record.id);
+    const detail = await getConnector(record.id);
     if (detail.references.length > 0) {
       modal.warning({
         title: t("connectors.delete.blockedTitle"),
@@ -254,7 +254,7 @@ export function ConnectorsPage() {
       content: `${record.name} (${record.code})`,
       okButtonProps: { danger: true },
       onOk: async () => {
-        await deleteMockConnector(record.id);
+        await deleteConnector(record.id);
         message.success(t("connectors.toast.deleted"));
         reloadActiveView();
       },
@@ -265,7 +265,7 @@ export function ConnectorsPage() {
     const values = await createForm.validateFields();
     setCreating(true);
     try {
-      const created = await createMockConnector({
+      const created = await createConnector({
         code: values.code,
         name: values.name,
         description: values.description,
@@ -955,10 +955,7 @@ export function ConnectorsPage() {
         onAddGrant={async (grant) => {
           if (!grantsTarget) return;
           const next = [...grantsTarget.grants, grant];
-          const updated = await updateMockConnectorGrants(
-            grantsTarget.id,
-            next,
-          );
+          const updated = await updateConnectorGrants(grantsTarget.id, next);
           setGrantsTarget(updated);
           message.success(t("connectors.toast.grantAdded"));
           reloadActiveView();
@@ -969,10 +966,7 @@ export function ConnectorsPage() {
             (g) =>
               !(g.subjectType === subjectType && g.subjectId === subjectId),
           );
-          const updated = await updateMockConnectorGrants(
-            grantsTarget.id,
-            next,
-          );
+          const updated = await updateConnectorGrants(grantsTarget.id, next);
           setGrantsTarget(updated);
           message.success(t("connectors.toast.grantRemoved"));
           reloadActiveView();

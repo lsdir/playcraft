@@ -78,6 +78,13 @@
       "when": 1766203200000,
       "tag": "0010_active_version_id_and_connectors",
       "breakpoints": false
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1766700000000,
+      "tag": "0011_playbooks_delete_reason",
+      "breakpoints": false
     }
   ]
 }

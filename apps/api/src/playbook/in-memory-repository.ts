@@ -34,6 +34,7 @@ export class InMemoryPlaybookRepository implements PlaybookRepository {
     const matched = [...this.#playbooks.values()]
       .filter((row) => {
         if (row.tenantId !== filter.tenantId) return false;
+        if (row.deletedAt) return false;
         if (filter.status && row.status !== filter.status) return false;
         if (
           keyword &&
@@ -68,7 +69,7 @@ export class InMemoryPlaybookRepository implements PlaybookRepository {
 
   async findById(tenantId: string, id: string): Promise<PlaybookRecord | null> {
     const row = this.#playbooks.get(id);
-    if (!row || row.tenantId !== tenantId) return null;
+    if (!row || row.tenantId !== tenantId || row.deletedAt) return null;
     return structuredClone(row);
   }
 
@@ -77,7 +78,7 @@ export class InMemoryPlaybookRepository implements PlaybookRepository {
     code: string,
   ): Promise<PlaybookRecord | null> {
     for (const row of this.#playbooks.values()) {
-      if (row.tenantId === tenantId && row.code === code) {
+      if (row.tenantId === tenantId && row.code === code && !row.deletedAt) {
         return structuredClone(row);
       }
     }
@@ -130,6 +131,9 @@ export class InMemoryPlaybookRepository implements PlaybookRepository {
       draft: structuredClone(input.draft),
       createdBy: input.createdBy,
       updatedBy: input.createdBy,
+      deletedAt: null,
+      deletedBy: "",
+      deleteReason: "",
       createdAt: now,
       updatedAt: now,
     };
@@ -338,6 +342,28 @@ export class InMemoryPlaybookRepository implements PlaybookRepository {
         this.#aiSummaries.delete(k);
       }
     }
+    return true;
+  }
+
+  async softDelete(
+    tenantId: string,
+    id: string,
+    deletedBy: string,
+    reason: string,
+  ): Promise<boolean> {
+    const existing = this.#playbooks.get(id);
+    if (!existing || existing.tenantId !== tenantId || existing.deletedAt) {
+      return false;
+    }
+    const now = new Date();
+    this.#playbooks.set(id, {
+      ...existing,
+      deletedAt: now,
+      deletedBy,
+      deleteReason: reason,
+      updatedBy: deletedBy,
+      updatedAt: now,
+    });
     return true;
   }
 

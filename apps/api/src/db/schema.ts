@@ -318,6 +318,9 @@ export const playbooks = pgTable(
     draft: text("draft"),
     createdBy: varchar("created_by", { length: 64 }).notNull().default(""),
     updatedBy: varchar("updated_by", { length: 64 }).notNull().default(""),
+    deletedAt: timestamp("deleted_at", { withTimezone: true }),
+    deletedBy: varchar("deleted_by", { length: 64 }).notNull().default(""),
+    deleteReason: text("delete_reason").notNull().default(""),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),

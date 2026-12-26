@@ -214,21 +214,31 @@ export function registerPlaybookRoutes(
     },
   );
 
-  app.delete<{ Params: { id: string } }>(
+  app.delete<{ Params: { id: string }; Body: { reason?: string } }>(
     "/api/playbooks/:id",
     {
       preHandler: guards.requirePermission("playbook:write"),
       config: {
         audit: {
           action: "playbook.delete",
-          saveRequest: false,
+          saveRequest: true,
           saveResponse: false,
         },
       },
     },
     async (request, reply): Promise<void> => {
       const tenantId = requireTenantId(request);
-      await playbookService.deletePlaybook(tenantId, request.params.id);
+      const username = request.authUser?.username ?? "unknown";
+      const reason =
+        typeof request.body?.reason === "string"
+          ? request.body.reason.trim()
+          : "";
+      await playbookService.deletePlaybook(
+        tenantId,
+        request.params.id,
+        username,
+        reason,
+      );
       return reply.status(204).send();
     },
   );
