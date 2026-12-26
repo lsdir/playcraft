@@ -1,5 +1,6 @@
 import {
   ApartmentOutlined,
+  ApiOutlined,
   DeploymentUnitOutlined,
   DownOutlined,
   FileSearchOutlined,
@@ -128,6 +129,25 @@ export function AdminLayout() {
       path: "/ai/model-providers",
       name: t("menu.models"),
       icon: <DeploymentUnitOutlined />,
+    });
+  }
+  if (hasPermission("connector:read")) {
+    aiChildren.push({
+      path: "/ai/connectors",
+      name: t("menu.connectors"),
+      icon: <ApiOutlined />,
+      children: [
+        {
+          path: "/ai/connectors/detail",
+          name: t("connectors.detailTitle"),
+          hideInMenu: true,
+        },
+        {
+          path: "/ai/connectors/edit",
+          name: t("connectors.editorTitle"),
+          hideInMenu: true,
+        },
+      ],
     });
   }
 

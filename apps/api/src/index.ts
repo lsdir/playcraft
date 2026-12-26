@@ -5,6 +5,8 @@ import { RedisLoginRateLimiter } from "./auth/rate-limit.ts";
 import { PgAuthRepository } from "./auth/repository.ts";
 import { AuthService } from "./auth/service.ts";
 import { loadConfig } from "./config.ts";
+import { DrizzleConnectorRepository } from "./connector/repository.ts";
+import { ConnectorService } from "./connector/service.ts";
 import { createDatabase } from "./db/client.ts";
 import { PgModelProviderRepository } from "./model/repository.ts";
 import { ModelService } from "./model/service.ts";
@@ -98,10 +100,16 @@ const playbookRunnerRegistry = new PlaybookRunnerRegistry().register(
     }),
 );
 const playbookRunner = playbookRunnerRegistry.get("http");
+const connectorRepository = new DrizzleConnectorRepository(db);
+const connectorService = new ConnectorService(connectorRepository, {
+  baseUrl: runtimeUrl,
+  authToken: process.env.PLAYBOOK_RUNTIME_TOKEN,
+});
 const playbookService = new PlaybookService(
   playbookRepository,
   playbookAiAssistant,
   playbookRunner,
+  connectorService,
 );
 
 const loginRateLimiter = new RedisLoginRateLimiter(redis, {
@@ -117,6 +125,7 @@ const app = buildApp({
   schedulerService,
   modelService,
   playbookService,
+  connectorService,
   isProduction: config.isProduction,
 });
 

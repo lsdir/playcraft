@@ -5,12 +5,14 @@ import Fastify, { type FastifyInstance } from "fastify";
 import { createAuthGuards } from "./auth/guards.ts";
 import type { LoginRateLimiter } from "./auth/rate-limit.ts";
 import type { AuthService } from "./auth/service.ts";
+import type { ConnectorService } from "./connector/service.ts";
 import { sendErrorHandler } from "./errors.ts";
 import type { ModelService } from "./model/service.ts";
 import { registerOperationLogHooks } from "./operation-log/plugin.ts";
 import type { OperationLogRepository } from "./operation-log/repository.ts";
 import type { PlaybookService } from "./playbook/service.ts";
 import { registerAuthRoutes } from "./routes/auth.ts";
+import { registerConnectorRoutes } from "./routes/connectors.ts";
 import { registerJobRoutes } from "./routes/jobs.ts";
 import { registerMemberRoutes } from "./routes/members.ts";
 import { registerModelRoutes } from "./routes/models.ts";
@@ -28,6 +30,7 @@ export interface BuildAppOptions {
   readonly schedulerService?: SchedulerService;
   readonly modelService?: ModelService;
   readonly playbookService?: PlaybookService;
+  readonly connectorService?: ConnectorService;
   readonly isProduction?: boolean;
   readonly logger?: boolean;
 }
@@ -100,6 +103,12 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     if (options.playbookService) {
       registerPlaybookRoutes(app, {
         playbookService: options.playbookService,
+        guards,
+      });
+    }
+    if (options.connectorService) {
+      registerConnectorRoutes(app, {
+        connectorService: options.connectorService,
         guards,
       });
     }

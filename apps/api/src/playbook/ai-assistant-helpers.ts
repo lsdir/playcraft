@@ -66,6 +66,10 @@ export const PLAYBOOK_CONTEXT_CONTRACT = `interface PlaybookContext {
   readonly env: Readonly<Record<string, string>>;
   readonly signal: AbortSignal;
   log(level: "info" | "warn" | "error", message: string, data?: unknown): void;
+  // 访问外部资源的唯一受控入口（禁止直接调用 fetch / WebSocket / XMLHttpRequest）
+  connector(alias: string): {
+    call(params?: Record<string, unknown>): Promise<unknown>;
+  };
 }`;
 
 export async function buildStreamMetadata(

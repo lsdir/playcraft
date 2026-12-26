@@ -50,9 +50,9 @@ export class InMemoryPlaybookRepository implements PlaybookRepository {
     const start = (filter.page - 1) * filter.pageSize;
     return {
       items: matched.slice(start, start + filter.pageSize).map((pb) => {
-        const active = [...this.#versions.values()].find(
-          (v) => v.playbookId === pb.id && v.isActive,
-        );
+        const active = pb.activeVersionId
+          ? this.#versions.get(pb.activeVersionId)
+          : undefined;
         return {
           playbook: structuredClone(pb),
           activeVersion: active
@@ -98,16 +98,10 @@ export class InMemoryPlaybookRepository implements PlaybookRepository {
     tenantId: string,
     playbookId: string,
   ): Promise<PlaybookVersionRecord | null> {
-    for (const v of this.#versions.values()) {
-      if (
-        v.tenantId === tenantId &&
-        v.playbookId === playbookId &&
-        v.isActive
-      ) {
-        return structuredClone(v);
-      }
-    }
-    return null;
+    const pb = this.#playbooks.get(playbookId);
+    if (!pb || pb.tenantId !== tenantId || !pb.activeVersionId) return null;
+    const row = this.#versions.get(pb.activeVersionId);
+    return row ? structuredClone(row) : null;
   }
 
   async findVersionById(
@@ -132,6 +126,7 @@ export class InMemoryPlaybookRepository implements PlaybookRepository {
       description: input.description,
       icon: structuredClone(input.icon),
       status: "draft",
+      activeVersionId: null,
       draft: structuredClone(input.draft),
       createdBy: input.createdBy,
       updatedBy: input.createdBy,
@@ -176,7 +171,9 @@ export class InMemoryPlaybookRepository implements PlaybookRepository {
     if (!existing || existing.tenantId !== input.tenantId) return null;
 
     const versions = await this.listVersions(input.tenantId, input.playbookId);
-    const active = versions.find((v) => v.isActive) ?? null;
+    const active = existing.activeVersionId
+      ? (this.#versions.get(existing.activeVersionId) ?? null)
+      : null;
     const nextVersion =
       versions.reduce((max, v) => Math.max(max, v.version), 0) + 1;
     const now = new Date();
@@ -205,18 +202,11 @@ export class InMemoryPlaybookRepository implements PlaybookRepository {
           executeModel: active?.executeModel ?? null,
         };
 
-    for (const v of this.#versions.values()) {
-      if (v.playbookId === input.playbookId && v.isActive) {
-        this.#versions.set(v.id, { ...v, isActive: false });
-      }
-    }
-
     const version: PlaybookVersionRecord = {
       id: randomUUID(),
       tenantId: input.tenantId,
       playbookId: input.playbookId,
       version: nextVersion,
-      isActive: true,
       sop: snapshot.sop,
       schemas: snapshot.schemas,
       testCases: snapshot.testCases,
@@ -232,6 +222,7 @@ export class InMemoryPlaybookRepository implements PlaybookRepository {
     const updated: PlaybookRecord = {
       ...existing,
       status: "published",
+      activeVersionId: version.id,
       draft: null,
       updatedBy: input.createdBy,
       updatedAt: now,
@@ -260,16 +251,10 @@ export class InMemoryPlaybookRepository implements PlaybookRepository {
       return null;
     }
 
-    for (const v of this.#versions.values()) {
-      if (v.playbookId === playbookId && v.isActive) {
-        this.#versions.set(v.id, { ...v, isActive: false });
-      }
-    }
-    this.#versions.set(target.id, { ...target, isActive: true });
-
     const updated: PlaybookRecord = {
       ...existing,
       status: "published",
+      activeVersionId: target.id,
       updatedBy,
       updatedAt: new Date(),
     };
@@ -294,16 +279,17 @@ export class InMemoryPlaybookRepository implements PlaybookRepository {
       return null;
     }
 
-    const nextDraft: PlaybookDraft | null = target.isActive
-      ? null
-      : {
-          sop: target.sop,
-          schemas: structuredClone(target.schemas),
-          testCases: structuredClone(target.testCases),
-          sourceCode: target.sourceCode,
-          generateModel: target.generateModel,
-          executeModel: target.executeModel,
-        };
+    const nextDraft: PlaybookDraft | null =
+      target.id === existing.activeVersionId
+        ? null
+        : {
+            sop: target.sop,
+            schemas: structuredClone(target.schemas),
+            testCases: structuredClone(target.testCases),
+            sourceCode: target.sourceCode,
+            generateModel: target.generateModel,
+            executeModel: target.executeModel,
+          };
 
     const updated: PlaybookRecord = {
       ...existing,

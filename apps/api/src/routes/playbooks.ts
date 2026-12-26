@@ -1,16 +1,17 @@
-import type {
-  CreatePlaybookRequest,
-  ModelRef,
-  PaginatedResult,
-  PlaybookAiMessageItem,
-  PlaybookAiScope,
-  PlaybookAutopilotRequest,
-  PlaybookDetail,
-  PlaybookItem,
-  PlaybookTestCase,
-  PublishPlaybookRequest,
-  StaticCheckResult,
-  UpdatePlaybookDraftRequest,
+import {
+  type CreatePlaybookRequest,
+  type ModelRef,
+  type PaginatedResult,
+  type PlaybookAiMessageItem,
+  type PlaybookAiScope,
+  type PlaybookAutopilotRequest,
+  type PlaybookDetail,
+  type PlaybookItem,
+  type PlaybookTestCase,
+  type PublishPlaybookRequest,
+  type StaticCheckResult,
+  type UpdatePlaybookDraftRequest,
+  isSystemAdmin,
 } from "@pc/shared";
 import type { FastifyInstance } from "fastify";
 import { type AuthGuards, requireTenantId } from "../auth/guards.ts";
@@ -533,11 +534,25 @@ export function registerPlaybookRoutes(
       };
 
       try {
+        const user = request.authUser;
+        const connectorAccessFilter =
+          user !== undefined &&
+          !isSystemAdmin(user.username) &&
+          !user.permissions.includes("connector:write")
+            ? {
+                userId: user.id,
+                roleIds: user.roles.map((r) => r.id),
+              }
+            : undefined;
         const result = await playbookService.aiSchemaStream(
           tenantId,
           request.params.id,
           username,
-          { ...request.body, abortSignal: abortController.signal },
+          {
+            ...request.body,
+            ...(connectorAccessFilter ? { connectorAccessFilter } : {}),
+            abortSignal: abortController.signal,
+          },
           {
             onStatus: (status) => writeEvent("status", { status }),
             onTextDelta: (delta) => writeEvent("delta", { delta }),

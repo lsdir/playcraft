@@ -2,9 +2,11 @@ import { type Server, createServer } from "node:http";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import type {
+  HttpConnectorConfig,
   PlaybookExecutionRequest,
   PlaybookRuntimeHealth,
 } from "@pc/shared";
+import { executeHttpConnector } from "./connector-executor.ts";
 import { executePlaybookIsolated } from "./executor.ts";
 
 const MAX_REQUEST_BYTES = 5 * 1024 * 1024;
@@ -113,6 +115,9 @@ export function createRuntimeServer(
             ? { memoryLimitMb: candidate.memoryLimitMb }
             : {}),
           ...(candidate.env ? { env: candidate.env } : {}),
+          ...(Array.isArray(candidate.resolvedConnectors)
+            ? { resolvedConnectors: candidate.resolvedConnectors }
+            : {}),
         };
       } catch (err) {
         sendJson(res, 400, {
@@ -134,6 +139,63 @@ export function createRuntimeServer(
           body,
           abortController.signal,
         );
+        if (!res.writableEnded) {
+          sendJson(res, 200, result);
+        }
+      } finally {
+        req.off("close", onClose);
+      }
+      return;
+    }
+
+    if (req.method === "POST" && url === "/connector-test") {
+      if (authToken) {
+        const headerToken = String(req.headers["x-runtime-token"] ?? "").trim();
+        if (headerToken !== authToken) {
+          sendJson(res, 401, { error: "Unauthorized runtime request" });
+          return;
+        }
+      }
+
+      let body: {
+        config: HttpConnectorConfig;
+        params: Record<string, unknown>;
+      };
+      try {
+        const raw = await readJsonBody(req);
+        if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+          throw new Error("Request body must be a JSON object");
+        }
+        const candidate = raw as {
+          config?: HttpConnectorConfig;
+          params?: Record<string, unknown>;
+        };
+        if (!candidate.config || typeof candidate.config !== "object") {
+          throw new Error("Missing required field: config");
+        }
+        body = {
+          config: candidate.config,
+          params:
+            candidate.params && typeof candidate.params === "object"
+              ? candidate.params
+              : {},
+        };
+      } catch (err) {
+        sendJson(res, 400, {
+          error: err instanceof Error ? err.message : "Bad request",
+        });
+        return;
+      }
+
+      const abortController = new AbortController();
+      const onClose = () => {
+        if (!res.writableEnded) {
+          abortController.abort();
+        }
+      };
+      req.on("close", onClose);
+      try {
+        const result = await executeHttpConnector(body, abortController.signal);
         if (!res.writableEnded) {
           sendJson(res, 200, result);
         }

@@ -1,4 +1,5 @@
 import type { PageQuery } from "./admin.js";
+import type { ConnectorType } from "./connector.js";
 
 export const PLAYBOOK_STATUSES = ["draft", "published", "disabled"] as const;
 export type PlaybookStatus = (typeof PLAYBOOK_STATUSES)[number];
@@ -24,6 +25,16 @@ export interface PlaybookTestCase {
   expectedOutput: Record<string, unknown>;
 }
 
+export interface PlaybookConnectorBinding {
+  alias: string;
+  connectorId: string;
+  connectorVersionId: string;
+  connectorCode?: string;
+  connectorName?: string;
+  connectorVersion?: number;
+  type?: ConnectorType;
+}
+
 export interface PlaybookDraft {
   sop: string;
   schemas: PlaybookSchemas;
@@ -31,6 +42,7 @@ export interface PlaybookDraft {
   sourceCode: string;
   generateModel: ModelRef | null;
   executeModel: ModelRef | null;
+  connectors?: PlaybookConnectorBinding[];
 }
 
 export interface PlaybookReference {
@@ -101,6 +113,7 @@ export interface PlaybookVersionItem {
   inputSchema: Record<string, unknown>;
   outputSchema: Record<string, unknown>;
   testCases?: PlaybookTestCase[];
+  connectors?: PlaybookConnectorBinding[];
   generateModel?: ModelRef | null;
   executeModel?: ModelRef | null;
   changelog: string;
@@ -128,6 +141,7 @@ export interface PlaybookItem {
 export interface PlaybookDetail extends PlaybookItem {
   sop: string;
   testCases: PlaybookTestCase[];
+  connectors?: PlaybookConnectorBinding[];
   references: PlaybookReference[];
   generateModel: ModelRef | null;
   executeModel: ModelRef | null;
@@ -157,6 +171,7 @@ export interface UpdatePlaybookDraftRequest {
   icon?: PlaybookIcon | null;
   sop?: string;
   testCases?: PlaybookTestCase[];
+  connectors?: PlaybookConnectorBinding[];
   references?: PlaybookReference[];
   generateModel?: ModelRef | null;
   executeModel?: ModelRef | null;

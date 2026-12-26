@@ -17,6 +17,13 @@ const ALLOWED_NODE_BUILTINS = new Set([
   "node:zlib",
 ]);
 
+const FORBIDDEN_NETWORK_GLOBALS = new Set([
+  "fetch",
+  "WebSocket",
+  "XMLHttpRequest",
+  "EventSource",
+]);
+
 function positionOf(
   sourceFile: ts.SourceFile,
   pos: number,
@@ -154,6 +161,59 @@ export function checkPlaybookSourceCode(
         rule: "no-eval",
         message: "禁止使用 new Function()",
       });
+    }
+
+    // Disallow direct network access outside connectors
+    const pushNetworkError = (message: string) => {
+      const pos = positionOf(sourceFile, node.getStart(sourceFile));
+      issues.push({
+        severity: "error",
+        line: pos.line,
+        column: pos.column,
+        rule: "no-direct-network",
+        message,
+      });
+    };
+    if (
+      ts.isCallExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      FORBIDDEN_NETWORK_GLOBALS.has(node.expression.text)
+    ) {
+      pushNetworkError(
+        `禁止直接调用 ${node.expression.text}()，请通过连接器访问外部资源`,
+      );
+    }
+    if (
+      ts.isNewExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      FORBIDDEN_NETWORK_GLOBALS.has(node.expression.text)
+    ) {
+      pushNetworkError(
+        `禁止直接构造 ${node.expression.text}，请通过连接器访问外部资源`,
+      );
+    }
+    if (
+      ts.isPropertyAccessExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      node.expression.text === "globalThis" &&
+      FORBIDDEN_NETWORK_GLOBALS.has(node.name.text)
+    ) {
+      pushNetworkError(`禁止通过 globalThis.${node.name.text} 直接访问网络`);
+    }
+    if (
+      ts.isElementAccessExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      node.expression.text === "globalThis"
+    ) {
+      pushNetworkError("禁止通过 globalThis[...] 动态访问全局对象");
+    }
+    if (
+      ts.isPropertyAccessExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      node.expression.text === "process" &&
+      node.name.text === "getBuiltinModule"
+    ) {
+      pushNetworkError("禁止调用 process.getBuiltinModule() 绕过模块白名单");
     }
 
     // Node.js 24 erasable TypeScript subset checks

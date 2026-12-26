@@ -405,6 +405,17 @@ export class PlaybookAiAssistant {
       sop: string;
       inputSchema: Record<string, unknown>;
       outputSchema: Record<string, unknown>;
+      connectors?: readonly import("@pc/shared").PlaybookConnectorBinding[];
+      testCases?: readonly PlaybookTestCase[];
+      availableConnectors?: ReadonlyArray<{
+        id: string;
+        code: string;
+        name: string;
+        description: string;
+        activeVersionId: string;
+        activeVersion: number;
+        type: import("@pc/shared").ConnectorType;
+      }>;
       instruction: string;
       history?: readonly PlaybookConversationTurn[];
       summary?: string | null;
@@ -427,18 +438,65 @@ export class PlaybookAiAssistant {
 
     callbacks.onStatus("thinking");
     const startedAt = Date.now();
+    const available = input.availableConnectors ?? [];
+    const patchState: {
+      inputSchema?: Record<string, unknown>;
+      outputSchema?: Record<string, unknown>;
+      connectors?: import("@pc/shared").PlaybookConnectorBinding[];
+      testCases?: PlaybookTestCase[];
+      summaries: string[];
+    } = { summaries: [] };
     const docState: { current: { content: string; summary: string } | null } = {
       current: null,
     };
-    const systemPrompt = `你是 Playcraft 的参数定义（JSON Schema）设计助手。
-请根据用户意图决定是否修改左侧的输入/输出 Schema：
-- 当用户要求新增、删除、修改字段、调整类型/必填项/校验规则或重新提取 Schema 时，调用工具 \`update_schemas\`，以合法 JSON 字符串提交更新后的 \`inputSchemaJson\` 与 \`outputSchemaJson\`（根节点 type 必须为 "object"）以及简短中文摘要 \`summary\`，然后用一两句话说明修改点。
-- 当用户只是提问、咨询字段含义、讨论边界条件或检查设计是否合理时，**不要调用 \`update_schemas\`**，直接用简洁清晰的中文回答即可。`;
+    const emitPatch = (summary: string) => {
+      patchState.summaries.push(summary);
+      const mergedSummary = patchState.summaries.join("；");
+      docState.current = {
+        content: JSON.stringify({
+          ...(patchState.inputSchema
+            ? { inputSchema: patchState.inputSchema }
+            : {}),
+          ...(patchState.outputSchema
+            ? { outputSchema: patchState.outputSchema }
+            : {}),
+          ...(patchState.connectors
+            ? { connectors: patchState.connectors }
+            : {}),
+          ...(patchState.testCases ? { testCases: patchState.testCases } : {}),
+        }),
+        summary: mergedSummary,
+      };
+      callbacks.onDocumentUpdate(docState.current);
+      return mergedSummary;
+    };
+
+    const availableSummary =
+      available.length > 0
+        ? available
+            .map(
+              (c) =>
+                `- ${c.code}（${c.name}，v${c.activeVersion}）：${c.description || "无描述"}`,
+            )
+            .join("\n")
+        : "（暂无可用连接器）";
+
+    const systemPrompt = `你是 Playcraft 的「规格定义（Spec）」统一 Agent，同时负责左侧三张卡片：**参数定义（inputSchema / outputSchema）**、**依赖连接器**、**测试用例**。
+请根据用户意图自主决定调用哪一个或多个工具（只发一次对话，按需协同修改）：
+- 需要查找可用连接器时，调用 \`search_connectors\`。
+- 需要新增、删除或修改参数定义时，调用 \`update_schemas\`（根节点 type 必须为 "object"）。
+- 需要添加、移除或调整依赖连接器时，调用 \`set_connectors\`（只能使用 \`availableConnectors\` 里存在的编码，未提及的已有绑定如无需移除请保留）。
+- 需要新增、修改或重新生成测试用例时，调用 \`update_test_cases\`（确保输入输出严格匹配当前或刚更新的 Schema）。
+- 当用户只是提问或讨论时，**不要调用写入类工具**，直接用简洁清晰的中文回答即可。
+修改完成后用一两句话概括实际改动点。`;
 
     const userPrompt = [
       `流程说明（SOP）：\n${input.sop}`,
       `当前输入 Schema：\n${JSON.stringify(input.inputSchema, null, 2)}`,
       `当前输出 Schema：\n${JSON.stringify(input.outputSchema, null, 2)}`,
+      `当前已绑定连接器：\n${JSON.stringify(input.connectors ?? [], null, 2)}`,
+      `当前可用且已授权连接器清单：\n${availableSummary}`,
+      `当前测试用例：\n${JSON.stringify(input.testCases ?? [], null, 2)}`,
       `用户消息：\n${input.instruction}`,
     ].join("\n\n");
 
@@ -452,11 +510,35 @@ export class PlaybookAiAssistant {
       ),
       temperature: 0.1,
       abortSignal: input.abortSignal,
-      stopWhen: stepCountIs(3),
+      stopWhen: stepCountIs(5),
       tools: {
+        search_connectors: tool({
+          description: "按关键词检索当前用户有权使用且已启用的连接器列表。",
+          inputSchema: z.object({
+            query: z.string().describe("检索关键词（可为空字符串返回全部）"),
+          }),
+          execute: async ({ query }) => {
+            const kw = query.trim().toLowerCase();
+            const hits = available.filter(
+              (c) =>
+                !kw ||
+                c.name.toLowerCase().includes(kw) ||
+                c.code.toLowerCase().includes(kw) ||
+                c.description.toLowerCase().includes(kw),
+            );
+            return {
+              connectors: hits.map((c) => ({
+                code: c.code,
+                name: c.name,
+                version: c.activeVersion,
+                description: c.description,
+              })),
+            };
+          },
+        }),
         update_schemas: tool({
           description:
-            "仅在用户明确要求修改、补充或重新生成输入/输出 JSON Schema 时调用。纯问答或解释场景不要调用。",
+            "仅在用户明确要求修改、补充或重新生成输入/输出 JSON Schema 时调用。",
           inputSchema: z.object({
             inputSchemaJson: z
               .string()
@@ -495,16 +577,98 @@ export class PlaybookAiAssistant {
                 error: issues[0]?.message ?? "Schema 校验未通过",
               };
             }
+            patchState.inputSchema = inputObj as Record<string, unknown>;
+            patchState.outputSchema = outputObj as Record<string, unknown>;
             const cleanSummary = summary.trim() || "已更新参数定义";
-            docState.current = {
-              content: JSON.stringify({
-                inputSchema: inputObj,
-                outputSchema: outputObj,
-              }),
+            emitPatch(cleanSummary);
+            return { applied: true, summary: cleanSummary };
+          },
+        }),
+        set_connectors: tool({
+          description:
+            "设置当前剧本草稿的依赖连接器列表（传入完整的连接器 code 数组，自动锁定各自最新激活版本）。",
+          inputSchema: z.object({
+            connectorCodes: z
+              .array(z.string())
+              .describe("完整目标连接器编码列表"),
+            summary: z.string().describe("一句话概括本次连接器变动"),
+          }),
+          execute: async ({ connectorCodes, summary }) => {
+            const bindings: import("@pc/shared").PlaybookConnectorBinding[] =
+              [];
+            const unknownCodes: string[] = [];
+            const seen = new Set<string>();
+            for (const rawCode of connectorCodes) {
+              const code = rawCode.trim();
+              if (!code || seen.has(code)) continue;
+              const match = available.find((c) => c.code === code);
+              if (!match) {
+                unknownCodes.push(code);
+                continue;
+              }
+              seen.add(code);
+              bindings.push({
+                alias: match.code,
+                connectorId: match.id,
+                connectorVersionId: match.activeVersionId,
+                connectorCode: match.code,
+                connectorName: match.name,
+                connectorVersion: match.activeVersion,
+                type: match.type,
+              });
+            }
+            if (unknownCodes.length > 0) {
+              return {
+                applied: false,
+                error: `未找到或无权限使用连接器：${unknownCodes.join("、")}`,
+              };
+            }
+            patchState.connectors = bindings;
+            const cleanSummary = summary.trim() || "已更新依赖连接器";
+            emitPatch(cleanSummary);
+            return {
+              applied: true,
+              count: bindings.length,
               summary: cleanSummary,
             };
-            callbacks.onDocumentUpdate(docState.current);
-            return { applied: true, summary: cleanSummary };
+          },
+        }),
+        update_test_cases: tool({
+          description: "仅在用户要求新增、修改或重新生成测试用例时调用。",
+          inputSchema: z.object({
+            testCasesJson: z
+              .string()
+              .describe("更新后的测试用例 JSON 数组字符串"),
+            summary: z.string().describe("一句话概括本次测试用例变动"),
+          }),
+          execute: async ({ testCasesJson, summary }) => {
+            let raw: unknown;
+            try {
+              raw = JSON.parse(stripCodeFence(testCasesJson));
+            } catch {
+              return { applied: false, error: "测试用例 JSON 格式无效" };
+            }
+            const parsed = generatedTestCasesZod.safeParse(raw);
+            if (!parsed.success) {
+              return {
+                applied: false,
+                error: parsed.error.issues[0]?.message ?? "测试用例格式无效",
+              };
+            }
+            const normalized = parsed.data.testCases.map((tc, idx) => ({
+              id: `tc-${Date.now()}-${idx}`,
+              name: tc.name,
+              input: tc.input,
+              expectedOutput: tc.expectedOutput,
+            }));
+            patchState.testCases = normalized;
+            const cleanSummary = summary.trim() || "已更新测试用例";
+            emitPatch(cleanSummary);
+            return {
+              applied: true,
+              count: normalized.length,
+              summary: cleanSummary,
+            };
           },
         }),
       },
@@ -534,7 +698,9 @@ export class PlaybookAiAssistant {
         callbacks.onTextDelta(part.text);
       } else if (
         part.type === "tool-call" &&
-        part.toolName === "update_schemas"
+        (part.toolName === "update_schemas" ||
+          part.toolName === "set_connectors" ||
+          part.toolName === "update_test_cases")
       ) {
         if (emittedReasoning) {
           emittedReasoning = false;
