@@ -3,6 +3,7 @@ export interface HealthResponse {
 }
 
 export * from "./admin.js";
+export * from "./agent-build.js";
 export * from "./auth.js";
 export * from "./connector.js";
 export * from "./model.js";

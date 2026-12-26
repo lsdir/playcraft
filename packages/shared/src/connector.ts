@@ -1,3 +1,4 @@
+import type { AgentBuildJobSummary } from "./agent-build.js";
 import type { PlaybookIcon } from "./playbook.js";
 
 export const CONNECTOR_TYPES = ["http"] as const;
@@ -79,6 +80,7 @@ export interface ConnectorItem {
   updatedBy: string;
   createdAt: string;
   updatedAt: string;
+  latestBuildJob?: AgentBuildJobSummary | null;
 }
 
 export interface ConnectorVersionItem {

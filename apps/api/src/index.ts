@@ -1,4 +1,6 @@
 import { Redis } from "ioredis";
+import { DrizzleAgentBuildJobRepository } from "./agent-build/repository.ts";
+import { AgentBuildService } from "./agent-build/service.ts";
 import { buildApp } from "./app.ts";
 import { bootstrapAuthData } from "./auth/bootstrap.ts";
 import { RedisLoginRateLimiter } from "./auth/rate-limit.ts";
@@ -111,6 +113,14 @@ const playbookService = new PlaybookService(
   playbookRunner,
   connectorService,
 );
+const agentBuildJobRepository = new DrizzleAgentBuildJobRepository(db);
+const agentBuildService = new AgentBuildService({
+  repo: agentBuildJobRepository,
+  modelService,
+  playbookService,
+  playbookAi: playbookAiAssistant,
+  connectorService,
+});
 
 const loginRateLimiter = new RedisLoginRateLimiter(redis, {
   onError(error) {
@@ -126,6 +136,7 @@ const app = buildApp({
   modelService,
   playbookService,
   connectorService,
+  agentBuildService,
   isProduction: config.isProduction,
 });
 

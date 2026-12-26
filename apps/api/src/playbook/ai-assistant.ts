@@ -1006,7 +1006,9 @@ export class PlaybookAiAssistant {
       model.modelId,
     );
 
-    const systemPrompt = `你是 Playcraft 的测试用例生成助手。请根据 SOP 与输入/输出 Schema 生成 2-4 条高质量测试用例（包含常规场景与边界场景），每条用例的 input 和 expectedOutput 必须严格符合对应的 JSON Schema。
+    const systemPrompt = `你是 Playcraft 的测试用例生成助手。请根据 SOP 与输入/输出 Schema，仅针对预期输出能够确定、有明确依据的场景生成 0-4 条测试用例（每条用例的 input 和 expectedOutput 必须严格符合对应的 JSON Schema）。
+规则：
+- 若需求高度依赖未提供示例的外部实时响应，或用户未明确规定具体输出字面量、难以避免猜测时，允许返回空数组 \`"testCases": []\`，不要编造缺乏依据的断言。
 严格只返回一个 JSON 对象，不要包含任何解释、思考过程或 Markdown 代码围栏，格式示例：
 {
   "testCases": [
@@ -1029,9 +1031,7 @@ export class PlaybookAiAssistant {
       );
     }
     if (input.feedback?.trim()) {
-      promptParts.push(
-        `上一次生成未通过 Schema 或逻辑校验，请修复以下所有问题：\n${input.feedback.trim()}`,
-      );
+      promptParts.push(`补充说明：\n${input.feedback.trim()}`);
     }
 
     const result = await generateText({
@@ -1059,14 +1059,6 @@ export class PlaybookAiAssistant {
       input: item.input,
       expectedOutput: item.expectedOutput,
     }));
-
-    if (testCases.length === 0) {
-      throw new AppError(
-        502,
-        "AI_INVALID_RESPONSE",
-        "模型未返回有效的测试用例列表，请重试",
-      );
-    }
 
     return { testCases, model };
   }
