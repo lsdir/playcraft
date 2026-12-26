@@ -8,12 +8,17 @@ import type {
   PlaybookExecutionLog,
   PlaybookExecutionRequest,
   PlaybookExecutionResult,
+  ResolvedPlaybookConnector,
 } from "@pc/shared";
+import { executeHttpConnector } from "./connector-executor.ts";
 
 const RESULT_PREFIX = "__PC_RUNTIME_RESULT__:";
+const RPC_PREFIX = "__PC_RUNTIME_RPC__:";
+const MAX_CONNECTOR_CALLS = 50;
 const DEFAULT_TIMEOUT_MS = 30_000;
 const DEFAULT_MEMORY_MB = 256;
 const MAX_OUTPUT_BYTES = 2 * 1024 * 1024;
+const MAX_LINE_BUFFER_BYTES = 1024 * 1024;
 
 const CURRENT_DIR = dirname(fileURLToPath(import.meta.url));
 const WORKER_ENTRY = join(CURRENT_DIR, "worker.ts");
@@ -82,11 +87,18 @@ export async function executePlaybookIsolated(
 
     const result = await new Promise<PlaybookExecutionResult>((resolve) => {
       let stdout = "";
+      let stdoutLineBuffer = "";
       let stderr = "";
       let stdoutBytes = 0;
       let finished = false;
       let timedOut = false;
       let aborted = false;
+      let connectorCallCount = 0;
+
+      const connectorMap = new Map<string, ResolvedPlaybookConnector>();
+      for (const c of request.resolvedConnectors ?? []) {
+        connectorMap.set(c.alias, c);
+      }
 
       const child = spawn(
         process.execPath,
@@ -132,10 +144,93 @@ export async function executePlaybookIsolated(
       };
       abortSignal?.addEventListener("abort", onAbort, { once: true });
 
+      const sendRpcResponse = (payload: {
+        id: string;
+        ok: boolean;
+        body?: unknown;
+        error?: string;
+      }) => {
+        if (finished || child.stdin.destroyed || !child.stdin.writable) return;
+        child.stdin.write(
+          `${JSON.stringify({ type: "connector_result", ...payload })}\n`,
+        );
+      };
+
+      const handleRpcLine = async (jsonText: string) => {
+        let req: {
+          id?: string;
+          alias?: string;
+          params?: Record<string, unknown>;
+        };
+        try {
+          req = JSON.parse(jsonText) as typeof req;
+        } catch {
+          return;
+        }
+        if (!req.id || !req.alias) return;
+
+        connectorCallCount += 1;
+        if (connectorCallCount > MAX_CONNECTOR_CALLS) {
+          sendRpcResponse({
+            id: req.id,
+            ok: false,
+            error: `Exceeded max connector calls per invocation (${MAX_CONNECTOR_CALLS})`,
+          });
+          return;
+        }
+
+        const bound = connectorMap.get(req.alias);
+        if (!bound) {
+          sendRpcResponse({
+            id: req.id,
+            ok: false,
+            error: `Connector "${req.alias}" is not bound to this playbook`,
+          });
+          return;
+        }
+
+        const execRes = await executeHttpConnector(
+          {
+            config: bound.config,
+            params:
+              req.params && typeof req.params === "object" ? req.params : {},
+          },
+          abortSignal,
+        );
+        if (execRes.ok) {
+          sendRpcResponse({ id: req.id, ok: true, body: execRes.body });
+        } else {
+          sendRpcResponse({
+            id: req.id,
+            ok: false,
+            error:
+              execRes.message ??
+              `Connector "${req.alias}" failed with status ${String(execRes.status)}`,
+          });
+        }
+      };
+
       child.stdout.on("data", (chunk: Buffer) => {
+        const text = chunk.toString("utf8");
         stdoutBytes += chunk.length;
         if (stdoutBytes <= MAX_OUTPUT_BYTES) {
-          stdout += chunk.toString("utf8");
+          stdout += text;
+        }
+        if (stdoutLineBuffer.length + text.length <= MAX_LINE_BUFFER_BYTES) {
+          stdoutLineBuffer += text;
+        } else {
+          stdoutLineBuffer = "";
+          killChild();
+          return;
+        }
+        let newlineIdx = stdoutLineBuffer.indexOf("\n");
+        while (newlineIdx !== -1) {
+          const line = stdoutLineBuffer.slice(0, newlineIdx).trim();
+          stdoutLineBuffer = stdoutLineBuffer.slice(newlineIdx + 1);
+          if (line.startsWith(RPC_PREFIX)) {
+            void handleRpcLine(line.slice(RPC_PREFIX.length));
+          }
+          newlineIdx = stdoutLineBuffer.indexOf("\n");
         }
       });
 
@@ -228,7 +323,10 @@ export async function executePlaybookIsolated(
         input: request.input,
         env: request.env ?? {},
       };
-      child.stdin.end(JSON.stringify(workerPayload), "utf8");
+      child.stdin.write(
+        `${JSON.stringify({ type: "init", payload: workerPayload })}\n`,
+        "utf8",
+      );
     });
 
     return result;

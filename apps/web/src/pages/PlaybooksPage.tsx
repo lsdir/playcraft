@@ -1,5 +1,6 @@
 import {
   AppstoreOutlined,
+  FilterOutlined,
   MoreOutlined,
   PlusOutlined,
   SearchOutlined,
@@ -25,7 +26,6 @@ import {
   Popover,
   Space,
   Spin,
-  Tabs,
   Tag,
   Typography,
   theme,
@@ -55,7 +55,7 @@ import {
 
 const DEFAULT_PAGE = 1;
 const DEFAULT_PAGE_SIZE = 12;
-const DEFAULT_COLUMNS = 4;
+const DEFAULT_COLUMNS = 3;
 const COLUMN_OPTIONS = [2, 3, 4] as const;
 const COLUMNS_STORAGE_KEY = "pc:playbooks:grid-columns";
 
@@ -87,7 +87,7 @@ interface CreatePlaybookFormValues {
   iconUrl?: string | null;
 }
 
-function GridColumnsIcon({ cols }: { readonly cols: number }) {
+export function GridColumnsIcon({ cols }: { readonly cols: number }) {
   const width = 22;
   const height = 14;
   const gap = 2;
@@ -132,6 +132,7 @@ export function PlaybooksPage() {
   const [hoveredCardId, setHoveredCardId] = useState<string | null>(null);
   const [columns, setColumns] = useState<number>(loadStoredColumns);
   const [layoutPopoverOpen, setLayoutPopoverOpen] = useState(false);
+  const [filterOpen, setFilterOpen] = useState(false);
   const [hoveredColumn, setHoveredColumn] = useState<number | null>(null);
   const [createForm] = Form.useForm<CreatePlaybookFormValues>();
 
@@ -350,121 +351,232 @@ export function PlaybooksPage() {
           },
         }}
       >
-        {/* Top tabs + search bar inside unified container */}
-        <Tabs
-          activeKey={urlQuery.status ?? "all"}
-          tabBarStyle={{ marginBottom: 0 }}
-          items={[
-            { key: "all", label: t("playbooks.status.all") },
-            { key: "published", label: t("playbooks.status.published") },
-            { key: "draft", label: t("playbooks.status.draft") },
-            { key: "disabled", label: t("playbooks.status.disabled") },
-          ]}
-          onChange={(key) => {
-            updateUrlQuery({
-              keyword: urlQuery.keyword,
-              status: key === "all" ? undefined : (key as PlaybookStatus),
-              page: DEFAULT_PAGE,
-              pageSize: urlQuery.pageSize,
-            });
+        {/* Top search + filter popover + column switcher inside unified container */}
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 12,
+            paddingBottom: 16,
+            borderBottom: `1px solid ${token.colorBorderSecondary}`,
+            flexWrap: "wrap",
           }}
-          tabBarExtraContent={
-            <Space size={8}>
-              <Input
-                allowClear
-                prefix={
-                  <SearchOutlined
-                    style={{ color: token.colorTextQuaternary }}
-                  />
+        >
+          <Space size={8} wrap>
+            <Input
+              allowClear
+              prefix={
+                <SearchOutlined style={{ color: token.colorTextQuaternary }} />
+              }
+              placeholder={t("playbooks.searchPlaceholder")}
+              value={searchInput}
+              style={{ width: 260 }}
+              onChange={(e) => {
+                const nextVal = e.target.value;
+                setSearchInput(nextVal);
+                updateUrlQuery({
+                  keyword: nextVal.trim() || undefined,
+                  status: urlQuery.status,
+                  page: DEFAULT_PAGE,
+                  pageSize: urlQuery.pageSize,
+                });
+              }}
+            />
+
+            <Popover
+              trigger="click"
+              placement="bottomLeft"
+              open={filterOpen}
+              onOpenChange={setFilterOpen}
+              styles={{ body: { padding: 16, width: 280 } }}
+              content={
+                <Space direction="vertical" size={14} style={{ width: "100%" }}>
+                  <div>
+                    <Text
+                      type="secondary"
+                      style={{
+                        display: "block",
+                        fontSize: 12,
+                        marginBottom: 8,
+                      }}
+                    >
+                      {t("connectors.col.status")}
+                    </Text>
+                    <Space size={6} wrap>
+                      {PLAYBOOK_STATUSES.map((st) => {
+                        const active = urlQuery.status === st;
+                        return (
+                          <Button
+                            key={st}
+                            size="small"
+                            type={active ? "primary" : "default"}
+                            ghost={active}
+                            onClick={() => {
+                              updateUrlQuery({
+                                keyword: urlQuery.keyword,
+                                status: active ? undefined : st,
+                                page: DEFAULT_PAGE,
+                                pageSize: urlQuery.pageSize,
+                              });
+                            }}
+                          >
+                            {t(`playbooks.status.${st}` as MessageKey)}
+                          </Button>
+                        );
+                      })}
+                    </Space>
+                  </div>
+
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      paddingTop: 10,
+                      borderTop: `1px solid ${token.colorBorderSecondary}`,
+                    }}
+                  >
+                    <Button
+                      type="link"
+                      size="small"
+                      style={{ paddingInline: 0 }}
+                      disabled={!urlQuery.status}
+                      onClick={() => {
+                        updateUrlQuery({
+                          keyword: urlQuery.keyword,
+                          status: undefined,
+                          page: DEFAULT_PAGE,
+                          pageSize: urlQuery.pageSize,
+                        });
+                      }}
+                    >
+                      {t("connectors.filter.reset")}
+                    </Button>
+                    <Button size="small" onClick={() => setFilterOpen(false)}>
+                      {t("connectors.filter.done")}
+                    </Button>
+                  </div>
+                </Space>
+              }
+            >
+              <Button
+                icon={<FilterOutlined />}
+                style={
+                  urlQuery.status
+                    ? {
+                        borderColor: token.colorPrimaryBorder,
+                        background: token.colorPrimaryBg,
+                        color: token.colorPrimary,
+                      }
+                    : undefined
                 }
-                placeholder={t("playbooks.searchPlaceholder")}
-                value={searchInput}
-                style={{ width: 260 }}
-                onChange={(e) => {
-                  const nextVal = e.target.value;
-                  setSearchInput(nextVal);
-                  if (!nextVal) {
-                    updateUrlQuery({
-                      keyword: undefined,
-                      status: urlQuery.status,
-                      page: DEFAULT_PAGE,
-                      pageSize: urlQuery.pageSize,
-                    });
-                  }
-                }}
-                onPressEnter={() => {
+              >
+                <span>{t("connectors.filter.button")}</span>
+                {urlQuery.status && (
+                  <span
+                    style={{
+                      marginInlineStart: 6,
+                      padding: "0 6px",
+                      borderRadius: 999,
+                      background: token.colorPrimary,
+                      color: token.colorWhite,
+                      fontSize: 11,
+                      lineHeight: "16px",
+                      display: "inline-block",
+                    }}
+                  >
+                    1
+                  </span>
+                )}
+              </Button>
+            </Popover>
+
+            {urlQuery.status && (
+              <Tag
+                closable
+                onClose={() => {
                   updateUrlQuery({
-                    keyword: searchInput.trim() || undefined,
-                    status: urlQuery.status,
+                    keyword: urlQuery.keyword,
+                    status: undefined,
                     page: DEFAULT_PAGE,
                     pageSize: urlQuery.pageSize,
                   });
                 }}
-              />
-              <Popover
-                trigger="click"
-                placement="bottomRight"
-                open={layoutPopoverOpen}
-                onOpenChange={setLayoutPopoverOpen}
-                styles={{ body: { padding: 6 } }}
-                content={
-                  <Space size={4}>
-                    {COLUMN_OPTIONS.map((count) => {
-                      const active = columns === count;
-                      const hovered = hoveredColumn === count;
-                      return (
-                        <button
-                          key={count}
-                          type="button"
-                          aria-label={t("playbooks.columnsOption", { count })}
-                          onClick={() => handleColumnsChange(count)}
-                          onMouseEnter={() => setHoveredColumn(count)}
-                          onMouseLeave={() =>
-                            setHoveredColumn((prev) =>
-                              prev === count ? null : prev,
-                            )
-                          }
-                          style={{
-                            padding: "7px 8px",
-                            borderRadius: token.borderRadius,
-                            border: `1px solid ${
-                              active ? token.colorPrimary : "transparent"
-                            }`,
-                            background: active
-                              ? token.colorPrimaryBg
-                              : hovered
-                                ? token.colorFillSecondary
-                                : "transparent",
-                            color: active
-                              ? token.colorPrimary
-                              : hovered
-                                ? token.colorText
-                                : token.colorTextSecondary,
-                            transform:
-                              hovered && !active ? "scale(1.06)" : undefined,
-                            cursor: "pointer",
-                            display: "flex",
-                            alignItems: "center",
-                            justifyContent: "center",
-                            transition:
-                              "background-color 0.15s ease, color 0.15s ease, transform 0.15s ease",
-                          }}
-                        >
-                          <GridColumnsIcon cols={count} />
-                        </button>
-                      );
-                    })}
-                  </Space>
-                }
+                style={{
+                  marginInlineEnd: 0,
+                  borderRadius: 999,
+                  paddingInline: 10,
+                }}
               >
-                <Button
-                  icon={<AppstoreOutlined />}
-                  aria-label={t("playbooks.columnsOption", { count: columns })}
-                />
-              </Popover>
-            </Space>
-          }
-        />
+                {t("connectors.col.status")}：
+                {t(`playbooks.status.${urlQuery.status}` as MessageKey)}
+              </Tag>
+            )}
+          </Space>
+
+          <Popover
+            trigger="click"
+            placement="bottomRight"
+            open={layoutPopoverOpen}
+            onOpenChange={setLayoutPopoverOpen}
+            styles={{ body: { padding: 6 } }}
+            content={
+              <Space size={4}>
+                {COLUMN_OPTIONS.map((count) => {
+                  const active = columns === count;
+                  const hovered = hoveredColumn === count;
+                  return (
+                    <button
+                      key={count}
+                      type="button"
+                      aria-label={t("playbooks.columnsOption", { count })}
+                      onClick={() => handleColumnsChange(count)}
+                      onMouseEnter={() => setHoveredColumn(count)}
+                      onMouseLeave={() =>
+                        setHoveredColumn((prev) =>
+                          prev === count ? null : prev,
+                        )
+                      }
+                      style={{
+                        padding: "7px 8px",
+                        borderRadius: token.borderRadius,
+                        border: `1px solid ${
+                          active ? token.colorPrimary : "transparent"
+                        }`,
+                        background: active
+                          ? token.colorPrimaryBg
+                          : hovered
+                            ? token.colorFillSecondary
+                            : "transparent",
+                        color: active
+                          ? token.colorPrimary
+                          : hovered
+                            ? token.colorText
+                            : token.colorTextSecondary,
+                        transform:
+                          hovered && !active ? "scale(1.06)" : undefined,
+                        cursor: "pointer",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        transition:
+                          "background-color 0.15s ease, color 0.15s ease, transform 0.15s ease",
+                      }}
+                    >
+                      <GridColumnsIcon cols={count} />
+                    </button>
+                  );
+                })}
+              </Space>
+            }
+          >
+            <Button
+              icon={<AppstoreOutlined />}
+              aria-label={t("playbooks.columnsOption", { count: columns })}
+            />
+          </Popover>
+        </div>
 
         {/* Card grid */}
         <Spin spinning={listQuery.isLoading}>

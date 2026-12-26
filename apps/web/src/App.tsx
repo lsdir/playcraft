@@ -6,6 +6,9 @@ import {
 } from "./auth/RouteGuards.tsx";
 import { AdminLayout } from "./components/AdminLayout.tsx";
 import { ChangePasswordPage } from "./pages/ChangePasswordPage.tsx";
+import { ConnectorDetailPage } from "./pages/ConnectorDetailPage.tsx";
+import { ConnectorEditorPage } from "./pages/ConnectorEditorPage.tsx";
+import { ConnectorsPage } from "./pages/ConnectorsPage.tsx";
 import { HomePage } from "./pages/HomePage.tsx";
 import { JobsPage } from "./pages/JobsPage.tsx";
 import { LoginPage } from "./pages/LoginPage.tsx";
@@ -88,6 +91,30 @@ export function App() {
           element={
             <RequirePermission permission="model:read">
               <ModelsPage />
+            </RequirePermission>
+          }
+        />
+        <Route
+          path="ai/connectors"
+          element={
+            <RequirePermission permission="connector:read">
+              <ConnectorsPage />
+            </RequirePermission>
+          }
+        />
+        <Route
+          path="ai/connectors/detail"
+          element={
+            <RequirePermission permission="connector:read">
+              <ConnectorDetailPage />
+            </RequirePermission>
+          }
+        />
+        <Route
+          path="ai/connectors/edit"
+          element={
+            <RequirePermission permission="connector:read">
+              <ConnectorEditorPage />
             </RequirePermission>
           }
         />

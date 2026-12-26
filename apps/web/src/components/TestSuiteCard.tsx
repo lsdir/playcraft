@@ -531,6 +531,7 @@ export function TestSuiteCard({
   ];
 
   const isEmpty = testCases.length === 0;
+  const [addRowHovered, setAddRowHovered] = useState(false);
 
   return (
     <Card
@@ -600,49 +601,78 @@ export function TestSuiteCard({
         onChange={handleUpload}
       />
 
-      <Table<PlaybookTestCase>
-        className={
-          isEmpty ? "pc-test-table pc-test-table-empty" : "pc-test-table"
-        }
-        rowKey="id"
-        size="middle"
-        tableLayout="fixed"
-        pagination={false}
-        dataSource={testCases}
-        columns={columns}
-        expandable={{
-          expandRowByClick: true,
-          expandedRowKeys: mountedRowKeys,
-          onExpand: (_expanded, record) => {
-            openSingleRow(activeRowKey === record.id ? null : record.id);
-          },
-          expandedRowRender: (record) => (
-            <AnimatedExpandWrapper
-              key={record.id}
-              open={activeRowKey === record.id}
-            >
-              <ExpandedJsonEditor
-                record={record}
-                canWrite={canWrite}
-                monacoTheme={monacoTheme}
-                onUpdate={(patch) => updateCase(record.id, patch)}
-              />
-            </AnimatedExpandWrapper>
-          ),
+      <div
+        style={{
+          border: `1px solid ${token.colorBorderSecondary}`,
+          borderRadius: token.borderRadiusLG,
+          overflow: "hidden",
         }}
-      />
+      >
+        <Table<PlaybookTestCase>
+          className={
+            isEmpty
+              ? "pc-test-table pc-test-table-empty pc-schema-table pc-schema-table-empty"
+              : "pc-test-table pc-schema-table"
+          }
+          rowKey="id"
+          size="middle"
+          tableLayout="fixed"
+          pagination={false}
+          dataSource={testCases}
+          columns={columns}
+          expandable={{
+            expandRowByClick: true,
+            expandedRowKeys: mountedRowKeys,
+            onExpand: (_expanded, record) => {
+              openSingleRow(activeRowKey === record.id ? null : record.id);
+            },
+            expandedRowRender: (record) => (
+              <AnimatedExpandWrapper
+                key={record.id}
+                open={activeRowKey === record.id}
+              >
+                <ExpandedJsonEditor
+                  record={record}
+                  canWrite={canWrite}
+                  monacoTheme={monacoTheme}
+                  onUpdate={(patch) => updateCase(record.id, patch)}
+                />
+              </AnimatedExpandWrapper>
+            ),
+          }}
+        />
 
-      {canWrite && (
-        <Button
-          type="dashed"
-          block
-          icon={<PlusOutlined />}
-          onClick={handleAddCase}
-          style={{ marginTop: isEmpty ? 8 : 12 }}
-        >
-          {t("playbooks.tests.add")}
-        </Button>
-      )}
+        {canWrite && (
+          <button
+            type="button"
+            onClick={handleAddCase}
+            onMouseEnter={() => setAddRowHovered(true)}
+            onMouseLeave={() => setAddRowHovered(false)}
+            style={{
+              width: "100%",
+              height: 38,
+              border: "none",
+              borderTop: `1px solid ${token.colorBorderSecondary}`,
+              background: addRowHovered
+                ? token.colorFillAlter
+                : token.colorBgContainer,
+              color: addRowHovered
+                ? token.colorPrimary
+                : token.colorTextSecondary,
+              fontSize: 13,
+              cursor: "pointer",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              gap: 6,
+              transition: "background-color 0.15s ease, color 0.15s ease",
+            }}
+          >
+            <PlusOutlined style={{ fontSize: 12 }} />
+            <span>{t("playbooks.tests.add")}</span>
+          </button>
+        )}
+      </div>
     </Card>
   );
 }

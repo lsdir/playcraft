@@ -578,6 +578,37 @@ export function PlaybookDetailPage() {
                   schema={displayOutputSchema}
                   showTopBorder
                 />
+                {((inspectedVersion?.connectors ?? pb.connectors)?.length ??
+                  0) > 0 && (
+                  <div
+                    style={{
+                      padding: "12px 20px",
+                      borderTop: `1px solid ${token.colorBorderSecondary}`,
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 8,
+                      flexWrap: "wrap",
+                    }}
+                  >
+                    <Text strong style={{ fontSize: 13, marginRight: 4 }}>
+                      {t("menu.connectors")}
+                    </Text>
+                    {(inspectedVersion?.connectors ?? pb.connectors ?? []).map(
+                      (conn) => (
+                        <Tag
+                          key={conn.alias}
+                          color="processing"
+                          style={{ marginInlineEnd: 0 }}
+                        >
+                          {conn.alias}
+                          {conn.connectorVersion !== undefined
+                            ? ` · v${conn.connectorVersion}`
+                            : ""}
+                        </Tag>
+                      ),
+                    )}
+                  </div>
+                )}
               </Card>
 
               {/* Card B: API Invocation */}

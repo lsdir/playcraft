@@ -1,4 +1,9 @@
 import type {
+  ConnectorConfig,
+  ConnectorGrantSubjectType,
+  ConnectorSchemas,
+  ConnectorStatus,
+  ConnectorType,
   JobRunStatus,
   JobTriggerType,
   ModelDefinition,
@@ -17,6 +22,7 @@ import type {
   UserStatus,
 } from "@pc/shared";
 import {
+  type AnyPgColumn,
   boolean,
   index,
   integer,
@@ -304,6 +310,10 @@ export const playbooks = pgTable(
       .$type<PlaybookStatus>()
       .notNull()
       .default("draft"),
+    activeVersionId: uuid("active_version_id").references(
+      (): AnyPgColumn => playbookVersions.id,
+      { onDelete: "set null" },
+    ),
     // Stored as raw JSON text so valid RFC 8259 sequences like \u0000 never hit jsonb limits
     draft: text("draft"),
     createdBy: varchar("created_by", { length: 64 }).notNull().default(""),
@@ -339,7 +349,6 @@ export const playbookVersions = pgTable(
       .notNull()
       .references(() => playbooks.id, { onDelete: "cascade" }),
     version: integer("version").notNull(),
-    isActive: boolean("is_active").notNull().default(false),
     sop: text("sop").notNull().default(""),
     schemas: jsonb("schemas").$type<PlaybookSchemas>().notNull(),
     // Stored as raw JSON text so valid RFC 8259 sequences like \u0000 never hit jsonb limits
@@ -465,5 +474,143 @@ export const playbookAiSummaries = pgTable(
     primaryKey({
       columns: [table.tenantId, table.playbookId, table.scope],
     }),
+  ],
+);
+
+export const connectors = pgTable(
+  "connectors",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    code: varchar("code", { length: 64 }).notNull(),
+    name: varchar("name", { length: 128 }).notNull(),
+    description: text("description").notNull().default(""),
+    icon: jsonb("icon").$type<PlaybookIcon | null>(),
+    type: varchar("type", { length: 32 }).$type<ConnectorType>().notNull(),
+    status: varchar("status", { length: 16 })
+      .$type<ConnectorStatus>()
+      .notNull()
+      .default("draft"),
+    activeVersionId: uuid("active_version_id").references(
+      (): AnyPgColumn => connectorVersions.id,
+      { onDelete: "set null" },
+    ),
+    // Stored as raw JSON text so valid RFC 8259 sequences like \u0000 never hit jsonb limits
+    draft: text("draft"),
+    createdBy: varchar("created_by", { length: 64 }).notNull().default(""),
+    updatedBy: varchar("updated_by", { length: 64 }).notNull().default(""),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("connectors_tenant_id_code_unique").on(
+      table.tenantId,
+      table.code,
+    ),
+    index("connectors_tenant_id_type_status_updated_at_idx").on(
+      table.tenantId,
+      table.type,
+      table.status,
+      table.updatedAt,
+    ),
+  ],
+);
+
+export const connectorVersions = pgTable(
+  "connector_versions",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    connectorId: uuid("connector_id")
+      .notNull()
+      .references(() => connectors.id, { onDelete: "cascade" }),
+    version: integer("version").notNull(),
+    config: jsonb("config").$type<ConnectorConfig>().notNull(),
+    schemas: jsonb("schemas").$type<ConnectorSchemas>().notNull(),
+    changelog: text("changelog").notNull().default(""),
+    createdBy: varchar("created_by", { length: 64 }).notNull().default(""),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("connector_versions_connector_id_version_unique").on(
+      table.connectorId,
+      table.version,
+    ),
+    index("connector_versions_tenant_id_connector_id_idx").on(
+      table.tenantId,
+      table.connectorId,
+    ),
+  ],
+);
+
+export const connectorGrants = pgTable(
+  "connector_grants",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    connectorId: uuid("connector_id")
+      .notNull()
+      .references(() => connectors.id, { onDelete: "cascade" }),
+    subjectType: varchar("subject_type", { length: 16 })
+      .$type<ConnectorGrantSubjectType>()
+      .notNull(),
+    subjectId: uuid("subject_id").notNull(),
+    createdBy: varchar("created_by", { length: 64 }).notNull().default(""),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("connector_grants_unique").on(
+      table.connectorId,
+      table.subjectType,
+      table.subjectId,
+    ),
+    index("connector_grants_tenant_subject_idx").on(
+      table.tenantId,
+      table.subjectType,
+      table.subjectId,
+    ),
+  ],
+);
+
+export const playbookVersionConnectors = pgTable(
+  "playbook_version_connectors",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    playbookVersionId: uuid("playbook_version_id")
+      .notNull()
+      .references(() => playbookVersions.id, { onDelete: "cascade" }),
+    connectorVersionId: uuid("connector_version_id")
+      .notNull()
+      .references(() => connectorVersions.id, { onDelete: "restrict" }),
+    alias: varchar("alias", { length: 64 }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("playbook_version_connectors_version_alias_unique").on(
+      table.playbookVersionId,
+      table.alias,
+    ),
+    index("playbook_version_connectors_connector_version_idx").on(
+      table.connectorVersionId,
+    ),
   ],
 );

@@ -1,7 +1,7 @@
 import type { OnMount } from "@monaco-editor/react";
 import type { PlaybookStatus } from "@pc/shared";
 
-export const STEP_KEYS = ["sop", "schema", "tests", "code"] as const;
+export const STEP_KEYS = ["sop", "spec", "code"] as const;
 
 export type PlaybookEditorMode = "express" | "pro";
 export const EDITOR_MODE_STORAGE_KEY = "pc:playbook:editor-mode";

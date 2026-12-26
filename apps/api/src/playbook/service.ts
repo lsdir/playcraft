@@ -11,6 +11,7 @@ import type {
   PlaybookAiScope,
   PlaybookAutopilotRequest,
   PlaybookAutopilotResult,
+  PlaybookConnectorBinding,
   PlaybookDetail,
   PlaybookDraft,
   PlaybookExecutionLog,
@@ -25,6 +26,7 @@ import type {
   StaticCheckResult,
   UpdatePlaybookDraftRequest,
 } from "@pc/shared";
+import type { ConnectorService } from "../connector/service.ts";
 import { AppError } from "../errors.ts";
 import type {
   PlaybookAiAssistant,
@@ -100,11 +102,14 @@ function toAiMessageItem(row: PlaybookAiMessageRecord): PlaybookAiMessageItem {
   };
 }
 
-function toVersionItem(row: PlaybookVersionRecord): PlaybookVersionItem {
+function toVersionItem(
+  row: PlaybookVersionRecord,
+  activeVersionId: string | null,
+): PlaybookVersionItem {
   return {
     id: row.id,
     versionNumber: row.version,
-    isActive: row.isActive,
+    isActive: row.id === activeVersionId,
     sop: row.sop,
     code: row.sourceCode,
     inputSchema: row.schemas.input,
@@ -150,7 +155,9 @@ function toPlaybookDetail(
   row: PlaybookRecord,
   versions: PlaybookVersionRecord[],
 ): PlaybookDetail {
-  const activeVersion = versions.find((v) => v.isActive) ?? null;
+  const activeVersion = row.activeVersionId
+    ? (versions.find((v) => v.id === row.activeVersionId) ?? null)
+    : null;
   const currentDraft = resolveEditableDraft(row, activeVersion);
 
   return {
@@ -162,13 +169,14 @@ function toPlaybookDetail(
     ),
     sop: currentDraft.sop,
     testCases: currentDraft.testCases,
+    connectors: currentDraft.connectors ?? [],
     references: [],
     generateModel: currentDraft.generateModel,
     executeModel: currentDraft.executeModel,
     draftCode: currentDraft.sourceCode,
     draftInputSchema: currentDraft.schemas.input,
     draftOutputSchema: currentDraft.schemas.output,
-    versions: versions.map(toVersionItem),
+    versions: versions.map((v) => toVersionItem(v, row.activeVersionId)),
   };
 }
 
@@ -193,15 +201,18 @@ export class PlaybookService {
   readonly #repo: PlaybookRepository;
   readonly #aiAssistant?: PlaybookAiAssistant;
   readonly #runner?: PlaybookRunner;
+  readonly #connectorService?: ConnectorService;
 
   constructor(
     repo: PlaybookRepository,
     aiAssistant?: PlaybookAiAssistant,
     runner?: PlaybookRunner,
+    connectorService?: ConnectorService,
   ) {
     this.#repo = repo;
     this.#aiAssistant = aiAssistant;
     this.#runner = runner;
+    this.#connectorService = connectorService;
   }
 
   #requireRunner(): PlaybookRunner {
@@ -209,6 +220,14 @@ export class PlaybookService {
       throw new AppError(503, "RUNTIME_UNAVAILABLE", "剧本运行时服务尚未配置");
     }
     return this.#runner;
+  }
+
+  async #resolveConnectors(
+    tenantId: string,
+    bindings: readonly PlaybookConnectorBinding[],
+  ) {
+    if (!this.#connectorService || bindings.length === 0) return undefined;
+    return this.#connectorService.resolvePlaybookConnectors(tenantId, bindings);
   }
 
   async runtimeHealth(): Promise<PlaybookRuntimeHealth> {
@@ -318,7 +337,26 @@ export class PlaybookService {
       throw new AppError(404, "PLAYBOOK_NOT_FOUND", "剧本不存在");
     }
     const versions = await this.#repo.listVersions(tenantId, id);
-    return toPlaybookDetail(row, versions);
+    const detail = toPlaybookDetail(row, versions);
+    if (this.#connectorService && detail.versions.length > 0) {
+      const connectorService = this.#connectorService;
+      detail.versions = await Promise.all(
+        detail.versions.map(async (v) => ({
+          ...v,
+          connectors: await connectorService.listPlaybookVersionBindings(
+            tenantId,
+            v.id,
+          ),
+        })),
+      );
+      if (row.draft === null && row.activeVersionId) {
+        const activeDetail = detail.versions.find(
+          (v) => v.id === row.activeVersionId,
+        );
+        detail.connectors = activeDetail?.connectors ?? [];
+      }
+    }
+    return detail;
   }
 
   async createPlaybook(
@@ -422,12 +460,20 @@ export class PlaybookService {
       draftOutputSchema !== undefined ||
       testCases !== undefined ||
       payload.generateModel !== undefined ||
-      payload.executeModel !== undefined;
+      payload.executeModel !== undefined ||
+      payload.connectors !== undefined;
 
     let nextDraft: PlaybookDraft | null | undefined;
     if (hasVersionedFieldChange) {
       const activeVersion = await this.#repo.findActiveVersion(tenantId, id);
       const base = resolveEditableDraft(current, activeVersion);
+      if (current.draft === null && activeVersion && this.#connectorService) {
+        base.connectors =
+          await this.#connectorService.listPlaybookVersionBindings(
+            tenantId,
+            activeVersion.id,
+          );
+      }
       const candidate: PlaybookDraft = {
         sop: payload.sop ?? base.sop,
         schemas: {
@@ -444,9 +490,20 @@ export class PlaybookService {
           payload.executeModel !== undefined
             ? payload.executeModel
             : base.executeModel,
+        connectors:
+          payload.connectors !== undefined
+            ? payload.connectors
+            : (base.connectors ?? []),
       };
-      // Only materialize a draft if a versioned field actually differs from the current active version
-      if (current.draft !== null || !isDeepStrictEqual(candidate, base)) {
+      // Compare normalized connectors so an unchanged active version never materializes a draft
+      const normalizedBase: PlaybookDraft = {
+        ...base,
+        connectors: base.connectors ?? [],
+      };
+      if (
+        current.draft !== null ||
+        !isDeepStrictEqual(candidate, normalizedBase)
+      ) {
         nextDraft = candidate;
       }
     }
@@ -506,6 +563,22 @@ export class PlaybookService {
     });
     if (!result) {
       throw new AppError(404, "PLAYBOOK_NOT_FOUND", "剧本不存在");
+    }
+    const publishedConnectors: PlaybookConnectorBinding[] =
+      current.draft !== null
+        ? (current.draft.connectors ?? [])
+        : active && this.#connectorService
+          ? await this.#connectorService.listPlaybookVersionBindings(
+              tenantId,
+              active.id,
+            )
+          : [];
+    if (this.#connectorService && publishedConnectors.length > 0) {
+      await this.#connectorService.syncPlaybookVersionBindings(
+        tenantId,
+        result.version.id,
+        publishedConnectors,
+      );
     }
     const versions = await this.#repo.listVersions(tenantId, id);
     return toPlaybookDetail(result.playbook, versions);
@@ -746,6 +819,10 @@ export class PlaybookService {
       outputSchema?: Record<string, unknown>;
       instruction: string;
       model?: ModelRef | null;
+      connectorAccessFilter?: {
+        userId: string;
+        roleIds: readonly string[];
+      };
       abortSignal?: AbortSignal;
     },
     callbacks: PlaybookAiStreamCallbacks,
@@ -770,12 +847,45 @@ export class PlaybookService {
       callbacks,
     );
 
+    const availableConnectors = this.#connectorService
+      ? (
+          await this.#connectorService.listConnectors(tenantId, {
+            status: "enabled",
+            page: 1,
+            pageSize: 100,
+            ...(payload.connectorAccessFilter
+              ? { accessFilter: payload.connectorAccessFilter }
+              : {}),
+          })
+        ).items
+          .filter(
+            (
+              c,
+            ): c is typeof c & {
+              activeVersionId: string;
+              activeVersion: number;
+            } => c.activeVersionId !== null && c.activeVersion !== null,
+          )
+          .map((c) => ({
+            id: c.id,
+            code: c.code,
+            name: c.name,
+            description: c.description,
+            activeVersionId: c.activeVersionId,
+            activeVersion: c.activeVersion,
+            type: c.type,
+          }))
+      : [];
+
     const result = await ai.streamSchemaChat(
       tenantId,
       {
         sop: payload.sop ?? base.sop,
         inputSchema: payload.inputSchema ?? base.schemas.input,
         outputSchema: payload.outputSchema ?? base.schemas.output,
+        connectors: base.connectors ?? [],
+        testCases: base.testCases,
+        availableConnectors,
         instruction: payload.instruction,
         history: ctx.history,
         summary: ctx.summary,
@@ -820,6 +930,10 @@ export class PlaybookService {
       testCases?: PlaybookTestCase[];
       instruction: string;
       model?: ModelRef | null;
+      connectorAccessFilter?: {
+        userId: string;
+        roleIds: readonly string[];
+      };
       abortSignal?: AbortSignal;
     },
     callbacks: PlaybookAiStreamCallbacks,
@@ -1305,6 +1419,7 @@ export class PlaybookService {
     }
 
     let sourceCode: string;
+    let bindings: PlaybookConnectorBinding[] = [];
     if (payload.versionId) {
       const version = await this.#repo.findVersionById(
         tenantId,
@@ -1315,15 +1430,41 @@ export class PlaybookService {
         throw new AppError(404, "PLAYBOOK_VERSION_NOT_FOUND", "目标版本不存在");
       }
       sourceCode = version.sourceCode;
+      if (this.#connectorService) {
+        bindings = await this.#connectorService.listPlaybookVersionBindings(
+          tenantId,
+          version.id,
+        );
+      }
     } else if (payload.useDraft) {
       const active = await this.#repo.findActiveVersion(tenantId, id);
-      sourceCode = resolveEditableDraft(current, active).sourceCode;
+      const draft = resolveEditableDraft(current, active);
+      sourceCode = draft.sourceCode;
+      if (current.draft !== null) {
+        bindings = current.draft.connectors ?? [];
+      } else if (active && this.#connectorService) {
+        bindings = await this.#connectorService.listPlaybookVersionBindings(
+          tenantId,
+          active.id,
+        );
+      }
     } else {
       const active = await this.#repo.findActiveVersion(tenantId, id);
       sourceCode = active
         ? active.sourceCode
         : resolveEditableDraft(current, null).sourceCode;
+      if (active && this.#connectorService) {
+        bindings = await this.#connectorService.listPlaybookVersionBindings(
+          tenantId,
+          active.id,
+        );
+      }
     }
+
+    const resolvedConnectors = await this.#resolveConnectors(
+      tenantId,
+      bindings,
+    );
 
     const input =
       payload.input &&
@@ -1338,6 +1479,7 @@ export class PlaybookService {
       sourceCode,
       input,
       timeoutMs: payload.timeoutMs ?? 30_000,
+      ...(resolvedConnectors ? { resolvedConnectors } : {}),
     });
   }
 
@@ -1390,6 +1532,20 @@ export class PlaybookService {
       };
     }
 
+    const verifyBindings =
+      current.draft !== null
+        ? (current.draft.connectors ?? [])
+        : active && this.#connectorService
+          ? await this.#connectorService.listPlaybookVersionBindings(
+              tenantId,
+              active.id,
+            )
+          : [];
+    const verifyResolvedConnectors = await this.#resolveConnectors(
+      tenantId,
+      verifyBindings,
+    );
+
     const testResults: PlaybookVerifyCaseResult[] = [];
     for (const tc of testCases) {
       const exec = await runner.run({
@@ -1398,6 +1554,9 @@ export class PlaybookService {
         sourceCode,
         input: tc.input,
         timeoutMs: 15_000,
+        ...(verifyResolvedConnectors
+          ? { resolvedConnectors: verifyResolvedConnectors }
+          : {}),
       });
 
       for (const entry of exec.logs) {

@@ -12,7 +12,7 @@ import {
   Typography,
   theme,
 } from "antd";
-import { useMemo, useRef, useState } from "react";
+import { type ReactNode, useMemo, useRef, useState } from "react";
 import { useI18n } from "../preferences/I18nContext.tsx";
 
 const { Text } = Typography;
@@ -261,12 +261,14 @@ export interface PlaybookIconAvatarProps {
   iconUrl?: string | null;
   name?: string;
   size?: number;
+  fallbackIcon?: ReactNode;
 }
 
 export function PlaybookIconAvatar({
   iconUrl,
   name = "Playbook",
   size = 38,
+  fallbackIcon,
 }: PlaybookIconAvatarProps) {
   const { token } = theme.useToken();
   const parsedEmoji = parseEmojiIcon(iconUrl);
@@ -330,7 +332,7 @@ export function PlaybookIconAvatar({
         flexShrink: 0,
       }}
     >
-      <FunctionOutlined />
+      {fallbackIcon ?? <FunctionOutlined />}
     </div>
   );
 }
@@ -340,6 +342,7 @@ export interface PlaybookIconPickerProps {
   onChange?: (next: string | null) => void;
   disabled?: boolean;
   size?: number;
+  fallbackIcon?: ReactNode;
 }
 
 export function PlaybookIconPicker({
@@ -347,6 +350,7 @@ export function PlaybookIconPicker({
   onChange,
   disabled = false,
   size = 40,
+  fallbackIcon,
 }: PlaybookIconPickerProps) {
   const { t, locale } = useI18n();
   const { message } = AntdApp.useApp();
@@ -705,7 +709,11 @@ export function PlaybookIconPicker({
           flexShrink: 0,
         }}
       >
-        <PlaybookIconAvatar iconUrl={value} size={size} />
+        <PlaybookIconAvatar
+          iconUrl={value}
+          size={size}
+          fallbackIcon={fallbackIcon}
+        />
       </button>
     </Popover>
   );

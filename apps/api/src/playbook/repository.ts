@@ -50,7 +50,6 @@ export interface PlaybookVersionRecord {
   tenantId: string;
   playbookId: string;
   version: number;
-  isActive: boolean;
   sop: string;
   schemas: PlaybookSchemas;
   testCases: PlaybookTestCase[];
@@ -70,6 +69,7 @@ export interface PlaybookRecord {
   description: string;
   icon: PlaybookIcon | null;
   status: PlaybookStatus;
+  activeVersionId: string | null;
   draft: PlaybookDraft | null;
   createdBy: string;
   updatedBy: string;
@@ -261,10 +261,7 @@ export class PgPlaybookRepository implements PlaybookRepository {
       .from(playbooks)
       .leftJoin(
         playbookVersions,
-        and(
-          eq(playbookVersions.playbookId, playbooks.id),
-          eq(playbookVersions.isActive, true),
-        ),
+        eq(playbookVersions.id, playbooks.activeVersionId),
       )
       .where(where)
       .orderBy(desc(playbooks.updatedAt), desc(playbooks.id))
@@ -327,14 +324,21 @@ export class PgPlaybookRepository implements PlaybookRepository {
     tenantId: string,
     playbookId: string,
   ): Promise<PlaybookVersionRecord | null> {
+    const [pb] = await this.#db
+      .select({ activeVersionId: playbooks.activeVersionId })
+      .from(playbooks)
+      .where(
+        and(eq(playbooks.tenantId, tenantId), eq(playbooks.id, playbookId)),
+      )
+      .limit(1);
+    if (!pb?.activeVersionId) return null;
     const [row] = await this.#db
       .select()
       .from(playbookVersions)
       .where(
         and(
           eq(playbookVersions.tenantId, tenantId),
-          eq(playbookVersions.playbookId, playbookId),
-          eq(playbookVersions.isActive, true),
+          eq(playbookVersions.id, pb.activeVersionId),
         ),
       )
       .limit(1);
@@ -424,16 +428,13 @@ export class PgPlaybookRepository implements PlaybookRepository {
         .limit(1);
       if (!current) return null;
 
-      const [active] = await tx
-        .select()
-        .from(playbookVersions)
-        .where(
-          and(
-            eq(playbookVersions.playbookId, input.playbookId),
-            eq(playbookVersions.isActive, true),
-          ),
-        )
-        .limit(1);
+      const [active] = current.activeVersionId
+        ? await tx
+            .select()
+            .from(playbookVersions)
+            .where(eq(playbookVersions.id, current.activeVersionId))
+            .limit(1)
+        : [];
 
       const parsedDraft = current.draft
         ? (JSON.parse(current.draft) as PlaybookDraft)
@@ -471,24 +472,12 @@ export class PgPlaybookRepository implements PlaybookRepository {
       const nextVersion = Number(maxRow?.maxVer ?? 0) + 1;
       const changelog = input.changelog.trim() || `发布 v${nextVersion}`;
 
-      // Clear previous active flag before inserting new active version
-      await tx
-        .update(playbookVersions)
-        .set({ isActive: false })
-        .where(
-          and(
-            eq(playbookVersions.playbookId, input.playbookId),
-            eq(playbookVersions.isActive, true),
-          ),
-        );
-
       const [version] = await tx
         .insert(playbookVersions)
         .values({
           tenantId: input.tenantId,
           playbookId: input.playbookId,
           version: nextVersion,
-          isActive: true,
           sop: snapshot.sop,
           schemas: snapshot.schemas,
           testCases: JSON.stringify(snapshot.testCases),
@@ -507,6 +496,7 @@ export class PgPlaybookRepository implements PlaybookRepository {
         .update(playbooks)
         .set({
           status: "published",
+          activeVersionId: version.id,
           draft: null,
           updatedBy: input.createdBy,
           updatedAt: new Date(),
@@ -559,25 +549,11 @@ export class PgPlaybookRepository implements PlaybookRepository {
         .limit(1);
       if (!target) return null;
 
-      await tx
-        .update(playbookVersions)
-        .set({ isActive: false })
-        .where(
-          and(
-            eq(playbookVersions.playbookId, playbookId),
-            eq(playbookVersions.isActive, true),
-          ),
-        );
-
-      await tx
-        .update(playbookVersions)
-        .set({ isActive: true })
-        .where(eq(playbookVersions.id, target.id));
-
       const [updated] = await tx
         .update(playbooks)
         .set({
           status: "published",
+          activeVersionId: target.id,
           updatedBy,
           updatedAt: new Date(),
         })
@@ -620,18 +596,19 @@ export class PgPlaybookRepository implements PlaybookRepository {
       if (!target) return null;
 
       // Resetting to the active version simply clears draft; restoring an older version loads it into draft
-      const nextDraft: PlaybookDraft | null = target.isActive
-        ? null
-        : {
-            sop: target.sop,
-            schemas: target.schemas,
-            testCases: target.testCases
-              ? (JSON.parse(target.testCases) as PlaybookTestCase[])
-              : [],
-            sourceCode: target.sourceCode,
-            generateModel: target.generateModel,
-            executeModel: target.executeModel,
-          };
+      const nextDraft: PlaybookDraft | null =
+        target.id === current.activeVersionId
+          ? null
+          : {
+              sop: target.sop,
+              schemas: target.schemas,
+              testCases: target.testCases
+                ? (JSON.parse(target.testCases) as PlaybookTestCase[])
+                : [],
+              sourceCode: target.sourceCode,
+              generateModel: target.generateModel,
+              executeModel: target.executeModel,
+            };
 
       const [updated] = await tx
         .update(playbooks)

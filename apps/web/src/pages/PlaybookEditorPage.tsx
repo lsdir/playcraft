@@ -50,6 +50,7 @@ import {
 } from "antd";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
+import { listMockConnectors } from "../api/connectors.ts";
 import { resolveApiErrorMessage } from "../api/errorMessage.ts";
 import {
   type CodeVerificationResult,
@@ -83,6 +84,7 @@ import {
   CodeEditorCard,
   type CodeFloatingSelection,
 } from "../components/CodeEditorCard.tsx";
+import { ConnectorBindingsCard } from "../components/ConnectorBindingsCard.tsx";
 import { ModelSelector } from "../components/ModelSelector.tsx";
 import { PlaybookIconPicker } from "../components/PlaybookIconPicker.tsx";
 import { SchemaPanelCard } from "../components/SchemaPanelCard.tsx";
@@ -312,7 +314,7 @@ export function PlaybookEditorPage() {
     const startX = e.clientX;
     const startWidth = pane === "outline" ? outlineWidth : aiSidebarWidth;
     const activeContainer =
-      step === 3 ? codeWorkspaceRef.current : sopWorkspaceRef.current;
+      step === 2 ? codeWorkspaceRef.current : sopWorkspaceRef.current;
     const containerWidth = activeContainer?.clientWidth ?? 1200;
     const otherWidth =
       pane === "outline"
@@ -461,6 +463,9 @@ export function PlaybookEditorPage() {
   };
 
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [connectorBindings, setConnectorBindings] = useState<
+    NonNullable<PlaybookDetail["connectors"]>
+  >([]);
   const [settingsForm] = Form.useForm<SettingsFormValues>();
   const [versionsOpen, setVersionsOpen] = useState(false);
 
@@ -562,6 +567,7 @@ export function PlaybookEditorPage() {
     hydratedPlaybookIdRef.current = fn.id;
     setSop(fn.sop || SOP_TEMPLATE);
     setTestCases(fn.testCases);
+    setConnectorBindings(fn.connectors ?? []);
     setCode(fn.draftCode);
     setInputSchemaText(JSON.stringify(fn.draftInputSchema, null, 2));
     setOutputSchemaText(JSON.stringify(fn.draftOutputSchema, null, 2));
@@ -733,6 +739,7 @@ export function PlaybookEditorPage() {
       const updated = await updatePlaybookDraft(id, {
         sop,
         testCases,
+        connectors: connectorBindings,
         draftCode: code,
         draftInputSchema: inputSchema,
         draftOutputSchema: outputSchema,
@@ -1221,6 +1228,8 @@ export function PlaybookEditorPage() {
                 const parsed = JSON.parse(doc.content) as {
                   inputSchema?: Record<string, unknown>;
                   outputSchema?: Record<string, unknown>;
+                  connectors?: NonNullable<PlaybookDetail["connectors"]>;
+                  testCases?: PlaybookTestCase[];
                 };
                 if (parsed.inputSchema) {
                   setInputSchemaText(
@@ -1232,8 +1241,14 @@ export function PlaybookEditorPage() {
                     JSON.stringify(parsed.outputSchema, null, 2),
                   );
                 }
+                if (parsed.connectors) {
+                  setConnectorBindings(parsed.connectors);
+                }
+                if (parsed.testCases) {
+                  setTestCases(parsed.testCases);
+                }
                 invalidateDownstreamFrom(1);
-                message.success("已更新参数定义");
+                message.success(doc.summary || "已更新规格定义");
               } catch {
                 // Ignore malformed payload
               }
@@ -1587,13 +1602,11 @@ export function PlaybookEditorPage() {
     setEditorMode("pro");
     saveStoredEditorMode("pro");
     const targetStep =
-      stageKey === "schema"
+      stageKey === "schema" || stageKey === "tests"
         ? 1
-        : stageKey === "tests"
+        : stageKey === "code" || stageKey === "verify"
           ? 2
-          : stageKey === "code" || stageKey === "verify"
-            ? 3
-            : 0;
+          : 0;
     setStep(targetStep, { advance: true });
   };
 
@@ -1687,7 +1700,7 @@ export function PlaybookEditorPage() {
       : resolveCurrentSchemas();
     if (!schemas) return;
     const effectiveTests = snapshot?.testCases ?? testCases;
-    setStep(3);
+    setStep(2);
     setPendingCodeDiff(null);
     setVerificationResult(null);
     setGenerating(true);
@@ -2371,7 +2384,7 @@ export function PlaybookEditorPage() {
                   {autopilotRunning ? "取消构建" : "一键构建并验证"}
                 </Button>
               )}
-              {editorMode === "pro" && step < 3 && (
+              {editorMode === "pro" && step < STEP_KEYS.length - 1 && (
                 <Button
                   type="primary"
                   icon={<ArrowRightOutlined />}
@@ -2386,23 +2399,85 @@ export function PlaybookEditorPage() {
                       saveDraftMutation.mutate({ silent: true });
                     }
                     setStep(nextStep, { advance: true });
-                    if (
-                      nextStep === 1 &&
-                      !isDefaultOrEmptySop &&
-                      isSchemaEmpty(inputSchemaText) &&
-                      isSchemaEmpty(outputSchemaText) &&
-                      !aiExtractSchemasMutation.isPending
-                    ) {
-                      aiExtractSchemasMutation.mutate("both");
+                    if (nextStep === 1 && !isDefaultOrEmptySop) {
+                      const needSchemas =
+                        isSchemaEmpty(inputSchemaText) &&
+                        isSchemaEmpty(outputSchemaText) &&
+                        !aiExtractSchemasMutation.isPending;
+                      const needConnectors = connectorBindings.length === 0;
+                      const needTests =
+                        testCases.length === 0 && !aiTestsMutation.isPending;
+
+                      // Parallel: match authorized connectors while extracting schemas
+                      if (needConnectors) {
+                        void (async () => {
+                          try {
+                            const res = await listMockConnectors({
+                              status: "enabled",
+                              usableOnly: true,
+                              page: 1,
+                              pageSize: 100,
+                            });
+                            const haystack = sop.toLowerCase();
+                            const matched = res.items.filter((c) => {
+                              if (c.activeVersion === null) return false;
+                              const tokens = c.code
+                                .toLowerCase()
+                                .split("-")
+                                .filter((tk) => tk.length >= 2);
+                              return (
+                                haystack.includes(c.name.toLowerCase()) ||
+                                haystack.includes(c.code.toLowerCase()) ||
+                                tokens.some((tk) => haystack.includes(tk))
+                              );
+                            });
+                            const toAdd: NonNullable<
+                              PlaybookDetail["connectors"]
+                            > = [];
+                            for (const conn of matched) {
+                              if (
+                                !conn.activeVersionId ||
+                                conn.activeVersion === null
+                              ) {
+                                continue;
+                              }
+                              toAdd.push({
+                                alias: conn.code,
+                                connectorId: conn.id,
+                                connectorVersionId: conn.activeVersionId,
+                                connectorCode: conn.code,
+                                connectorName: conn.name,
+                                connectorVersion: conn.activeVersion,
+                                type: conn.type,
+                              });
+                            }
+                            if (toAdd.length > 0) {
+                              setConnectorBindings((prev) =>
+                                prev.length === 0 ? toAdd : prev,
+                              );
+                            }
+                          } catch {
+                            // Non-blocking auto-match failure
+                          }
+                        })();
+                      }
+
+                      if (needSchemas) {
+                        void aiExtractSchemasMutation
+                          .mutateAsync("both")
+                          .then(() => {
+                            if (needTests) {
+                              aiTestsMutation.mutate();
+                            }
+                          })
+                          .catch(() => {
+                            // Error toast handled by mutation
+                          });
+                      } else if (needTests) {
+                        aiTestsMutation.mutate();
+                      }
                     } else if (
                       nextStep === 2 &&
-                      !isDefaultOrEmptySop &&
-                      testCases.length === 0 &&
-                      !aiTestsMutation.isPending
-                    ) {
-                      aiTestsMutation.mutate();
-                    } else if (
-                      nextStep === 3 &&
                       !isDefaultOrEmptySop &&
                       (!code.trim() ||
                         code.trim() === DEFAULT_TEMPLATE_CODE.trim()) &&
@@ -2468,11 +2543,9 @@ export function PlaybookEditorPage() {
                   title: t(
                     key === "sop"
                       ? "playbooks.step.sop"
-                      : key === "schema"
-                        ? "playbooks.step.schema"
-                        : key === "tests"
-                          ? "playbooks.step.tests"
-                          : "playbooks.step.code",
+                      : key === "spec"
+                        ? "playbooks.step.spec"
+                        : "playbooks.step.code",
                   ),
                   className:
                     idx < reachedStep ? "pc-step-tail-done" : undefined,
@@ -2998,38 +3071,69 @@ export function PlaybookEditorPage() {
             </div>
           </div>
         ) : step === 1 ? (
-          /* Block 2: Step 1 (Schema + AI Assistant 2-pane layout) */
+          /* Block 2: Step 1 (Spec: Schema + Connectors + Test Suite + shared AI Assistant) */
           <div
             style={{
               display: "flex",
-              alignItems: "stretch",
+              alignItems: "flex-start",
               gap: aiSidebarOpen ? 16 : 0,
             }}
           >
             <div style={{ flex: 1, minWidth: 0 }}>
-              <SchemaPanelCard
-                inputSchemaText={inputSchemaText}
-                outputSchemaText={outputSchemaText}
-                canWrite={canWrite}
-                aiExtracting={aiExtractSchemasMutation.isPending}
-                aiSidebarOpen={aiSidebarOpen}
-                onOpenAiSidebar={() => updateAiSidebarOpen(true)}
-                onChangeInputSchemaText={(next) => {
-                  setInputSchemaText(next);
-                  invalidateDownstreamFrom(1);
-                }}
-                onChangeOutputSchemaText={(next) => {
-                  setOutputSchemaText(next);
-                  invalidateDownstreamFrom(1);
-                }}
-                onAiExtract={() => {
-                  if (!sop.trim()) {
-                    message.warning(t("playbooks.sop.requiredForGenerate"));
-                    return;
-                  }
-                  aiExtractSchemasMutation.mutate("both");
-                }}
-              />
+              <Space direction="vertical" size={16} style={{ width: "100%" }}>
+                <SchemaPanelCard
+                  inputSchemaText={inputSchemaText}
+                  outputSchemaText={outputSchemaText}
+                  canWrite={canWrite}
+                  aiExtracting={aiExtractSchemasMutation.isPending}
+                  aiSidebarOpen={aiSidebarOpen}
+                  onOpenAiSidebar={() => updateAiSidebarOpen(true)}
+                  onChangeInputSchemaText={(next) => {
+                    setInputSchemaText(next);
+                    invalidateDownstreamFrom(1);
+                  }}
+                  onChangeOutputSchemaText={(next) => {
+                    setOutputSchemaText(next);
+                    invalidateDownstreamFrom(1);
+                  }}
+                  onAiExtract={() => {
+                    if (!sop.trim()) {
+                      message.warning(t("playbooks.sop.requiredForGenerate"));
+                      return;
+                    }
+                    aiExtractSchemasMutation.mutate("both");
+                  }}
+                />
+                <ConnectorBindingsCard
+                  playbookId={fn.id}
+                  bindings={connectorBindings}
+                  canWrite={canWrite}
+                  onChangeBindings={(next) => {
+                    setConnectorBindings(next);
+                    invalidateDownstreamFrom(1);
+                  }}
+                />
+                <TestSuiteCard
+                  testCases={testCases}
+                  inputSchemaText={inputSchemaText}
+                  outputSchemaText={outputSchemaText}
+                  canWrite={canWrite}
+                  aiGenerating={aiTestsMutation.isPending}
+                  aiSidebarOpen={aiSidebarOpen}
+                  onOpenAiSidebar={() => updateAiSidebarOpen(true)}
+                  onChangeTestCases={(next) => {
+                    setTestCases(next);
+                    invalidateDownstreamFrom(1);
+                  }}
+                  onAiGenerate={() => {
+                    if (!sop.trim()) {
+                      message.warning(t("playbooks.sop.requiredForGenerate"));
+                      return;
+                    }
+                    aiTestsMutation.mutate();
+                  }}
+                />
+              </Space>
             </div>
             {aiSidebarOpen && (
               <div
@@ -3053,8 +3157,9 @@ export function PlaybookEditorPage() {
                   pendingInsert={null}
                   width={aiSidebarWidth}
                   model={aiChatModel}
-                  welcomeText="我是参数定义助手，可以帮你解释字段含义、检查校验规则，或按需求增删修改输入输出 Schema。"
+                  welcomeText="我是规格定义助手，可以帮你从流程说明中梳理参数定义、核对依赖连接器与测试用例。"
                   quickActions={[
+                    "根据流程说明匹配并添加需要的连接器",
                     "检查当前参数定义是否覆盖了流程说明里的所有字段",
                     "为关键字符串和数组补充更严谨的校验约束",
                   ]}
@@ -3077,85 +3182,8 @@ export function PlaybookEditorPage() {
               </div>
             )}
           </div>
-        ) : step === 2 ? (
-          /* Block 2: Step 2 (Test Suite + AI Assistant 2-pane layout) */
-          <div
-            style={{
-              display: "flex",
-              alignItems: "stretch",
-              gap: aiSidebarOpen ? 16 : 0,
-            }}
-          >
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <TestSuiteCard
-                testCases={testCases}
-                inputSchemaText={inputSchemaText}
-                outputSchemaText={outputSchemaText}
-                canWrite={canWrite}
-                aiGenerating={aiTestsMutation.isPending}
-                aiSidebarOpen={aiSidebarOpen}
-                onOpenAiSidebar={() => updateAiSidebarOpen(true)}
-                onChangeTestCases={(next) => {
-                  setTestCases(next);
-                  invalidateDownstreamFrom(2);
-                }}
-                onAiGenerate={() => {
-                  if (!sop.trim()) {
-                    message.warning(t("playbooks.sop.requiredForGenerate"));
-                    return;
-                  }
-                  aiTestsMutation.mutate();
-                }}
-              />
-            </div>
-            {aiSidebarOpen && (
-              <div
-                style={{
-                  width: aiSidebarWidth,
-                  flexShrink: 0,
-                  height: "calc(100vh - 96px)",
-                  minHeight: 520,
-                  position: "sticky",
-                  top: 72,
-                }}
-              >
-                <SopAiSidebar
-                  messages={testsAiMessages}
-                  loading={testsChatMutation.isPending}
-                  canWrite={canWrite}
-                  isRefining
-                  hasPendingDiff={false}
-                  pendingHunkCount={0}
-                  references={[]}
-                  pendingInsert={null}
-                  width={aiSidebarWidth}
-                  model={aiChatModel}
-                  welcomeText="我是测试用例助手，可以帮你分析测试覆盖度、补充边界与异常用例，或直接调整现有用例的输入与预期输出。"
-                  quickActions={[
-                    "分析当前测试用例的覆盖盲区并给出建议",
-                    "再补充 2 条边界或异常场景测试用例",
-                  ]}
-                  streamingStatus={testsStreamingStatus}
-                  onStop={() => testsStreamAbortRef.current?.abort()}
-                  onModelChange={handleAiChatModelChange}
-                  onFocusReference={() => {}}
-                  onRemoveReference={() => {}}
-                  onSend={handleSendTestsAiPrompt}
-                  onClearChat={() => {
-                    setTestsAiMessages([]);
-                    if (id) {
-                      void clearPlaybookAiMessages(id, "tests").catch(() => {
-                        // Non-blocking cleanup failure
-                      });
-                    }
-                  }}
-                  onClose={() => updateAiSidebarOpen(false)}
-                />
-              </div>
-            )}
-          </div>
         ) : (
-          /* Block 2: Step 3 (Code + AI Assistant 2-pane workbench) */
+          /* Block 2: Step 2 (Code + AI Assistant 2-pane workbench) */
           <div
             ref={codeWorkspaceRef}
             style={{

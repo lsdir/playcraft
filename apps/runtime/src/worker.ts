@@ -1,3 +1,4 @@
+import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 import { format } from "node:util";
 import type {
@@ -7,6 +8,7 @@ import type {
 } from "@pc/shared";
 
 const RESULT_PREFIX = "__PC_RUNTIME_RESULT__:";
+const RPC_PREFIX = "__PC_RUNTIME_RPC__:";
 const MAX_LOGS = 200;
 
 interface WorkerPayload {
@@ -17,16 +19,16 @@ interface WorkerPayload {
   env: Record<string, string>;
 }
 
-function readStdin(): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = [];
-    process.stdin.on("data", (chunk) => chunks.push(Buffer.from(chunk)));
-    process.stdin.on("end", () =>
-      resolve(Buffer.concat(chunks).toString("utf8")),
-    );
-    process.stdin.on("error", reject);
-  });
+interface ParentMessage {
+  type: "init" | "connector_result";
+  payload?: WorkerPayload;
+  id?: string;
+  ok?: boolean;
+  body?: unknown;
+  error?: string;
 }
+
+const rawStdoutWrite = process.stdout.write.bind(process.stdout);
 
 function emitResult(payload: {
   ok: boolean;
@@ -34,11 +36,39 @@ function emitResult(payload: {
   logs: PlaybookExecutionLog[];
   error?: { code: string; message: string; stack?: string };
 }): void {
-  process.stdout.write(`\n${RESULT_PREFIX}${JSON.stringify(payload)}\n`);
+  rawStdoutWrite(`\n${RESULT_PREFIX}${JSON.stringify(payload)}\n`);
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function blockDirectNetworkApis(): void {
+  const blocked = (name: string) => () => {
+    throw new Error(
+      `Direct network access via ${name} is disabled; use ctx.connector(alias).call(params)`,
+    );
+  };
+  for (const name of ["fetch", "WebSocket", "XMLHttpRequest", "EventSource"]) {
+    try {
+      Object.defineProperty(globalThis, name, {
+        value: blocked(name),
+        writable: false,
+        configurable: false,
+      });
+    } catch {
+      // Ignore if global is non-configurable or absent in this Node build
+    }
+  }
+  try {
+    Object.defineProperty(process, "getBuiltinModule", {
+      value: blocked("process.getBuiltinModule"),
+      writable: false,
+      configurable: false,
+    });
+  } catch {
+    // Ignore if unavailable
+  }
 }
 
 async function main(): Promise<void> {
@@ -63,10 +93,80 @@ async function main(): Promise<void> {
   console.warn = (...args: unknown[]) => pushLog("warn", format(...args));
   console.error = (...args: unknown[]) => pushLog("error", format(...args));
 
+  const rl = createInterface({
+    input: process.stdin,
+    crlfDelay: Number.POSITIVE_INFINITY,
+  });
+  const pendingRpc = new Map<
+    string,
+    { resolve: (val: unknown) => void; reject: (err: Error) => void }
+  >();
+  let rpcSeq = 0;
+
+  let resolveInit!: (payload: WorkerPayload) => void;
+  let rejectInit!: (err: Error) => void;
+  const initPromise = new Promise<WorkerPayload>((resolve, reject) => {
+    resolveInit = resolve;
+    rejectInit = reject;
+  });
+
+  rl.on("line", (line) => {
+    const trimmed = line.trim();
+    if (!trimmed) return;
+    let msg: ParentMessage;
+    try {
+      msg = JSON.parse(trimmed) as ParentMessage;
+    } catch (err) {
+      rejectInit(
+        err instanceof Error ? err : new Error("Invalid worker message"),
+      );
+      return;
+    }
+    if (msg.type === "init" && msg.payload) {
+      resolveInit(msg.payload);
+      return;
+    }
+    if (msg.type === "connector_result" && msg.id) {
+      const pending = pendingRpc.get(msg.id);
+      if (!pending) return;
+      pendingRpc.delete(msg.id);
+      if (msg.ok) {
+        pending.resolve(msg.body);
+      } else {
+        pending.reject(new Error(msg.error ?? "Connector call failed"));
+      }
+    }
+  });
+
+  rl.on("close", () => {
+    for (const pending of pendingRpc.values()) {
+      pending.reject(new Error("Runtime RPC channel closed"));
+    }
+    pendingRpc.clear();
+  });
+
+  const callConnector = (
+    alias: string,
+    params: Record<string, unknown> = {},
+  ): Promise<unknown> => {
+    const normalizedAlias = String(alias ?? "").trim();
+    if (!normalizedAlias) {
+      return Promise.reject(new Error("Connector alias must not be empty"));
+    }
+    const id = `rpc-${++rpcSeq}`;
+    return new Promise((resolve, reject) => {
+      pendingRpc.set(id, { resolve, reject });
+      rawStdoutWrite(
+        `\n${RPC_PREFIX}${JSON.stringify({ id, alias: normalizedAlias, params })}\n`,
+      );
+    });
+  };
+
   let payload: WorkerPayload;
   try {
-    payload = JSON.parse(await readStdin()) as WorkerPayload;
+    payload = await initPromise;
   } catch (err) {
+    rl.close();
     emitResult({
       ok: false,
       output: null,
@@ -80,6 +180,9 @@ async function main(): Promise<void> {
     return;
   }
 
+  // Defense in depth: disable direct network APIs before loading user code
+  blockDirectNetworkApis();
+
   let mod: Record<string, unknown>;
   try {
     mod = (await import(pathToFileURL(payload.modulePath).href)) as Record<
@@ -87,6 +190,7 @@ async function main(): Promise<void> {
       unknown
     >;
   } catch (err) {
+    rl.close();
     const e = err instanceof Error ? err : new Error(String(err));
     emitResult({
       ok: false,
@@ -104,6 +208,7 @@ async function main(): Promise<void> {
 
   const executeFn = mod.execute;
   if (typeof executeFn !== "function") {
+    rl.close();
     emitResult({
       ok: false,
       output: null,
@@ -123,6 +228,9 @@ async function main(): Promise<void> {
     env: Object.freeze({ ...payload.env }),
     signal: new AbortController().signal,
     log: pushLog,
+    connector: (alias: string) => ({
+      call: (params?: Record<string, unknown>) => callConnector(alias, params),
+    }),
   };
 
   try {
@@ -160,6 +268,8 @@ async function main(): Promise<void> {
       },
     });
     process.exitCode = 1;
+  } finally {
+    rl.close();
   }
 }
 

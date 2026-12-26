@@ -14,7 +14,7 @@ import {
   theme,
 } from "antd";
 import type { ColumnsType } from "antd/es/table";
-import { useEffect, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { useI18n } from "../preferences/I18nContext.tsx";
 import { useThemeMode } from "../preferences/ThemeContext.tsx";
 import {
@@ -82,7 +82,7 @@ const SCHEMA_TABLE_CSS = `
 }
 `;
 
-function ensureSchemaTableStyle(): void {
+export function ensureSchemaTableStyle(): void {
   if (typeof document === "undefined") return;
   let style = document.querySelector<HTMLStyleElement>(
     "style[data-pc-schema-table]",
@@ -107,7 +107,7 @@ function parseSchemaSafe(raw: string): Record<string, unknown> | null {
   }
 }
 
-function SchemaViewIcon({ mode }: { mode: "visual" | "json" }) {
+export function SchemaViewIcon({ mode }: { mode: "visual" | "json" }) {
   if (mode === "visual") {
     return (
       <svg
@@ -258,7 +258,7 @@ function getMaxVisibleDepth(
   return max;
 }
 
-interface SchemaSectionProps {
+export interface SchemaSectionProps {
   title: string;
   schemaText: string;
   viewMode: "visual" | "json";
@@ -266,9 +266,11 @@ interface SchemaSectionProps {
   monacoTheme: string;
   onChangeSchemaText: (nextText: string) => void;
   onSwitchToJson: () => void;
+  headerExtra?: ReactNode;
+  children?: ReactNode;
 }
 
-function SchemaSection({
+export function SchemaSection({
   title,
   schemaText,
   viewMode,
@@ -276,6 +278,8 @@ function SchemaSection({
   monacoTheme,
   onChangeSchemaText,
   onSwitchToJson,
+  headerExtra,
+  children,
 }: SchemaSectionProps) {
   const { t } = useI18n();
   const { token } = theme.useToken();
@@ -605,6 +609,7 @@ function SchemaSection({
               {title}
             </Text>
           ),
+          extra: headerExtra,
           styles: {
             header: { padding: "10px 16px" },
             body: {
@@ -612,14 +617,20 @@ function SchemaSection({
               background: token.colorBgContainer,
             },
           },
-          children: sectionContent,
+          children: children ?? sectionContent,
         },
       ]}
     />
   );
 }
 
-function SchemaIcon({ size = 14, color }: { size?: number; color?: string }) {
+export function SchemaIcon({
+  size = 14,
+  color,
+}: {
+  size?: number;
+  color?: string;
+}) {
   return (
     <svg
       width={size}

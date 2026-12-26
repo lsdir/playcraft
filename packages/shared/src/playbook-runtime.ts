@@ -1,3 +1,9 @@
+import type {
+  ConnectorConfig,
+  ConnectorSchemas,
+  ConnectorType,
+} from "./connector.js";
+
 export const PLAYBOOK_RUNTIME_MODES = [
   "subprocess",
   "http",
@@ -30,6 +36,17 @@ export interface PlaybookExecutionError {
   readonly stack?: string;
 }
 
+export interface ResolvedPlaybookConnector {
+  readonly alias: string;
+  readonly type: ConnectorType;
+  readonly config: ConnectorConfig;
+  readonly schemas?: ConnectorSchemas;
+}
+
+export interface PlaybookConnectorHandle {
+  call(params?: Record<string, unknown>): Promise<unknown>;
+}
+
 /**
  * Standard execution request passed from the control plane (`apps/api`)
  * to any runtime backend (`subprocess`, `docker`, `k8s`, etc.).
@@ -43,6 +60,8 @@ export interface PlaybookExecutionRequest {
   readonly memoryLimitMb?: number;
   /** Explicit non-secret env vars allowed inside the execution context. */
   readonly env?: Readonly<Record<string, string>>;
+  /** Resolved connector snapshots authorized and bound to this playbook version. */
+  readonly resolvedConnectors?: readonly ResolvedPlaybookConnector[];
 }
 
 /**
@@ -80,4 +99,5 @@ export interface PlaybookExecutionContext {
   readonly env: Readonly<Record<string, string>>;
   readonly signal: AbortSignal;
   log(level: PlaybookLogLevel, message: string, data?: unknown): void;
+  connector(alias: string): PlaybookConnectorHandle;
 }
