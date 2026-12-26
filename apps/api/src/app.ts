@@ -2,6 +2,7 @@ import cookie from "@fastify/cookie";
 import multipart from "@fastify/multipart";
 import type { HealthResponse } from "@pc/shared";
 import Fastify, { type FastifyInstance } from "fastify";
+import type { AgentBuildService } from "./agent-build/service.ts";
 import { createAuthGuards } from "./auth/guards.ts";
 import type { LoginRateLimiter } from "./auth/rate-limit.ts";
 import type { AuthService } from "./auth/service.ts";
@@ -11,6 +12,7 @@ import type { ModelService } from "./model/service.ts";
 import { registerOperationLogHooks } from "./operation-log/plugin.ts";
 import type { OperationLogRepository } from "./operation-log/repository.ts";
 import type { PlaybookService } from "./playbook/service.ts";
+import { registerAgentBuildRoutes } from "./routes/agent-build.ts";
 import { registerAuthRoutes } from "./routes/auth.ts";
 import { registerConnectorRoutes } from "./routes/connectors.ts";
 import { registerJobRoutes } from "./routes/jobs.ts";
@@ -31,6 +33,7 @@ export interface BuildAppOptions {
   readonly modelService?: ModelService;
   readonly playbookService?: PlaybookService;
   readonly connectorService?: ConnectorService;
+  readonly agentBuildService?: AgentBuildService;
   readonly isProduction?: boolean;
   readonly logger?: boolean;
 }
@@ -103,12 +106,20 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     if (options.playbookService) {
       registerPlaybookRoutes(app, {
         playbookService: options.playbookService,
+        agentBuildService: options.agentBuildService,
         guards,
       });
     }
     if (options.connectorService) {
       registerConnectorRoutes(app, {
         connectorService: options.connectorService,
+        agentBuildService: options.agentBuildService,
+        guards,
+      });
+    }
+    if (options.agentBuildService) {
+      registerAgentBuildRoutes(app, {
+        agentBuildService: options.agentBuildService,
         guards,
       });
     }

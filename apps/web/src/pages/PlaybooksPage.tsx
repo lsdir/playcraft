@@ -1,12 +1,14 @@
 import {
   AppstoreOutlined,
   FilterOutlined,
+  LoadingOutlined,
   MoreOutlined,
   PlusOutlined,
   SearchOutlined,
 } from "@ant-design/icons";
 import { PageContainer } from "@ant-design/pro-components";
 import {
+  type AgentBuildJobDetail,
   PLAYBOOK_STATUSES,
   type PlaybookItem,
   type PlaybookStatus,
@@ -18,10 +20,8 @@ import {
   Card,
   Dropdown,
   Empty,
-  Form,
   Input,
   type MenuProps,
-  Modal,
   Pagination,
   Popover,
   Space,
@@ -41,9 +41,11 @@ import {
 } from "../api/playbooks.ts";
 import { useAuth } from "../auth/AuthContext.tsx";
 import {
-  PlaybookIconAvatar,
-  PlaybookIconPicker,
-} from "../components/PlaybookIconPicker.tsx";
+  type AgentBuildBaseFormValues,
+  AgentBuildModal,
+} from "../components/AgentBuildModal.tsx";
+import { AgentBuildProgressDrawer } from "../components/AgentBuildProgressDrawer.tsx";
+import { PlaybookIconAvatar } from "../components/PlaybookIconPicker.tsx";
 import { useI18n } from "../preferences/I18nContext.tsx";
 import type { MessageKey } from "../preferences/messages.ts";
 import {
@@ -79,13 +81,6 @@ const STATUS_TAG_COLOR: Record<PlaybookStatus, string> = {
   published: "success",
   disabled: "error",
 };
-
-interface CreatePlaybookFormValues {
-  code: string;
-  name: string;
-  description?: string;
-  iconUrl?: string | null;
-}
 
 export function GridColumnsIcon({ cols }: { readonly cols: number }) {
   const width = 22;
@@ -129,12 +124,18 @@ export function PlaybooksPage() {
   const activeTenantCode = user?.currentTenant?.code ?? "";
 
   const [createOpen, setCreateOpen] = useState(false);
+  const [retryJob, setRetryJob] = useState<AgentBuildJobDetail | null>(null);
+  const [buildDrawer, setBuildDrawer] = useState<{
+    jobId: string;
+    name: string;
+    code: string;
+    description: string;
+  } | null>(null);
   const [hoveredCardId, setHoveredCardId] = useState<string | null>(null);
   const [columns, setColumns] = useState<number>(loadStoredColumns);
   const [layoutPopoverOpen, setLayoutPopoverOpen] = useState(false);
   const [filterOpen, setFilterOpen] = useState(false);
   const [hoveredColumn, setHoveredColumn] = useState<number | null>(null);
-  const [createForm] = Form.useForm<CreatePlaybookFormValues>();
 
   const handleColumnsChange = (nextColumns: number) => {
     setColumns(nextColumns);
@@ -183,6 +184,16 @@ export function PlaybooksPage() {
   const listQuery = useQuery({
     queryKey: ["playbooks-list", urlQuery],
     queryFn: () => fetchPlaybooks(urlQuery),
+    refetchInterval: (query) => {
+      const items = query.state.data?.items ?? [];
+      return items.some(
+        (item) =>
+          item.latestBuildJob?.status === "queued" ||
+          item.latestBuildJob?.status === "running",
+      )
+        ? 2500
+        : false;
+    },
   });
 
   const invalidateList = () => {
@@ -194,7 +205,6 @@ export function PlaybooksPage() {
     onSuccess(created) {
       message.success(t("playbooks.msg.createSuccess"));
       setCreateOpen(false);
-      createForm.resetFields();
       invalidateList();
       navigate(
         withTenantQuery(
@@ -598,7 +608,6 @@ export function PlaybooksPage() {
                 <Card
                   hoverable
                   onClick={() => {
-                    createForm.resetFields();
                     setCreateOpen(true);
                   }}
                   style={{
@@ -628,14 +637,30 @@ export function PlaybooksPage() {
               {items.map((record) => {
                 const menuItems = buildCardMenu(record);
                 const isHovered = hoveredCardId === record.id;
+                const buildJob = record.latestBuildJob;
+                const isBuilding =
+                  buildJob?.status === "queued" ||
+                  buildJob?.status === "running";
+                const isBuildFailed = buildJob?.status === "failed";
                 return (
                   <Card
                     key={record.id}
-                    onClick={() =>
-                      record.publishedVersionId
-                        ? openDetail(record)
-                        : openWorkbench(record)
-                    }
+                    onClick={() => {
+                      if ((isBuilding || isBuildFailed) && buildJob) {
+                        setBuildDrawer({
+                          jobId: buildJob.id,
+                          name: record.name,
+                          code: record.code,
+                          description: record.description,
+                        });
+                        return;
+                      }
+                      if (record.publishedVersionId) {
+                        openDetail(record);
+                      } else {
+                        openWorkbench(record);
+                      }
+                    }}
                     onMouseEnter={() => setHoveredCardId(record.id)}
                     onMouseLeave={() =>
                       setHoveredCardId((prev) =>
@@ -715,12 +740,28 @@ export function PlaybooksPage() {
                         style={{ flexShrink: 0 }}
                         onClick={(e) => e.stopPropagation()}
                       >
-                        <Tag
-                          color={STATUS_TAG_COLOR[record.status]}
-                          style={{ marginInlineEnd: 0 }}
-                        >
-                          {t(`playbooks.status.${record.status}` as MessageKey)}
-                        </Tag>
+                        {isBuilding ? (
+                          <Tag
+                            color="processing"
+                            icon={<LoadingOutlined />}
+                            style={{ marginInlineEnd: 0 }}
+                          >
+                            {t("agentBuild.status.building")}
+                          </Tag>
+                        ) : isBuildFailed ? (
+                          <Tag color="error" style={{ marginInlineEnd: 0 }}>
+                            {t("agentBuild.status.failed")}
+                          </Tag>
+                        ) : (
+                          <Tag
+                            color={STATUS_TAG_COLOR[record.status]}
+                            style={{ marginInlineEnd: 0 }}
+                          >
+                            {t(
+                              `playbooks.status.${record.status}` as MessageKey,
+                            )}
+                          </Tag>
+                        )}
                         {canWrite && (
                           <Dropdown
                             menu={{ items: menuItems }}
@@ -821,68 +862,84 @@ export function PlaybooksPage() {
         )}
       </Card>
 
-      <Modal
-        title={t("playbooks.modal.createTitle")}
+      <AgentBuildModal
         open={createOpen}
-        confirmLoading={createMutation.isPending}
-        onCancel={() => setCreateOpen(false)}
-        onOk={() => createForm.submit()}
-        destroyOnHidden
-      >
-        <Form<CreatePlaybookFormValues>
-          form={createForm}
-          layout="vertical"
-          autoComplete="off"
-          onFinish={(values) => createMutation.mutate(values)}
-        >
-          <Form.Item
-            label={`${t("playbooks.form.icon")} & ${t("playbooks.col.name")}`}
-            required
-            style={{ marginBottom: 16 }}
-          >
-            <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-              <Form.Item name="iconUrl" noStyle>
-                <PlaybookIconPicker size={40} />
-              </Form.Item>
-              <Form.Item
-                name="name"
-                noStyle
-                rules={[
-                  { required: true, message: t("playbooks.form.nameRequired") },
-                ]}
-              >
-                <Input
-                  size="large"
-                  autoComplete="off"
-                  placeholder={t("playbooks.form.namePlaceholder")}
-                  maxLength={128}
-                  style={{ flex: 1 }}
-                />
-              </Form.Item>
-            </div>
-          </Form.Item>
-          <Form.Item
-            label={t("playbooks.col.code")}
-            name="code"
-            rules={[
-              { required: true, message: t("playbooks.form.codeRequired") },
-              {
-                pattern: /^[a-z0-9][a-z0-9-]{1,63}$/,
-                message: t("playbooks.form.codePattern"),
-              },
-            ]}
-          >
-            <Input
-              autoComplete="off"
-              placeholder={t("playbooks.form.codePlaceholder")}
-              maxLength={64}
-            />
-          </Form.Item>
-          <Form.Item label={t("playbooks.col.description")} name="description">
-            <Input.TextArea rows={3} maxLength={500} />
-          </Form.Item>
-        </Form>
-      </Modal>
+        entityType="playbook"
+        title={t("playbooks.modal.createTitle")}
+        nameLabel={t("playbooks.col.name")}
+        namePlaceholder={t("playbooks.form.namePlaceholder")}
+        codeLabel={t("playbooks.col.code")}
+        codePlaceholder={t("playbooks.form.codePlaceholder")}
+        codePattern={/^[a-z0-9][a-z0-9-]{1,63}$/}
+        codePatternMessage={t("playbooks.form.codePattern")}
+        descriptionLabel={t("playbooks.col.description")}
+        descriptionPlaceholder={t("agentBuild.modal.playbookDescPlaceholder")}
+        blankSubmitting={createMutation.isPending}
+        retryJob={retryJob}
+        onCancel={() => {
+          setCreateOpen(false);
+          setRetryJob(null);
+        }}
+        onBlankCreate={async (values: AgentBuildBaseFormValues) => {
+          await createMutation.mutateAsync({
+            code: values.code,
+            name: values.name,
+            description: values.description,
+            iconUrl: values.iconUrl ?? null,
+          });
+        }}
+        onBuildStarted={() => {
+          setCreateOpen(false);
+          setRetryJob(null);
+          invalidateList();
+        }}
+      />
+
+      <AgentBuildProgressDrawer
+        open={Boolean(buildDrawer)}
+        jobId={buildDrawer?.jobId ?? null}
+        entityName={buildDrawer?.name}
+        initialInput={
+          buildDrawer
+            ? {
+                name: buildDrawer.name,
+                code: buildDrawer.code,
+                description: buildDrawer.description,
+              }
+            : null
+        }
+        canWrite={canWrite}
+        onClose={() => setBuildDrawer(null)}
+        onRetry={(job) => {
+          setBuildDrawer(null);
+          setRetryJob(job);
+          setCreateOpen(true);
+        }}
+        onJobUpdated={(job) => {
+          if (
+            job.status === "succeeded" ||
+            job.status === "failed" ||
+            job.status === "cancelled"
+          ) {
+            invalidateList();
+          }
+        }}
+        onOpenEntity={(entityId) => {
+          const item = (listQuery.data?.items ?? []).find(
+            (x) => x.id === entityId,
+          );
+          if (item?.publishedVersionId) {
+            openDetail(item);
+          } else {
+            navigate(
+              withTenantQuery(
+                `/ai/playbooks/edit?id=${encodeURIComponent(entityId)}&step=sop`,
+                activeTenantCode,
+              ),
+            );
+          }
+        }}
+      />
     </PageContainer>
   );
 }

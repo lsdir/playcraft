@@ -1,4 +1,5 @@
 import type {
+  AgentBuildJobSummary,
   ConnectorDetail as ApiConnectorDetail,
   ConnectorGrantItem as ApiConnectorGrantItem,
   ConnectorItem as ApiConnectorItem,
@@ -83,6 +84,7 @@ export interface ConnectorItem {
   updatedBy: string;
   createdAt: string;
   updatedAt: string;
+  latestBuildJob?: AgentBuildJobSummary | null;
 }
 
 export interface ConnectorDetail extends ConnectorItem {
@@ -263,6 +265,7 @@ function toViewItem(raw: ApiConnectorItem): ConnectorItem {
     updatedBy: raw.updatedBy,
     createdAt: raw.createdAt,
     updatedAt: raw.updatedAt,
+    latestBuildJob: raw.latestBuildJob ?? null,
   };
 }
 

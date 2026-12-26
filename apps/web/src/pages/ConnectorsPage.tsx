@@ -2,20 +2,20 @@ import {
   ApiOutlined,
   AppstoreOutlined,
   FilterOutlined,
+  LoadingOutlined,
   MoreOutlined,
   PlusOutlined,
   SearchOutlined,
 } from "@ant-design/icons";
 import { PageContainer } from "@ant-design/pro-components";
+import type { AgentBuildJobDetail } from "@pc/shared";
 import {
   App as AntdApp,
   Button,
   Card,
   Dropdown,
-  Form,
   Input,
   type MenuProps,
-  Modal,
   Pagination,
   Popover,
   Space,
@@ -37,11 +37,13 @@ import {
   updateMockConnectorGrants,
 } from "../api/connectors.ts";
 import { useAuth } from "../auth/AuthContext.tsx";
-import { ConnectorGrantsDrawer } from "../components/ConnectorDrawers.tsx";
 import {
-  PlaybookIconAvatar,
-  PlaybookIconPicker,
-} from "../components/PlaybookIconPicker.tsx";
+  type AgentBuildBaseFormValues,
+  AgentBuildModal,
+} from "../components/AgentBuildModal.tsx";
+import { AgentBuildProgressDrawer } from "../components/AgentBuildProgressDrawer.tsx";
+import { ConnectorGrantsDrawer } from "../components/ConnectorDrawers.tsx";
+import { PlaybookIconAvatar } from "../components/PlaybookIconPicker.tsx";
 import { useI18n } from "../preferences/I18nContext.tsx";
 import {
   buildCleanSearchParams,
@@ -73,13 +75,6 @@ function loadStoredColumns(): number {
   return DEFAULT_COLUMNS;
 }
 
-interface CreateFormValues {
-  name: string;
-  code: string;
-  description?: string;
-  iconUrl?: string | null;
-}
-
 export function ConnectorsPage() {
   const { t } = useI18n();
   const { user, hasPermission } = useAuth();
@@ -90,7 +85,13 @@ export function ConnectorsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [createOpen, setCreateOpen] = useState(false);
   const [creating, setCreating] = useState(false);
-  const [createForm] = Form.useForm<CreateFormValues>();
+  const [retryJob, setRetryJob] = useState<AgentBuildJobDetail | null>(null);
+  const [buildDrawer, setBuildDrawer] = useState<{
+    jobId: string;
+    name: string;
+    code: string;
+    description: string;
+  } | null>(null);
   const [grantsTarget, setGrantsTarget] = useState<ConnectorDetail | null>(
     null,
   );
@@ -176,9 +177,21 @@ export function ConnectorsPage() {
     void loadCards();
   };
 
+  const hasActiveBuild = cardItems.some(
+    (item) =>
+      item.latestBuildJob?.status === "queued" ||
+      item.latestBuildJob?.status === "running",
+  );
+
+  useEffect(() => {
+    if (!hasActiveBuild) return;
+    const timer = window.setInterval(() => {
+      void loadCards();
+    }, 2500);
+    return () => window.clearInterval(timer);
+  }, [hasActiveBuild, loadCards]);
+
   const openCreateModal = () => {
-    createForm.resetFields();
-    createForm.setFieldsValue({ iconUrl: null });
     setCreateOpen(true);
   };
 
@@ -261,8 +274,7 @@ export function ConnectorsPage() {
     });
   };
 
-  const handleCreate = async () => {
-    const values = await createForm.validateFields();
+  const handleCreate = async (values: AgentBuildBaseFormValues) => {
     setCreating(true);
     try {
       const created = await createMockConnector({
@@ -274,7 +286,6 @@ export function ConnectorsPage() {
       });
       message.success(t("connectors.toast.created"));
       setCreateOpen(false);
-      createForm.resetFields();
       navigate(
         withTenantQuery(
           `/ai/connectors/edit?id=${encodeURIComponent(created.id)}`,
@@ -702,11 +713,26 @@ export function ConnectorsPage() {
 
           {cardItems.map((record) => {
             const isHovered = hoveredCardId === record.id;
+            const buildJob = record.latestBuildJob;
+            const isBuilding =
+              buildJob?.status === "queued" || buildJob?.status === "running";
+            const isBuildFailed = buildJob?.status === "failed";
             return (
               <Card
                 key={record.id}
                 hoverable
-                onClick={() => openConnector(record)}
+                onClick={() => {
+                  if ((isBuilding || isBuildFailed) && buildJob) {
+                    setBuildDrawer({
+                      jobId: buildJob.id,
+                      name: record.name,
+                      code: record.code,
+                      description: record.description,
+                    });
+                    return;
+                  }
+                  openConnector(record);
+                }}
                 onMouseEnter={() => setHoveredCardId(record.id)}
                 onMouseLeave={() => setHoveredCardId(null)}
                 style={{
@@ -766,22 +792,36 @@ export function ConnectorsPage() {
                     onClick={(e) => e.stopPropagation()}
                     style={{ flexShrink: 0 }}
                   >
-                    <Tag
-                      color={
-                        record.status === "draft"
-                          ? "warning"
+                    {isBuilding ? (
+                      <Tag
+                        color="processing"
+                        icon={<LoadingOutlined />}
+                        style={{ marginInlineEnd: 0 }}
+                      >
+                        {t("agentBuild.status.building")}
+                      </Tag>
+                    ) : isBuildFailed ? (
+                      <Tag color="error" style={{ marginInlineEnd: 0 }}>
+                        {t("agentBuild.status.failed")}
+                      </Tag>
+                    ) : (
+                      <Tag
+                        color={
+                          record.status === "draft"
+                            ? "warning"
+                            : record.status === "enabled"
+                              ? "success"
+                              : "error"
+                        }
+                        style={{ marginInlineEnd: 0 }}
+                      >
+                        {record.status === "draft"
+                          ? t("connectors.status.draft")
                           : record.status === "enabled"
-                            ? "success"
-                            : "error"
-                      }
-                      style={{ marginInlineEnd: 0 }}
-                    >
-                      {record.status === "draft"
-                        ? t("connectors.status.draft")
-                        : record.status === "enabled"
-                          ? t("connectors.status.enabled")
-                          : t("connectors.status.disabled")}
-                    </Tag>
+                            ? t("connectors.status.enabled")
+                            : t("connectors.status.disabled")}
+                      </Tag>
+                    )}
                     <Dropdown
                       menu={{ items: buildMoreItems(record) }}
                       trigger={["click"]}
@@ -875,78 +915,76 @@ export function ConnectorsPage() {
         </div>
       </Card>
 
-      <Modal
-        title={t("connectors.create")}
+      <AgentBuildModal
         open={createOpen}
-        confirmLoading={creating}
-        onCancel={() => setCreateOpen(false)}
-        onOk={() => createForm.submit()}
-        okText={t("connectors.createConfirm")}
-        cancelText={t("common.cancel")}
-        destroyOnHidden
-      >
-        <Form<CreateFormValues>
-          form={createForm}
-          layout="vertical"
-          autoComplete="off"
-          style={{ marginTop: 12 }}
-          onFinish={() => void handleCreate()}
-        >
-          <Form.Item
-            label={`${t("playbooks.form.icon")} & ${t("connectors.col.name")}`}
-            required
-            style={{ marginBottom: 16 }}
-          >
-            <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-              <Form.Item name="iconUrl" noStyle>
-                <PlaybookIconPicker size={40} fallbackIcon={<ApiOutlined />} />
-              </Form.Item>
-              <Form.Item
-                name="name"
-                noStyle
-                rules={[
-                  { required: true, message: t("playbooks.form.nameRequired") },
-                ]}
-              >
-                <Input
-                  size="large"
-                  autoComplete="off"
-                  placeholder={t("connectors.placeholder.name")}
-                  maxLength={128}
-                  style={{ flex: 1 }}
-                />
-              </Form.Item>
-            </div>
-          </Form.Item>
-          <Form.Item
-            name="code"
-            label={t("connectors.col.code")}
-            rules={[
-              { required: true, message: t("playbooks.form.codeRequired") },
-              {
-                pattern: /^[a-z0-9][a-z0-9-]{1,63}$/,
-                message: t("connectors.validation.code"),
-              },
-            ]}
-          >
-            <Input
-              autoComplete="off"
-              placeholder={t("connectors.placeholder.code")}
-              maxLength={64}
-            />
-          </Form.Item>
-          <Form.Item
-            name="description"
-            label={t("connectors.field.description")}
-          >
-            <Input.TextArea
-              rows={3}
-              maxLength={500}
-              placeholder={t("connectors.placeholder.description")}
-            />
-          </Form.Item>
-        </Form>
-      </Modal>
+        entityType="connector"
+        title={t("connectors.create")}
+        nameLabel={t("connectors.col.name")}
+        namePlaceholder={t("connectors.placeholder.name")}
+        codeLabel={t("connectors.col.code")}
+        codePlaceholder={t("connectors.placeholder.code")}
+        codePattern={/^[a-z0-9][a-z0-9-]{1,63}$/}
+        codePatternMessage={t("connectors.validation.code")}
+        descriptionLabel={t("connectors.field.description")}
+        descriptionPlaceholder={t("connectors.placeholder.description")}
+        fallbackIcon={<ApiOutlined />}
+        blankSubmitting={creating}
+        retryJob={retryJob}
+        onCancel={() => {
+          setCreateOpen(false);
+          setRetryJob(null);
+        }}
+        onBlankCreate={handleCreate}
+        onBuildStarted={() => {
+          setCreateOpen(false);
+          setRetryJob(null);
+          reloadActiveView();
+        }}
+      />
+
+      <AgentBuildProgressDrawer
+        open={Boolean(buildDrawer)}
+        jobId={buildDrawer?.jobId ?? null}
+        entityName={buildDrawer?.name}
+        initialInput={
+          buildDrawer
+            ? {
+                name: buildDrawer.name,
+                code: buildDrawer.code,
+                description: buildDrawer.description,
+              }
+            : null
+        }
+        canWrite={canWrite}
+        onClose={() => setBuildDrawer(null)}
+        onRetry={(job) => {
+          setBuildDrawer(null);
+          setRetryJob(job);
+          setCreateOpen(true);
+        }}
+        onJobUpdated={(job) => {
+          if (
+            job.status === "succeeded" ||
+            job.status === "failed" ||
+            job.status === "cancelled"
+          ) {
+            reloadActiveView();
+          }
+        }}
+        onOpenEntity={(entityId) => {
+          const item = cardItems.find((x) => x.id === entityId);
+          if (item) {
+            openConnector(item);
+          } else {
+            navigate(
+              withTenantQuery(
+                `/ai/connectors/edit?id=${encodeURIComponent(entityId)}`,
+                activeTenantCode,
+              ),
+            );
+          }
+        }}
+      />
 
       <ConnectorGrantsDrawer
         open={Boolean(grantsTarget)}

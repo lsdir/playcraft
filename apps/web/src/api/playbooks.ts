@@ -1,6 +1,5 @@
 import type {
   AdmissionGateStep,
-  AutopilotStageState,
   CreatePlaybookRequest,
   ListPlaybooksQuery,
   ModelRef,
@@ -8,8 +7,6 @@ import type {
   PlaybookAiMessageItem,
   PlaybookAiMessageMetadata,
   PlaybookAiScope,
-  PlaybookAutopilotRequest,
-  PlaybookAutopilotResult,
   PlaybookDetail,
   PlaybookExecutionResult,
   PlaybookItem,
@@ -755,76 +752,6 @@ export async function runAdmissionGenerationRemote(
     throw new Error("代码生成流意外中断");
   }
   return donePlaybook;
-}
-
-export async function runPlaybookAutopilotRemote(
-  id: string,
-  payload: PlaybookAutopilotRequest,
-  callbacks: {
-    onProgress: (stages: AutopilotStageState[]) => void;
-    onLog?: (line: string) => void;
-    signal?: AbortSignal;
-  },
-): Promise<PlaybookAutopilotResult> {
-  const response = await fetch(
-    `/api/playbooks/${encodeURIComponent(id)}/autopilot`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      credentials: "include",
-      body: JSON.stringify(payload),
-      signal: callbacks.signal,
-    },
-  );
-  if (!response.ok || !response.body) {
-    throw new Error(`全流程自动构建请求失败（HTTP ${response.status}）`);
-  }
-
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-  let doneResult: PlaybookAutopilotResult | null = null;
-
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-
-    const chunks = buffer.split("\n\n");
-    buffer = chunks.pop() ?? "";
-
-    for (const chunk of chunks) {
-      let eventName = "message";
-      let dataLine = "";
-      for (const line of chunk.split("\n")) {
-        if (line.startsWith("event:")) {
-          eventName = line.slice("event:".length).trim();
-        } else if (line.startsWith("data:")) {
-          dataLine += line.slice("data:".length).trim();
-        }
-      }
-      if (!dataLine) continue;
-      const parsed = JSON.parse(dataLine) as Record<string, unknown>;
-      if (eventName === "progress" && Array.isArray(parsed.stages)) {
-        callbacks.onProgress(parsed.stages as AutopilotStageState[]);
-      } else if (eventName === "log" && typeof parsed.line === "string") {
-        callbacks.onLog?.(parsed.line);
-      } else if (eventName === "error") {
-        throw new Error(
-          typeof parsed.message === "string"
-            ? parsed.message
-            : "全流程自动构建失败",
-        );
-      } else if (eventName === "done" && parsed.playbook) {
-        doneResult = parsed as unknown as PlaybookAutopilotResult;
-      }
-    }
-  }
-
-  if (!doneResult) {
-    throw new Error("全流程自动构建流意外中断");
-  }
-  return doneResult;
 }
 
 function formatLogTime(date: Date): string {

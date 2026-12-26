@@ -4,7 +4,6 @@ import {
   type PaginatedResult,
   type PlaybookAiMessageItem,
   type PlaybookAiScope,
-  type PlaybookAutopilotRequest,
   type PlaybookDetail,
   type PlaybookItem,
   type PlaybookTestCase,
@@ -14,6 +13,7 @@ import {
   isSystemAdmin,
 } from "@pc/shared";
 import type { FastifyInstance } from "fastify";
+import type { AgentBuildService } from "../agent-build/service.ts";
 import { type AuthGuards, requireTenantId } from "../auth/guards.ts";
 import { AppError } from "../errors.ts";
 import { extractStreamErrorMessage } from "../playbook/ai-assistant-helpers.ts";
@@ -22,6 +22,7 @@ import { parseStatusFilter } from "../playbook/validation.ts";
 
 export interface PlaybookRoutesOptions {
   readonly playbookService: PlaybookService;
+  readonly agentBuildService?: AgentBuildService;
   readonly guards: AuthGuards;
 }
 
@@ -29,7 +30,7 @@ export function registerPlaybookRoutes(
   app: FastifyInstance,
   options: PlaybookRoutesOptions,
 ): void {
-  const { playbookService, guards } = options;
+  const { playbookService, agentBuildService, guards } = options;
 
   app.get<{
     Querystring: {
@@ -44,12 +45,20 @@ export function registerPlaybookRoutes(
     async (request): Promise<PaginatedResult<PlaybookItem>> => {
       const tenantId = requireTenantId(request);
       const { keyword, status, page, pageSize } = request.query;
-      return playbookService.listPlaybooks(tenantId, {
+      const result = await playbookService.listPlaybooks(tenantId, {
         keyword,
         status: parseStatusFilter(status),
         page: page ? Number(page) : undefined,
         pageSize: pageSize ? Number(pageSize) : undefined,
       });
+      if (!agentBuildService) return result;
+      return {
+        ...result,
+        items: await agentBuildService.attachLatestPlaybookJobs(
+          tenantId,
+          result.items,
+        ),
+      };
     },
   );
 
@@ -810,78 +819,6 @@ export function registerPlaybookRoutes(
         writeEvent("error", { code, message });
       } finally {
         reply.raw.end();
-      }
-    },
-  );
-
-  // Full-pipeline autopilot: SOP check -> Schema -> Tests -> Code -> Sandbox verify with auto-repair
-  app.post<{
-    Params: { id: string };
-    Body: PlaybookAutopilotRequest;
-  }>(
-    "/api/playbooks/:id/autopilot",
-    {
-      preHandler: guards.requirePermission("playbook:write"),
-      config: {
-        audit: {
-          action: "playbook.autopilot",
-          saveRequest: false,
-          saveResponse: false,
-        },
-      },
-    },
-    async (request, reply) => {
-      const tenantId = requireTenantId(request);
-      const username = request.authUser?.username ?? "unknown";
-      const abortController = new AbortController();
-      const onClose = () => {
-        if (!reply.raw.writableEnded) {
-          abortController.abort();
-        }
-      };
-      request.raw.on("close", onClose);
-
-      reply.raw.writeHead(200, {
-        "Content-Type": "text/event-stream; charset=utf-8",
-        "Cache-Control": "no-cache, no-transform",
-        Connection: "keep-alive",
-      });
-
-      const writeEvent = (event: string, data: unknown) => {
-        if (!reply.raw.writableEnded) {
-          reply.raw.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
-        }
-      };
-
-      try {
-        const result = await playbookService.runAutopilot(
-          tenantId,
-          request.params.id,
-          username,
-          { ...(request.body ?? {}), abortSignal: abortController.signal },
-          {
-            onProgress: (stages) => writeEvent("progress", { stages }),
-            onLog: (line) => writeEvent("log", { line }),
-          },
-        );
-        if (!abortController.signal.aborted) {
-          writeEvent("done", result);
-        }
-      } catch (error) {
-        if (!abortController.signal.aborted) {
-          const message =
-            error instanceof AppError
-              ? error.message
-              : extractStreamErrorMessage(error);
-          const code =
-            error instanceof AppError ? error.code : "INTERNAL_ERROR";
-          writeEvent("error", { code, message });
-        }
-      } finally {
-        request.raw.off("close", onClose);
-        if (!reply.raw.writableEnded) {
-          reply.raw.end();
-        }
       }
     },
   );

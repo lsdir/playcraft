@@ -1,4 +1,8 @@
 import type {
+  AgentBuildJobStatus,
+  AgentBuildStage,
+  AgentBuildTargetType,
+  ClarifyRoundRecord,
   ConnectorConfig,
   ConnectorGrantSubjectType,
   ConnectorSchemas,
@@ -611,6 +615,51 @@ export const playbookVersionConnectors = pgTable(
     ),
     index("playbook_version_connectors_connector_version_idx").on(
       table.connectorVersionId,
+    ),
+  ],
+);
+
+export const agentBuildJobs = pgTable(
+  "agent_build_jobs",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    targetType: varchar("target_type", { length: 16 })
+      .$type<AgentBuildTargetType>()
+      .notNull(),
+    targetId: uuid("target_id").notNull(),
+    status: varchar("status", { length: 16 })
+      .$type<AgentBuildJobStatus>()
+      .notNull()
+      .default("queued"),
+    stages: jsonb("stages").$type<AgentBuildStage[]>().notNull().default([]),
+    clarifications: jsonb("clarifications")
+      .$type<ClarifyRoundRecord[]>()
+      .notNull()
+      .default([]),
+    model: jsonb("model").$type<ModelRef | null>(),
+    errorMessage: text("error_message"),
+    createdBy: varchar("created_by", { length: 64 }).notNull().default(""),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+  },
+  (table) => [
+    index("agent_build_jobs_tenant_target_created_idx").on(
+      table.tenantId,
+      table.targetType,
+      table.targetId,
+      table.createdAt,
+    ),
+    index("agent_build_jobs_tenant_status_idx").on(
+      table.tenantId,
+      table.status,
     ),
   ],
 );

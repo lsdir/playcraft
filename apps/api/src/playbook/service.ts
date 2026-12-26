@@ -2,15 +2,12 @@ import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type {
   AdmissionGateStep,
-  AutopilotStageState,
   CreatePlaybookRequest,
   ListPlaybooksQuery,
   ModelRef,
   PaginatedResult,
   PlaybookAiMessageItem,
   PlaybookAiScope,
-  PlaybookAutopilotRequest,
-  PlaybookAutopilotResult,
   PlaybookConnectorBinding,
   PlaybookDetail,
   PlaybookDraft,
@@ -33,10 +30,6 @@ import type {
   PlaybookAiStreamCallbacks,
   PlaybookAiStreamResult,
 } from "./ai-assistant.ts";
-import {
-  type AutopilotCallbacks,
-  executePlaybookAutopilot,
-} from "./autopilot.ts";
 import type {
   PlaybookAiMessageRecord,
   PlaybookRecord,
@@ -1238,82 +1231,6 @@ export class PlaybookService {
 
     const versions = await this.#repo.listVersions(tenantId, id);
     return toPlaybookDetail(updated, versions);
-  }
-
-  async runAutopilot(
-    tenantId: string,
-    id: string,
-    actorUsername: string,
-    payload: PlaybookAutopilotRequest & { abortSignal?: AbortSignal },
-    callbacks: AutopilotCallbacks,
-  ): Promise<PlaybookAutopilotResult> {
-    const ai = this.#requireAiAssistant();
-    const current = await this.#repo.findById(tenantId, id);
-    if (!current) {
-      throw new AppError(404, "PLAYBOOK_NOT_FOUND", "剧本不存在");
-    }
-    const active = await this.#repo.findActiveVersion(tenantId, id);
-    const base = resolveEditableDraft(current, active);
-
-    const result = await executePlaybookAutopilot(
-      {
-        tenantId,
-        sop: payload.sop ?? base.sop,
-        inputSchema: payload.inputSchema ?? base.schemas.input,
-        outputSchema: payload.outputSchema ?? base.schemas.output,
-        testCases: payload.testCases ?? base.testCases,
-        sourceCode: base.sourceCode,
-        model: payload.model,
-        defaultModel: base.generateModel,
-        preserveExistingSchema: payload.preserveExistingSchema,
-        preserveExistingTests: payload.preserveExistingTests,
-        maxRepairAttempts: payload.maxRepairAttempts,
-        abortSignal: payload.abortSignal,
-        ai,
-        runner: this.#runner,
-      },
-      callbacks,
-    );
-
-    const updated = await this.#repo.updateDraft(tenantId, id, {
-      draft: {
-        sop: result.sop,
-        schemas: {
-          input: result.inputSchema,
-          output: result.outputSchema,
-        },
-        testCases: result.testCases,
-        sourceCode: result.sourceCode,
-        generateModel:
-          result.model.providerId && result.model.modelId
-            ? result.model
-            : base.generateModel,
-        executeModel: base.executeModel,
-      },
-      updatedBy: actorUsername,
-    });
-    if (!updated) {
-      throw new AppError(404, "PLAYBOOK_NOT_FOUND", "剧本不存在");
-    }
-
-    if (result.summary.trim()) {
-      await this.#repo.appendAiMessage({
-        tenantId,
-        playbookId: id,
-        scope: "code",
-        role: "assistant",
-        content: result.summary,
-        createdBy: actorUsername,
-      });
-    }
-
-    const versions = await this.#repo.listVersions(tenantId, id);
-    return {
-      playbook: toPlaybookDetail(updated, versions),
-      stages: result.stages,
-      passed: result.passed,
-      summary: result.summary,
-    };
   }
 
   async rollbackVersion(

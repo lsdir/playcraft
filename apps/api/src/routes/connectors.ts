@@ -6,6 +6,7 @@ import {
   isSystemAdmin,
 } from "@pc/shared";
 import type { FastifyInstance } from "fastify";
+import type { AgentBuildService } from "../agent-build/service.ts";
 import { type AuthGuards, requireTenantId } from "../auth/guards.ts";
 import type { ConnectorService } from "../connector/service.ts";
 import {
@@ -15,6 +16,7 @@ import {
 
 export interface ConnectorRoutesOptions {
   readonly connectorService: ConnectorService;
+  readonly agentBuildService?: AgentBuildService;
   readonly guards: AuthGuards;
 }
 
@@ -22,7 +24,7 @@ export function registerConnectorRoutes(
   app: FastifyInstance,
   options: ConnectorRoutesOptions,
 ): void {
-  const { connectorService, guards } = options;
+  const { connectorService, agentBuildService, guards } = options;
 
   app.get<{
     Querystring: {
@@ -56,7 +58,7 @@ export function registerConnectorRoutes(
         !canReadAll &&
         (usableOnly === "true" || !hasReadOnly);
 
-      return connectorService.listConnectors(tenantId, {
+      const result = await connectorService.listConnectors(tenantId, {
         keyword,
         type: parseConnectorTypeFilter(type),
         status: parseConnectorStatusFilter(status),
@@ -71,6 +73,14 @@ export function registerConnectorRoutes(
             }
           : {}),
       });
+      if (!agentBuildService) return result;
+      return {
+        ...result,
+        items: await agentBuildService.attachLatestConnectorJobs(
+          tenantId,
+          result.items,
+        ),
+      };
     },
   );
 
