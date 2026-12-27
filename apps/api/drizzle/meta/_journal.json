@@ -99,6 +99,13 @@
       "when": 1766246400000,
       "tag": "0013_playbook_invocations_trace",
       "breakpoints": false
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1766260800000,
+      "tag": "0014_playbook_version_dependencies",
+      "breakpoints": false
     }
   ]
 }

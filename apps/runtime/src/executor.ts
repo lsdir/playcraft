@@ -3,13 +3,15 @@ import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { hostname, networkInterfaces, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type {
-  PlaybookExecutionErrorCode,
-  PlaybookExecutionLog,
-  PlaybookExecutionRequest,
-  PlaybookExecutionResult,
-  PlaybookExecutorInfo,
-  ResolvedPlaybookConnector,
+import {
+  MAX_PLAYBOOK_CALLS,
+  type PlaybookExecutionErrorCode,
+  type PlaybookExecutionLog,
+  type PlaybookExecutionRequest,
+  type PlaybookExecutionResult,
+  type PlaybookExecutorInfo,
+  type ResolvedPlaybookConnector,
+  type ResolvedPlaybookDependency,
 } from "@pc/shared";
 import { executeHttpConnector } from "./connector-executor.ts";
 
@@ -152,11 +154,16 @@ export async function executePlaybookIsolated(
       let timedOut = false;
       let aborted = false;
       let connectorCallCount = 0;
+      let playbookCallCount = 0;
       const connectorLogs: PlaybookExecutionLog[] = [];
 
       const connectorMap = new Map<string, ResolvedPlaybookConnector>();
       for (const c of request.resolvedConnectors ?? []) {
         connectorMap.set(c.alias, c);
+      }
+      const playbookMap = new Map<string, ResolvedPlaybookDependency>();
+      for (const p of request.resolvedPlaybooks ?? []) {
+        playbookMap.set(p.alias, p);
       }
 
       const child = spawn(
@@ -203,23 +210,118 @@ export async function executePlaybookIsolated(
       };
       abortSignal?.addEventListener("abort", onAbort, { once: true });
 
-      const sendRpcResponse = (payload: {
-        id: string;
-        ok: boolean;
-        body?: unknown;
-        error?: string;
-      }) => {
+      const sendRpcResponse = (
+        payload: {
+          id: string;
+          ok: boolean;
+          body?: unknown;
+          error?: string;
+        },
+        type: "connector_result" | "playbook_result" = "connector_result",
+      ) => {
         if (finished || child.stdin.destroyed || !child.stdin.writable) return;
-        child.stdin.write(
-          `${JSON.stringify({ type: "connector_result", ...payload })}\n`,
-        );
+        child.stdin.write(`${JSON.stringify({ type, ...payload })}\n`);
+      };
+
+      const handlePlaybookRpc = async (
+        id: string,
+        alias: string,
+        input: Record<string, unknown>,
+      ) => {
+        const replyPlaybook = (payload: {
+          ok: boolean;
+          body?: unknown;
+          error?: string;
+        }) => sendRpcResponse({ id, ...payload }, "playbook_result");
+
+        playbookCallCount += 1;
+        if (playbookCallCount > MAX_PLAYBOOK_CALLS) {
+          replyPlaybook({
+            ok: false,
+            error: `Exceeded max playbook calls per invocation (${MAX_PLAYBOOK_CALLS})`,
+          });
+          return;
+        }
+        if (!playbookMap.has(alias)) {
+          replyPlaybook({
+            ok: false,
+            error: `Playbook "${alias}" is not bound to this playbook`,
+          });
+          return;
+        }
+        if (!request.callbackUrl || !request.callbackToken) {
+          replyPlaybook({
+            ok: false,
+            error: "Playbook callback channel is not configured",
+          });
+          return;
+        }
+
+        const callStartedAt = Date.now();
+        try {
+          const parsedCallbackUrl = new URL(request.callbackUrl);
+          if (
+            parsedCallbackUrl.protocol !== "http:" &&
+            parsedCallbackUrl.protocol !== "https:"
+          ) {
+            replyPlaybook({
+              ok: false,
+              error: "Invalid callbackUrl protocol",
+            });
+            return;
+          }
+          const response = await fetch(parsedCallbackUrl.toString(), {
+            method: "POST",
+            redirect: "error",
+            headers: {
+              "content-type": "application/json",
+              authorization: `Bearer ${request.callbackToken}`,
+            },
+            body: JSON.stringify({ alias, input }),
+            signal: abortSignal,
+          });
+          const resJson = (await response.json()) as Partial<
+            PlaybookExecutionResult & {
+              error?: { code?: string; message?: string };
+            }
+          >;
+          const callDuration = Date.now() - callStartedAt;
+          if (!response.ok || !resJson.ok) {
+            const errCode = resJson.error?.code ?? `HTTP_${response.status}`;
+            const errMsg = resJson.error?.message ?? "子剧本调用失败";
+            connectorLogs.push({
+              timestamp: new Date().toISOString(),
+              level: "error",
+              message: `调用子剧本 ${alias} 失败：${errCode}（${callDuration}ms）`,
+            });
+            replyPlaybook({ ok: false, error: `${errCode}: ${errMsg}` });
+            return;
+          }
+          connectorLogs.push({
+            timestamp: new Date().toISOString(),
+            level: "info",
+            message: `调用子剧本 ${alias} 成功（${callDuration}ms）`,
+          });
+          replyPlaybook({ ok: true, body: resJson.output ?? {} });
+        } catch (err) {
+          const callDuration = Date.now() - callStartedAt;
+          const errMsg = err instanceof Error ? err.message : String(err);
+          connectorLogs.push({
+            timestamp: new Date().toISOString(),
+            level: "error",
+            message: `调用子剧本 ${alias} 失败：${errMsg}（${callDuration}ms）`,
+          });
+          replyPlaybook({ ok: false, error: errMsg });
+        }
       };
 
       const handleRpcLine = async (jsonText: string) => {
         let req: {
+          kind?: "connector" | "playbook";
           id?: string;
           alias?: string;
           params?: Record<string, unknown>;
+          input?: Record<string, unknown>;
         };
         try {
           req = JSON.parse(jsonText) as typeof req;
@@ -227,6 +329,17 @@ export async function executePlaybookIsolated(
           return;
         }
         if (!req.id || !req.alias) return;
+
+        if (req.kind === "playbook") {
+          const safeInput =
+            req.input &&
+            typeof req.input === "object" &&
+            !Array.isArray(req.input)
+              ? req.input
+              : {};
+          await handlePlaybookRpc(req.id, req.alias, safeInput);
+          return;
+        }
 
         connectorCallCount += 1;
         if (connectorCallCount > MAX_CONNECTOR_CALLS) {

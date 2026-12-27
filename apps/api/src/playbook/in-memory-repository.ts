@@ -116,6 +116,33 @@ export class InMemoryPlaybookRepository implements PlaybookRepository {
     return structuredClone(row);
   }
 
+  async listBindingMetaByVersionIds(
+    tenantId: string,
+    versionIds: readonly string[],
+  ) {
+    const out: Array<{
+      playbookVersionId: string;
+      playbookId: string;
+      playbookCode: string;
+      playbookName: string;
+      playbookVersion: number;
+    }> = [];
+    for (const versionId of versionIds) {
+      const ver = this.#versions.get(versionId);
+      if (!ver || ver.tenantId !== tenantId) continue;
+      const pb = this.#playbooks.get(ver.playbookId);
+      if (!pb || pb.tenantId !== tenantId) continue;
+      out.push({
+        playbookVersionId: ver.id,
+        playbookId: pb.id,
+        playbookCode: pb.code,
+        playbookName: pb.name,
+        playbookVersion: ver.version,
+      });
+    }
+    return out;
+  }
+
   async create(input: CreatePlaybookRecordInput): Promise<PlaybookRecord> {
     const now = new Date();
     const record: PlaybookRecord = {
@@ -200,6 +227,12 @@ export class InMemoryPlaybookRepository implements PlaybookRepository {
           sourceCode: active?.sourceCode ?? "",
           generateModel: active?.generateModel ?? null,
           executeModel: active?.executeModel ?? null,
+          connectors: active?.dependencies?.connectors
+            ? structuredClone(active.dependencies.connectors)
+            : [],
+          playbooks: active?.dependencies?.playbooks
+            ? structuredClone(active.dependencies.playbooks)
+            : [],
         };
 
     const version: PlaybookVersionRecord = {
@@ -211,6 +244,18 @@ export class InMemoryPlaybookRepository implements PlaybookRepository {
       schemas: snapshot.schemas,
       testCases: snapshot.testCases,
       sourceCode: snapshot.sourceCode,
+      dependencies: {
+        connectors: (snapshot.connectors ?? []).map((b) => ({
+          alias: b.alias,
+          connectorId: b.connectorId,
+          connectorVersionId: b.connectorVersionId,
+        })),
+        playbooks: (snapshot.playbooks ?? []).map((b) => ({
+          alias: b.alias,
+          playbookId: b.playbookId,
+          playbookVersionId: b.playbookVersionId,
+        })),
+      },
       generateModel: snapshot.generateModel,
       executeModel: snapshot.executeModel,
       changelog: input.changelog.trim() || `发布 v${nextVersion}`,
@@ -289,6 +334,12 @@ export class InMemoryPlaybookRepository implements PlaybookRepository {
             sourceCode: target.sourceCode,
             generateModel: target.generateModel,
             executeModel: target.executeModel,
+            connectors: target.dependencies?.connectors
+              ? structuredClone(target.dependencies.connectors)
+              : [],
+            playbooks: target.dependencies?.playbooks
+              ? structuredClone(target.dependencies.playbooks)
+              : [],
           };
 
     const updated: PlaybookRecord = {

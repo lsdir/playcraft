@@ -15,6 +15,7 @@ import type {
   HttpConnectorConfig,
   ModelRef,
   PlaybookConnectorBinding,
+  PlaybookDependencyBinding,
   PlaybookDetail,
   PlaybookItem,
 } from "@pc/shared";
@@ -214,6 +215,54 @@ export class AgentBuildService {
     });
   }
 
+  #buildSearchPlaybooksTool(tenantId: string) {
+    return tool({
+      description:
+        "按关键词检索当前租户下已发布的剧本目录，返回剧本编码、名称、描述、激活版本及输入/输出参数定义，用于判断能否通过 ctx.playbook(alias).call(input) 复用已有剧本。",
+      inputSchema: z.object({
+        keyword: z
+          .string()
+          .optional()
+          .describe("搜索关键词；留空返回可用已发布剧本列表"),
+      }),
+      execute: async ({ keyword }) => {
+        const res = await this.#playbookService.listPlaybooks(tenantId, {
+          keyword: keyword?.trim() || undefined,
+          status: "published",
+          page: 1,
+          pageSize: 15,
+        });
+        const items = await Promise.all(
+          res.items
+            .filter(
+              (item) =>
+                item.publishedVersionId && item.publishedVersionNumber !== null,
+            )
+            .map(async (item) => {
+              const detail = await this.#playbookService.getPlaybookDetail(
+                tenantId,
+                item.id,
+              );
+              const activeVer = detail.versions.find(
+                (v) => v.id === item.publishedVersionId,
+              );
+              return {
+                playbookId: item.id,
+                playbookCode: item.code,
+                playbookName: item.name,
+                description: item.description,
+                playbookVersionId: item.publishedVersionId,
+                playbookVersion: item.publishedVersionNumber,
+                inputSchema: activeVer?.inputSchema ?? null,
+                outputSchema: activeVer?.outputSchema ?? null,
+              };
+            }),
+        );
+        return { total: items.length, playbooks: items };
+      },
+    });
+  }
+
   async #clarify(
     tenantId: string,
     targetType: AgentBuildTargetType,
@@ -243,7 +292,7 @@ export class AgentBuildService {
 ${domainFocus}
 ${
   targetType === "playbook"
-    ? "你可以按需调用 search_connectors 工具查询当前租户是否已有可用的连接器，避免询问多余的问题（比如已经存在健康检查连接器时，直接基于它判断是否足够）。"
+    ? "你可以按需调用 search_connectors 查询当前租户是否已有可用的连接器，以及调用 search_playbooks 查询是否已有可复用的已发布子剧本，避免询问多余的问题。"
     : ""
 }
 
@@ -286,6 +335,7 @@ ${formatClarificationsText(history)}`;
                   tenantId,
                   connectorAccessFilter,
                 ),
+                search_playbooks: this.#buildSearchPlaybooksTool(tenantId),
               },
               stopWhen: stepCountIs(5),
             }
@@ -683,22 +733,27 @@ ${formatClarificationsText(history)}`;
         job.tenantId,
         meta.connectorAccessFilter,
       );
+      const searchPlaybooksTool = this.#buildSearchPlaybooksTool(job.tenantId);
       const sopGen = await generateText({
         model: languageModel,
         abortSignal: signal,
         system: `你是 Playcraft 的剧本流程说明（SOP）编写专家。
 核心原则：
 1. 先查后写，优先复用：
-   - 剧本运行在受控沙箱中（入口为 \`export async function execute(input, ctx)\`），不能自由发起网络请求，也不能在运行时动态搜索连接器目录。
+   - 剧本运行在受控沙箱中（入口为 \`export async function execute(input, ctx)\`），不能自由发起网络请求，也不能在运行时动态搜索连接器或剧本目录。
    - 若需求可能涉及外部系统、接口或健康检查，必须先调用 \`search_connectors\` 查询已启用的连接器。
-   - 若已有连接器能直接满足需求，SOP 的输入与输出应直接对齐该连接器的输入与输出，明确写明调用哪个连接器编码（\`ctx.connector("<编码>").call(params)\`），不要重复造轮子。
+   - 若需求可能复用平台已有能力，必须先调用 \`search_playbooks\` 查询已发布的子剧本。
+   - 若已有连接器或子剧本能直接满足需求，SOP 的输入与输出应直接对齐它，明确写明调用方式（\`ctx.connector("<编码>").call(params)\` 或 \`ctx.playbook("<编码>").call(input)\`），不要重复造轮子。
 2. 最小够用与边界三分法：
    - 不要写平台已兜底的内容：超时控制、网络重试、耗时统计（duration_ms）、时间戳（timestamp）、敏感信息脱敏（redacted）、连接器查找与权限校验。
    - 不要编造用户未要求的包装字段或架构：如 candidates、metadata、message、排序规则或虚构的 \`ctx.redact\` 等 API。
    - 只保留真正影响业务输出口径的边界与异常处理（判别标准：去掉它，平台兜不了底且会改变业务返回结果 → 用一两句话写清；否则不写）。
 3. 篇幅服从复杂度：简单需求用简短直白的几句话说清即可，不要强行凑章节。输出简洁、可执行的 Markdown。`,
         prompt: `请根据以下信息编写剧本流程说明：\n\n${brief}`,
-        tools: { search_connectors: searchConnectorsTool },
+        tools: {
+          search_connectors: searchConnectorsTool,
+          search_playbooks: searchPlaybooksTool,
+        },
         stopWhen: stepCountIs(5),
       });
       const sop = sopGen.text.trim();
@@ -721,7 +776,47 @@ ${formatClarificationsText(history)}`;
       addEvent("spec", "info", "开始提取参数定义、依赖连接器与测试用例");
       await flush("running");
       let draftConnectors: PlaybookConnectorBinding[] = [];
+      let draftPlaybooks: PlaybookDependencyBinding[] = [];
       const connectorSchemasNote: string[] = [];
+      const playbookSchemasNote: string[] = [];
+      const setPlaybooksTool = tool({
+        description:
+          "设置当前剧本草稿依赖的子剧本列表（整组替换，发布时才会正式锁版）。alias 通常使用子剧本 code。",
+        inputSchema: z.object({
+          playbooks: z.array(
+            z.object({
+              alias: z.string().min(1),
+              playbookId: z.string().min(1),
+              playbookCode: z.string().min(1),
+              playbookName: z.string().min(1),
+              playbookVersionId: z.string().min(1),
+              playbookVersion: z.number().int().positive(),
+            }),
+          ),
+        }),
+        execute: async ({ playbooks }) => {
+          const valid: PlaybookDependencyBinding[] = [];
+          const notes: string[] = [];
+          for (const binding of playbooks) {
+            const detail = await this.#playbookService.getPlaybookDetail(
+              job.tenantId,
+              binding.playbookId,
+            );
+            const ver = detail.versions.find(
+              (v) => v.id === binding.playbookVersionId,
+            );
+            if (!ver || detail.status !== "published") continue;
+            valid.push(binding);
+            notes.push(
+              `- child playbook alias="${binding.alias}" (${binding.playbookName}) input=${JSON.stringify(ver.inputSchema)} output=${JSON.stringify(ver.outputSchema)}`,
+            );
+          }
+          draftPlaybooks = valid;
+          playbookSchemasNote.length = 0;
+          playbookSchemasNote.push(...notes);
+          return { updated: true, count: draftPlaybooks.length };
+        },
+      });
       const setConnectorsTool = tool({
         description:
           "设置当前剧本草稿依赖的连接器列表（整组替换，发布时才会正式锁版）。alias 通常使用连接器 code。",
@@ -766,11 +861,13 @@ ${formatClarificationsText(history)}`;
         model: languageModel,
         abortSignal: signal,
         system:
-          "请检查以下剧本流程说明是否需要调用外部连接器。如果需要，先调用 search_connectors 查找真实存在的已启用连接器，再调用 set_connectors 一次性设置草稿依赖的连接器列表；如果不需要外部连接器，直接回复「无需依赖」。",
+          "请检查以下剧本流程说明是否需要调用外部连接器或已有已发布子剧本。如果需要连接器，先调用 search_connectors 再调用 set_connectors；如果需要子剧本，先调用 search_playbooks 再调用 set_playbooks；如果都不需要，直接回复「无需依赖」。",
         prompt: `剧本名称：${meta.name}\n流程说明：\n${sop}`,
         tools: {
           search_connectors: searchConnectorsTool,
           set_connectors: setConnectorsTool,
+          search_playbooks: searchPlaybooksTool,
+          set_playbooks: setPlaybooksTool,
         },
         stopWhen: stepCountIs(5),
       });
@@ -781,10 +878,21 @@ ${formatClarificationsText(history)}`;
           `已设置依赖连接器：${draftConnectors.map((b) => b.connectorCode).join("、")}`,
         );
       }
+      if (draftPlaybooks.length > 0) {
+        addEvent(
+          "spec",
+          "ok",
+          `已设置子剧本依赖：${draftPlaybooks.map((b) => b.playbookCode).join("、")}`,
+        );
+      }
 
+      const allDependencyNotes = [
+        ...connectorSchemasNote,
+        ...playbookSchemasNote,
+      ];
       const schemaAlignHint =
-        connectorSchemasNote.length > 0
-          ? `若本剧本直接复用以下连接器，请尽量对齐它们的真实输入/输出 Schema，不要凭空添加多余包装字段：\n${connectorSchemasNote.join("\n")}`
+        allDependencyNotes.length > 0
+          ? `若本剧本直接复用以下连接器或子剧本，请尽量对齐它们的真实输入/输出 Schema，不要凭空添加多余包装字段：\n${allDependencyNotes.join("\n")}`
           : undefined;
       const schemaRes = await this.#playbookAi.extractSchemasFromSop(
         job.tenantId,
@@ -831,6 +939,7 @@ ${formatClarificationsText(history)}`;
           draftOutputSchema: schemaRes.outputSchema,
           testCases,
           connectors: draftConnectors,
+          playbooks: draftPlaybooks,
           generateModel: modelRef,
         },
       );
@@ -840,16 +949,33 @@ ${formatClarificationsText(history)}`;
       setStage("code", { status: "running", liveText: "生成中…" });
       addEvent("code", "info", "开始生成执行代码");
       await flush("running");
+      const boundParts: string[] = [];
+      if (draftConnectors.length > 0) {
+        boundParts.push(
+          `已配置的依赖连接器（必须通过 ctx.connector(alias).call(params) 调用）：\n${
+            connectorSchemasNote.length > 0
+              ? connectorSchemasNote.join("\n")
+              : draftConnectors
+                  .map((b) => `- alias="${b.alias}" (${b.connectorName})`)
+                  .join("\n")
+          }`,
+        );
+      }
+      if (draftPlaybooks.length > 0) {
+        boundParts.push(
+          `已配置的子剧本依赖（必须通过 ctx.playbook(alias).call(input) 调用）：\n${
+            playbookSchemasNote.length > 0
+              ? playbookSchemasNote.join("\n")
+              : draftPlaybooks
+                  .map((b) => `- alias="${b.alias}" (${b.playbookName})`)
+                  .join("\n")
+          }`,
+        );
+      }
       const boundSummary =
-        draftConnectors.length > 0
-          ? `已配置的依赖连接器（必须通过 ctx.connector(alias).call(params) 调用）：\n${
-              connectorSchemasNote.length > 0
-                ? connectorSchemasNote.join("\n")
-                : draftConnectors
-                    .map((b) => `- alias="${b.alias}" (${b.connectorName})`)
-                    .join("\n")
-            }`
-          : "当前剧本未依赖任何外部连接器。";
+        boundParts.length > 0
+          ? boundParts.join("\n\n")
+          : "当前剧本未依赖任何外部连接器或子剧本。";
       const codeGen = await generateText({
         model: languageModel,
         system: `你是 Playcraft 的 TypeScript 剧本代码生成专家。

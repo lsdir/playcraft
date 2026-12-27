@@ -70,6 +70,10 @@ export const PLAYBOOK_CONTEXT_CONTRACT = `interface PlaybookContext {
   connector(alias: string): {
     call(params?: Record<string, unknown>): Promise<unknown>;
   };
+  // 调用已绑定已发布子剧本的受控入口（最大调用深度 12 层）
+  playbook(alias: string): {
+    call(input?: Record<string, unknown>): Promise<unknown>;
+  };
 }`;
 
 export async function buildStreamMetadata(

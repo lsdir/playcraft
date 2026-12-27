@@ -16,6 +16,7 @@ import type { PlaybookService } from "./playbook/service.ts";
 import { registerAgentBuildRoutes } from "./routes/agent-build.ts";
 import { registerAuthRoutes } from "./routes/auth.ts";
 import { registerConnectorRoutes } from "./routes/connectors.ts";
+import { registerInternalPlaybookRoutes } from "./routes/internal-playbooks.ts";
 import { registerJobRoutes } from "./routes/jobs.ts";
 import { registerMemberRoutes } from "./routes/members.ts";
 import { registerModelRoutes } from "./routes/models.ts";
@@ -35,6 +36,7 @@ export interface BuildAppOptions {
   readonly modelService?: ModelService;
   readonly playbookService?: PlaybookService;
   readonly playbookExecutionRepository?: PlaybookExecutionRepository;
+  readonly playbookCallbackSecret?: string;
   readonly connectorService?: ConnectorService;
   readonly agentBuildService?: AgentBuildService;
   readonly isProduction?: boolean;
@@ -112,6 +114,12 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
         agentBuildService: options.agentBuildService,
         guards,
       });
+      if (options.playbookCallbackSecret) {
+        registerInternalPlaybookRoutes(app, {
+          playbookService: options.playbookService,
+          callbackSecret: options.playbookCallbackSecret,
+        });
+      }
     }
     if (options.playbookExecutionRepository) {
       registerPlaybookExecutionRoutes(app, {

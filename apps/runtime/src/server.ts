@@ -118,6 +118,24 @@ export function createRuntimeServer(
           ...(Array.isArray(candidate.resolvedConnectors)
             ? { resolvedConnectors: candidate.resolvedConnectors }
             : {}),
+          ...(Array.isArray(candidate.resolvedPlaybooks)
+            ? { resolvedPlaybooks: candidate.resolvedPlaybooks }
+            : {}),
+          ...(typeof candidate.traceId === "string"
+            ? { traceId: candidate.traceId }
+            : {}),
+          ...(typeof candidate.parentExecutionId === "string"
+            ? { parentExecutionId: candidate.parentExecutionId }
+            : {}),
+          ...(typeof candidate.callDepth === "number"
+            ? { callDepth: candidate.callDepth }
+            : {}),
+          ...(typeof candidate.callbackUrl === "string"
+            ? { callbackUrl: candidate.callbackUrl }
+            : {}),
+          ...(typeof candidate.callbackToken === "string"
+            ? { callbackToken: candidate.callbackToken }
+            : {}),
         };
       } catch (err) {
         sendJson(res, 400, {

@@ -1290,7 +1290,17 @@ export function PlaybookDetailPage() {
               })}
             </div>
             {playgroundResult && (
-              <Space size={6}>
+              <Space size={8}>
+                {playgroundResult.traceId && (
+                  <Text
+                    type="secondary"
+                    code
+                    copyable={{ text: playgroundResult.traceId }}
+                    style={{ fontSize: 11.5 }}
+                  >
+                    {t("executions.drawer.traceId")}: {playgroundResult.traceId}
+                  </Text>
+                )}
                 {playgroundResult.ok ? (
                   <CheckCircleFilled
                     style={{ color: token.colorSuccess, fontSize: 13 }}
@@ -1370,34 +1380,65 @@ export function PlaybookDetailPage() {
                     lineHeight: "22px",
                   }}
                 >
-                  {playgroundResult.logs.map((entry, idx) => (
-                    <div
-                      key={`${entry.timestamp}-${idx}`}
-                      style={{
-                        display: "flex",
-                        gap: 12,
-                        color:
-                          entry.level === "error"
-                            ? token.colorError
-                            : entry.level === "success"
-                              ? token.colorSuccess
-                              : token.colorText,
-                      }}
-                    >
-                      <span
+                  {playgroundResult.logs.map((entry, idx) => {
+                    const levelStyle = (
+                      {
+                        error: { color: token.colorError, tag: "error" },
+                        warn: { color: token.colorWarning, tag: "warning" },
+                        success: { color: token.colorSuccess, tag: "success" },
+                        info: { color: token.colorText, tag: "blue" },
+                      } as const
+                    )[entry.level];
+                    return (
+                      <div
+                        key={`${entry.timestamp}-${idx}`}
                         style={{
-                          color: token.colorTextQuaternary,
-                          flexShrink: 0,
-                          fontVariantNumeric: "tabular-nums",
+                          display: "flex",
+                          flexDirection: "column",
+                          gap: 4,
+                          paddingBottom: 6,
+                          color: levelStyle.color,
                         }}
                       >
-                        [{entry.timestamp}]
-                      </span>
-                      <span style={{ wordBreak: "break-word" }}>
-                        {entry.message}
-                      </span>
-                    </div>
-                  ))}
+                        <div style={{ display: "flex", gap: 10 }}>
+                          <span
+                            style={{
+                              color: token.colorTextQuaternary,
+                              flexShrink: 0,
+                              fontVariantNumeric: "tabular-nums",
+                            }}
+                          >
+                            [{entry.timestamp}]
+                          </span>
+                          <Tag
+                            color={levelStyle.tag}
+                            style={{ marginInlineEnd: 0, flexShrink: 0 }}
+                          >
+                            {entry.level.toUpperCase()}
+                          </Tag>
+                          <span style={{ wordBreak: "break-word" }}>
+                            {entry.message}
+                          </span>
+                        </div>
+                        {entry.data !== undefined && entry.data !== null && (
+                          <pre
+                            style={{
+                              margin: 0,
+                              marginLeft: 76,
+                              padding: "6px 8px",
+                              background: token.colorFillQuaternary,
+                              borderRadius: token.borderRadiusSM,
+                              overflowX: "auto",
+                              fontSize: 11,
+                              color: token.colorText,
+                            }}
+                          >
+                            {JSON.stringify(entry.data, null, 2)}
+                          </pre>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               )
             ) : (
