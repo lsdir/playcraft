@@ -3,6 +3,7 @@ import type {
   ConnectorSchemas,
   ConnectorType,
 } from "./connector.js";
+import type { PlaybookExecutorInfo } from "./playbook-execution.js";
 
 export const PLAYBOOK_RUNTIME_MODES = [
   "subprocess",
@@ -53,6 +54,8 @@ export interface PlaybookConnectorHandle {
  */
 export interface PlaybookExecutionRequest {
   readonly invocationId: string;
+  readonly traceId?: string;
+  readonly parentExecutionId?: string;
   readonly tenantId: string;
   readonly sourceCode: string;
   readonly input: Record<string, unknown>;
@@ -69,9 +72,11 @@ export interface PlaybookExecutionRequest {
  */
 export interface PlaybookExecutionResult {
   readonly invocationId: string;
+  readonly traceId?: string;
   readonly ok: boolean;
   readonly output: Record<string, unknown> | null;
   readonly logs: readonly PlaybookExecutionLog[];
+  readonly executor?: PlaybookExecutorInfo;
   readonly durationMs: number;
   readonly error?: PlaybookExecutionError;
 }

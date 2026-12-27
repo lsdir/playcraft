@@ -90,6 +90,7 @@ export function PlaybookDetailPage() {
   }, []);
 
   const canWrite = hasPermission("playbook:write");
+  const canReadExecutions = hasPermission("playbook_execution:read");
   const activeTenantCode = user?.currentTenant?.code ?? "";
   const monacoTheme = getPlaycraftMonacoTheme(mode);
 
@@ -421,6 +422,21 @@ export function PlaybookDetailPage() {
               >
                 {t("playbooks.detail.debug")}
               </Button>
+              {canReadExecutions && (
+                <Button
+                  icon={<HistoryOutlined />}
+                  onClick={() =>
+                    navigate(
+                      withTenantQuery(
+                        `/ai/executions?playbookId=${encodeURIComponent(pb.id)}`,
+                        activeTenantCode,
+                      ),
+                    )
+                  }
+                >
+                  {t("executions.title")}
+                </Button>
+              )}
               {canWrite && pb.status === "published" && (
                 <Button
                   danger

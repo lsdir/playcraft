@@ -318,7 +318,7 @@ export function UsersPage() {
   }
 
   return (
-    <PageContainer title={t("users.title")}>
+    <PageContainer title={false}>
       <ProTable<AdminUserItem>
         rowKey="id"
         actionRef={actionRef}

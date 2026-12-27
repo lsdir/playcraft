@@ -1,0 +1,60 @@
+import type { PageQuery } from "./admin.js";
+import type { PlaybookExecutionLog } from "./playbook-runtime.js";
+
+export const PLAYBOOK_EXECUTION_STATUSES = [
+  "running",
+  "succeeded",
+  "failed",
+] as const;
+export type PlaybookExecutionStatus =
+  (typeof PLAYBOOK_EXECUTION_STATUSES)[number];
+
+export const PLAYBOOK_EXECUTION_SOURCES = [
+  "test_run",
+  "api",
+  "schedule",
+] as const;
+export type PlaybookExecutionSource =
+  (typeof PLAYBOOK_EXECUTION_SOURCES)[number];
+
+export interface PlaybookExecutorInfo {
+  readonly hostname: string;
+  readonly ip?: string;
+}
+
+export interface ListPlaybookExecutionsQuery extends PageQuery {
+  playbookId?: string;
+  versionId?: string;
+  traceId?: string;
+  status?: PlaybookExecutionStatus;
+  source?: PlaybookExecutionSource;
+  keyword?: string;
+  from?: string;
+  to?: string;
+}
+
+export interface PlaybookExecutionItem {
+  id: string;
+  traceId: string;
+  parentExecutionId: string | null;
+  playbookId: string;
+  playbookCode: string;
+  playbookName: string;
+  versionId: string | null;
+  versionNumber: number | null;
+  source: PlaybookExecutionSource;
+  status: PlaybookExecutionStatus;
+  errorCode: string | null;
+  errorMessage: string;
+  executor: PlaybookExecutorInfo | null;
+  durationMs: number | null;
+  createdBy: string;
+  createdAt: string;
+  finishedAt: string | null;
+}
+
+export interface PlaybookExecutionDetail extends PlaybookExecutionItem {
+  input: Record<string, unknown> | null;
+  output: Record<string, unknown> | null;
+  logs: PlaybookExecutionLog[];
+}

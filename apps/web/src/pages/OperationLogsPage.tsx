@@ -263,7 +263,7 @@ export function OperationLogsPage() {
   };
 
   return (
-    <PageContainer title={t("opLogs.title")}>
+    <PageContainer title={false}>
       <ProTable<OperationLogItem>
         rowKey="id"
         actionRef={actionRef}

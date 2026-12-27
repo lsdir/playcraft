@@ -14,6 +14,7 @@ import { PgModelProviderRepository } from "./model/repository.ts";
 import { ModelService } from "./model/service.ts";
 import { PgOperationLogRepository } from "./operation-log/repository.ts";
 import { PlaybookAiAssistant } from "./playbook/ai-assistant.ts";
+import { DrizzlePlaybookExecutionRepository } from "./playbook/execution-repository.ts";
 import { HttpPlaybookRunner } from "./playbook/http-runner.ts";
 import { PgPlaybookRepository } from "./playbook/repository.ts";
 import { PlaybookRunnerRegistry } from "./playbook/runner.ts";
@@ -63,6 +64,7 @@ const operationLogRepository = new PgOperationLogRepository(db);
 const scheduledJobRepository = new PgScheduledJobRepository(db);
 const modelProviderRepository = new PgModelProviderRepository(db);
 const playbookRepository = new PgPlaybookRepository(db);
+const playbookExecutionRepository = new DrizzlePlaybookExecutionRepository(db);
 const objectStorage = new S3ObjectStorage(config.s3);
 
 await bootstrapAuthData(authRepository);
@@ -83,7 +85,7 @@ const schedulerService = new SchedulerService(
   scheduledJobRepository,
   jobScheduler,
 );
-registerBuiltinJobs(schedulerService, authService);
+registerBuiltinJobs(schedulerService, authService, playbookExecutionRepository);
 
 const modelService = new ModelService(
   modelProviderRepository,
@@ -112,6 +114,7 @@ const playbookService = new PlaybookService(
   playbookAiAssistant,
   playbookRunner,
   connectorService,
+  playbookExecutionRepository,
 );
 const agentBuildJobRepository = new DrizzleAgentBuildJobRepository(db);
 const agentBuildService = new AgentBuildService({
@@ -135,6 +138,7 @@ const app = buildApp({
   schedulerService,
   modelService,
   playbookService,
+  playbookExecutionRepository,
   connectorService,
   agentBuildService,
   isProduction: config.isProduction,

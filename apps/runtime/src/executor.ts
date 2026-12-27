@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { hostname, networkInterfaces, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type {
@@ -8,6 +8,7 @@ import type {
   PlaybookExecutionLog,
   PlaybookExecutionRequest,
   PlaybookExecutionResult,
+  PlaybookExecutorInfo,
   ResolvedPlaybookConnector,
 } from "@pc/shared";
 import { executeHttpConnector } from "./connector-executor.ts";
@@ -19,6 +20,62 @@ const DEFAULT_TIMEOUT_MS = 30_000;
 const DEFAULT_MEMORY_MB = 256;
 const MAX_OUTPUT_BYTES = 2 * 1024 * 1024;
 const MAX_LINE_BUFFER_BYTES = 1024 * 1024;
+const MAX_TRACE_SUMMARY_CHARS = 512;
+
+function resolveExecutorInfo(): PlaybookExecutorInfo {
+  const host = hostname();
+  const nets = networkInterfaces();
+  let ip: string | undefined;
+  for (const entries of Object.values(nets)) {
+    if (!entries) continue;
+    for (const entry of entries) {
+      if (entry.family === "IPv4" && !entry.internal) {
+        ip = entry.address;
+        break;
+      }
+    }
+    if (ip) break;
+  }
+  return ip ? { hostname: host, ip } : { hostname: host };
+}
+
+const EXECUTOR_INFO = resolveExecutorInfo();
+
+function summarizeTracePayload(value: unknown, depth = 0): unknown {
+  if (value === undefined || value === null) return value;
+  if (depth >= 6) return "[TRUNCATED]";
+  if (typeof value === "string") {
+    return value.length > MAX_TRACE_SUMMARY_CHARS
+      ? `${value.slice(0, MAX_TRACE_SUMMARY_CHARS)}…`
+      : value;
+  }
+  if (typeof value === "number" || typeof value === "boolean") return value;
+  if (Array.isArray(value)) {
+    const items = value
+      .slice(0, 20)
+      .map((item) => summarizeTracePayload(item, depth + 1));
+    if (value.length > 20) {
+      items.push(`[TRUNCATED ${value.length - 20} ITEMS]`);
+    }
+    return items;
+  }
+  if (typeof value === "object") {
+    const result: Record<string, unknown> = {};
+    let count = 0;
+    for (const [key, entry] of Object.entries(
+      value as Record<string, unknown>,
+    )) {
+      if (count >= 50) {
+        result._truncatedKeys = true;
+        break;
+      }
+      count += 1;
+      result[key] = summarizeTracePayload(entry, depth + 1);
+    }
+    return result;
+  }
+  return String(value).slice(0, MAX_TRACE_SUMMARY_CHARS);
+}
 
 const CURRENT_DIR = dirname(fileURLToPath(import.meta.url));
 const WORKER_ENTRY = join(CURRENT_DIR, "worker.ts");
@@ -72,6 +129,7 @@ export async function executePlaybookIsolated(
       ok: false,
       output: null,
       logs: [],
+      executor: EXECUTOR_INFO,
       durationMs: 0,
       error: { code: "ABORTED", message: "执行已取消" },
     };
@@ -94,6 +152,7 @@ export async function executePlaybookIsolated(
       let timedOut = false;
       let aborted = false;
       let connectorCallCount = 0;
+      const connectorLogs: PlaybookExecutionLog[] = [];
 
       const connectorMap = new Map<string, ResolvedPlaybookConnector>();
       for (const c of request.resolvedConnectors ?? []) {
@@ -189,14 +248,28 @@ export async function executePlaybookIsolated(
           return;
         }
 
+        const safeParams =
+          req.params && typeof req.params === "object" ? req.params : {};
         const execRes = await executeHttpConnector(
           {
             config: bound.config,
-            params:
-              req.params && typeof req.params === "object" ? req.params : {},
+            params: safeParams,
           },
           abortSignal,
         );
+        connectorLogs.push({
+          timestamp: new Date().toISOString(),
+          level: execRes.ok ? "info" : "error",
+          message: execRes.ok
+            ? `调用连接器 ${req.alias} 成功（${String(execRes.status ?? 200)}，${execRes.durationMs}ms）`
+            : `调用连接器 ${req.alias} 失败：${execRes.message ?? `HTTP ${String(execRes.status ?? "ERR")}`}`,
+          data: {
+            params: summarizeTracePayload(safeParams),
+            ...(execRes.ok
+              ? { response: summarizeTracePayload(execRes.body) }
+              : {}),
+          },
+        });
         if (execRes.ok) {
           sendRpcResponse({ id: req.id, ok: true, body: execRes.body });
         } else {
@@ -245,7 +318,8 @@ export async function executePlaybookIsolated(
           invocationId: request.invocationId,
           ok: false,
           output: null,
-          logs: [],
+          logs: connectorLogs,
+          executor: EXECUTOR_INFO,
           durationMs: Math.max(0, Date.now() - started),
           error: {
             code: "RUNNER_UNAVAILABLE",
@@ -262,7 +336,8 @@ export async function executePlaybookIsolated(
             invocationId: request.invocationId,
             ok: false,
             output: null,
-            logs: [],
+            logs: connectorLogs,
+            executor: EXECUTOR_INFO,
             durationMs,
             error: { code: "ABORTED", message: "执行已取消" },
           });
@@ -274,7 +349,8 @@ export async function executePlaybookIsolated(
             invocationId: request.invocationId,
             ok: false,
             output: null,
-            logs: [],
+            logs: connectorLogs,
+            executor: EXECUTOR_INFO,
             durationMs,
             error: {
               code: "TIMEOUT",
@@ -286,11 +362,26 @@ export async function executePlaybookIsolated(
 
         const parsed = parseWorkerResult(stdout);
         if (parsed) {
+          const workerLogs = Array.isArray(parsed.logs)
+            ? parsed.logs.filter(
+                (entry): entry is PlaybookExecutionLog =>
+                  Boolean(entry) &&
+                  typeof entry === "object" &&
+                  typeof entry.timestamp === "string" &&
+                  typeof entry.message === "string" &&
+                  (entry.level === "info" ||
+                    entry.level === "warn" ||
+                    entry.level === "error"),
+              )
+            : [];
           finish({
             invocationId: request.invocationId,
             ok: parsed.ok,
             output: parsed.output,
-            logs: parsed.logs,
+            logs: [...connectorLogs, ...workerLogs].sort((a, b) =>
+              a.timestamp.localeCompare(b.timestamp),
+            ),
+            executor: EXECUTOR_INFO,
             durationMs,
             ...(parsed.error ? { error: parsed.error } : {}),
           });
@@ -304,7 +395,8 @@ export async function executePlaybookIsolated(
           invocationId: request.invocationId,
           ok: false,
           output: null,
-          logs: [],
+          logs: connectorLogs,
+          executor: EXECUTOR_INFO,
           durationMs,
           error: {
             code: isOom ? "OOM" : "RUNTIME_ERROR",

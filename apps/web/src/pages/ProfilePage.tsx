@@ -323,7 +323,7 @@ export function ProfilePage() {
   );
 
   return (
-    <PageContainer title={t("profile.title")}>
+    <PageContainer title={false}>
       <Card>
         <Tabs
           tabPosition="left"

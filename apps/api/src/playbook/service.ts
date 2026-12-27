@@ -13,6 +13,7 @@ import type {
   PlaybookDraft,
   PlaybookExecutionLog,
   PlaybookExecutionResult,
+  PlaybookExecutionSource,
   PlaybookIcon,
   PlaybookItem,
   PlaybookRuntimeHealth,
@@ -25,11 +26,13 @@ import type {
 } from "@pc/shared";
 import type { ConnectorService } from "../connector/service.ts";
 import { AppError } from "../errors.ts";
+import { redactPayload } from "../operation-log/redact.ts";
 import type {
   PlaybookAiAssistant,
   PlaybookAiStreamCallbacks,
   PlaybookAiStreamResult,
 } from "./ai-assistant.ts";
+import type { PlaybookExecutionRepository } from "./execution-repository.ts";
 import type {
   PlaybookAiMessageRecord,
   PlaybookRecord,
@@ -195,17 +198,20 @@ export class PlaybookService {
   readonly #aiAssistant?: PlaybookAiAssistant;
   readonly #runner?: PlaybookRunner;
   readonly #connectorService?: ConnectorService;
+  readonly #executionRepo?: PlaybookExecutionRepository;
 
   constructor(
     repo: PlaybookRepository,
     aiAssistant?: PlaybookAiAssistant,
     runner?: PlaybookRunner,
     connectorService?: ConnectorService,
+    executionRepo?: PlaybookExecutionRepository,
   ) {
     this.#repo = repo;
     this.#aiAssistant = aiAssistant;
     this.#runner = runner;
     this.#connectorService = connectorService;
+    this.#executionRepo = executionRepo;
   }
 
   #requireRunner(): PlaybookRunner {
@@ -1327,6 +1333,10 @@ export class PlaybookService {
       versionId?: string;
       useDraft?: boolean;
       timeoutMs?: number;
+      traceId?: string;
+      parentExecutionId?: string;
+      actorUsername?: string;
+      source?: PlaybookExecutionSource;
     },
   ): Promise<PlaybookExecutionResult> {
     const runner = this.#requireRunner();
@@ -1337,6 +1347,7 @@ export class PlaybookService {
 
     let sourceCode: string;
     let bindings: PlaybookConnectorBinding[] = [];
+    let targetVersionId: string | null = null;
     if (payload.versionId) {
       const version = await this.#repo.findVersionById(
         tenantId,
@@ -1347,6 +1358,7 @@ export class PlaybookService {
         throw new AppError(404, "PLAYBOOK_VERSION_NOT_FOUND", "目标版本不存在");
       }
       sourceCode = version.sourceCode;
+      targetVersionId = version.id;
       if (this.#connectorService) {
         bindings = await this.#connectorService.listPlaybookVersionBindings(
           tenantId,
@@ -1370,6 +1382,7 @@ export class PlaybookService {
       sourceCode = active
         ? active.sourceCode
         : resolveEditableDraft(current, null).sourceCode;
+      targetVersionId = active?.id ?? null;
       if (active && this.#connectorService) {
         bindings = await this.#connectorService.listPlaybookVersionBindings(
           tenantId,
@@ -1390,14 +1403,79 @@ export class PlaybookService {
         ? payload.input
         : {};
 
-    return runner.run({
-      invocationId: randomUUID(),
-      tenantId,
-      sourceCode,
-      input,
-      timeoutMs: payload.timeoutMs ?? 30_000,
-      ...(resolvedConnectors ? { resolvedConnectors } : {}),
-    });
+    const invocationId = randomUUID();
+    const traceId = normalizeTraceId(payload.traceId) ?? randomUUID();
+    const parentExecutionId = payload.parentExecutionId ?? null;
+    const executionRepo =
+      targetVersionId !== null ? this.#executionRepo : undefined;
+
+    if (executionRepo) {
+      await executionRepo.create({
+        id: invocationId,
+        traceId,
+        parentExecutionId,
+        tenantId,
+        playbookId: id,
+        versionId: targetVersionId,
+        source: payload.source ?? "test_run",
+        input: toRedactedRecord(input),
+        createdBy: payload.actorUsername ?? "",
+      });
+    }
+
+    const startedAt = Date.now();
+    let result: PlaybookExecutionResult;
+    try {
+      result = await runner.run({
+        invocationId,
+        traceId,
+        ...(parentExecutionId ? { parentExecutionId } : {}),
+        tenantId,
+        sourceCode,
+        input,
+        timeoutMs: payload.timeoutMs ?? 30_000,
+        ...(resolvedConnectors ? { resolvedConnectors } : {}),
+      });
+    } catch (error) {
+      if (executionRepo) {
+        await executionRepo.finish({
+          id: invocationId,
+          tenantId,
+          status: "failed",
+          errorCode: "RUNNER_ERROR",
+          errorMessage: "执行器调用失败",
+          output: null,
+          logs: [],
+          executor: null,
+          durationMs: Date.now() - startedAt,
+          finishedAt: new Date(),
+        });
+      }
+      throw error;
+    }
+
+    if (executionRepo) {
+      const rawErrorMessage = result.ok ? "" : (result.error?.message ?? "");
+      await executionRepo.finish({
+        id: invocationId,
+        tenantId,
+        status: result.ok ? "succeeded" : "failed",
+        errorCode: result.ok
+          ? null
+          : (result.error?.code ?? "RUNTIME_ERROR").slice(0, 32),
+        errorMessage:
+          rawErrorMessage.length > 2048
+            ? `${rawErrorMessage.slice(0, 2048)}...[TRUNCATED]`
+            : rawErrorMessage,
+        output: result.ok ? toRedactedRecord(result.output) : null,
+        logs: redactExecutionLogs(result.logs),
+        executor: result.executor ?? null,
+        durationMs: result.durationMs ?? Date.now() - startedAt,
+        finishedAt: new Date(),
+      });
+    }
+
+    return { ...result, traceId };
   }
 
   async verifyDraft(
@@ -1529,4 +1607,40 @@ export class PlaybookService {
       logs,
     };
   }
+}
+
+const TRACE_ID_PATTERN = /^[A-Za-z0-9._:-]{1,64}$/;
+
+function normalizeTraceId(raw: string | undefined): string | undefined {
+  const trimmed = raw?.trim();
+  if (!trimmed || !TRACE_ID_PATTERN.test(trimmed)) return undefined;
+  return trimmed;
+}
+
+function toRedactedRecord(value: unknown): Record<string, unknown> | null {
+  const redacted = redactPayload(value);
+  if (
+    redacted !== null &&
+    typeof redacted === "object" &&
+    !Array.isArray(redacted)
+  ) {
+    return redacted as Record<string, unknown>;
+  }
+  return null;
+}
+
+const MAX_PERSISTED_LOGS = 200;
+
+function redactExecutionLogs(
+  logs: readonly PlaybookExecutionLog[],
+): PlaybookExecutionLog[] {
+  return logs.slice(-MAX_PERSISTED_LOGS).map((entry) => ({
+    timestamp: entry.timestamp,
+    level: entry.level,
+    message:
+      entry.message.length > 2048
+        ? `${entry.message.slice(0, 2048)}...[TRUNCATED]`
+        : entry.message,
+    ...(entry.data !== undefined ? { data: redactPayload(entry.data) } : {}),
+  }));
 }

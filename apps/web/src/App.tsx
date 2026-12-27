@@ -17,6 +17,7 @@ import { ModelsPage } from "./pages/ModelsPage.tsx";
 import { OperationLogsPage } from "./pages/OperationLogsPage.tsx";
 import { PlaybookDetailPage } from "./pages/PlaybookDetailPage.tsx";
 import { PlaybookEditorPage } from "./pages/PlaybookEditorPage.tsx";
+import { PlaybookExecutionsPage } from "./pages/PlaybookExecutionsPage.tsx";
 import { PlaybooksPage } from "./pages/PlaybooksPage.tsx";
 import { ProfilePage } from "./pages/ProfilePage.tsx";
 import { RolesPage } from "./pages/RolesPage.tsx";
@@ -75,6 +76,14 @@ export function App() {
           element={
             <RequirePermission permission="playbook:read">
               <PlaybookEditorPage />
+            </RequirePermission>
+          }
+        />
+        <Route
+          path="ai/executions"
+          element={
+            <RequirePermission permission="playbook_execution:read">
+              <PlaybookExecutionsPage />
             </RequirePermission>
           }
         />

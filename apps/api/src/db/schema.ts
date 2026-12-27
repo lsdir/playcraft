@@ -16,6 +16,8 @@ import type {
   OperationLogOutcome,
   PlaybookAiMessageMetadata,
   PlaybookDraft,
+  PlaybookExecutionLog,
+  PlaybookExecutorInfo,
   PlaybookIcon,
   PlaybookSchemas,
   PlaybookStatus,
@@ -385,6 +387,8 @@ export const playbookInvocations = pgTable(
     tenantId: uuid("tenant_id")
       .notNull()
       .references(() => tenants.id, { onDelete: "cascade" }),
+    traceId: varchar("trace_id", { length: 64 }).notNull(),
+    parentExecutionId: uuid("parent_execution_id"),
     playbookId: uuid("playbook_id")
       .notNull()
       .references(() => playbooks.id, { onDelete: "cascade" }),
@@ -392,24 +396,14 @@ export const playbookInvocations = pgTable(
       onDelete: "set null",
     }),
     source: varchar("source", { length: 16 }).notNull().default("test_run"),
-    status: varchar("status", { length: 16 }).notNull().default("pending"),
-    callbackTokenHash: varchar("callback_token_hash", { length: 64 }),
-    input: jsonb("input").$type<Record<string, unknown>>().notNull(),
-    output: jsonb("output").$type<Record<string, unknown> | null>(),
-    logs: jsonb("logs")
-      .$type<
-        Array<{
-          timestamp: string;
-          level: "info" | "success" | "error";
-          message: string;
-        }>
-      >()
-      .notNull()
-      .default([]),
+    status: varchar("status", { length: 16 }).notNull().default("running"),
+    errorCode: varchar("error_code", { length: 32 }),
     errorMessage: text("error_message").notNull().default(""),
+    input: jsonb("input").$type<Record<string, unknown> | null>(),
+    output: jsonb("output").$type<Record<string, unknown> | null>(),
+    logs: jsonb("logs").$type<PlaybookExecutionLog[]>().notNull().default([]),
+    executor: jsonb("executor").$type<PlaybookExecutorInfo | null>(),
     durationMs: integer("duration_ms"),
-    containerId: varchar("container_id", { length: 128 }).notNull().default(""),
-    timeoutAt: timestamp("timeout_at", { withTimezone: true }),
     createdBy: varchar("created_by", { length: 64 }).notNull().default(""),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
@@ -417,14 +411,19 @@ export const playbookInvocations = pgTable(
     finishedAt: timestamp("finished_at", { withTimezone: true }),
   },
   (table) => [
+    index("playbook_invocations_tenant_created_idx").on(
+      table.tenantId,
+      table.createdAt,
+    ),
     index("playbook_invocations_tenant_playbook_created_idx").on(
       table.tenantId,
       table.playbookId,
       table.createdAt,
     ),
-    index("playbook_invocations_status_timeout_idx").on(
-      table.status,
-      table.timeoutAt,
+    index("playbook_invocations_tenant_trace_idx").on(
+      table.tenantId,
+      table.traceId,
+      table.createdAt,
     ),
   ],
 );

@@ -5,6 +5,7 @@ import {
   DownOutlined,
   FileSearchOutlined,
   FunctionOutlined,
+  HistoryOutlined,
   LogoutOutlined,
   SafetyCertificateOutlined,
   ScheduleOutlined,
@@ -122,6 +123,13 @@ export function AdminLayout() {
           hideInMenu: true,
         },
       ],
+    });
+  }
+  if (hasPermission("playbook_execution:read")) {
+    aiChildren.push({
+      path: "/ai/executions",
+      name: t("menu.playbookExecutions"),
+      icon: <HistoryOutlined />,
     });
   }
   if (hasPermission("model:read")) {
