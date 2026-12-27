@@ -270,13 +270,29 @@ export function registerPlaybookRoutes(
         },
       },
     },
-    async (request) => {
+    async (request, reply) => {
       const tenantId = requireTenantId(request);
-      return playbookService.invokePlaybook(
+      const rawTraceHeader = request.headers["x-trace-id"];
+      const incomingTraceId =
+        typeof rawTraceHeader === "string" ? rawTraceHeader : undefined;
+      const result = await playbookService.invokePlaybook(
         tenantId,
         request.params.id,
-        request.body ?? {},
+        {
+          input: request.body?.input,
+          versionId: request.body?.versionId,
+          useDraft: request.body?.useDraft,
+          timeoutMs: request.body?.timeoutMs,
+          traceId: incomingTraceId,
+          parentExecutionId: undefined,
+          actorUsername: request.authUser?.username ?? "",
+          source: "test_run",
+        },
       );
+      if (result.traceId) {
+        reply.header("x-trace-id", result.traceId);
+      }
+      return result;
     },
   );
 

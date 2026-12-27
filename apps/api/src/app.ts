@@ -11,6 +11,7 @@ import { sendErrorHandler } from "./errors.ts";
 import type { ModelService } from "./model/service.ts";
 import { registerOperationLogHooks } from "./operation-log/plugin.ts";
 import type { OperationLogRepository } from "./operation-log/repository.ts";
+import type { PlaybookExecutionRepository } from "./playbook/execution-repository.ts";
 import type { PlaybookService } from "./playbook/service.ts";
 import { registerAgentBuildRoutes } from "./routes/agent-build.ts";
 import { registerAuthRoutes } from "./routes/auth.ts";
@@ -19,6 +20,7 @@ import { registerJobRoutes } from "./routes/jobs.ts";
 import { registerMemberRoutes } from "./routes/members.ts";
 import { registerModelRoutes } from "./routes/models.ts";
 import { registerOperationLogRoutes } from "./routes/operation-logs.ts";
+import { registerPlaybookExecutionRoutes } from "./routes/playbook-executions.ts";
 import { registerPlaybookRoutes } from "./routes/playbooks.ts";
 import { registerRoleRoutes } from "./routes/roles.ts";
 import { registerTenantRoutes } from "./routes/tenants.ts";
@@ -32,6 +34,7 @@ export interface BuildAppOptions {
   readonly schedulerService?: SchedulerService;
   readonly modelService?: ModelService;
   readonly playbookService?: PlaybookService;
+  readonly playbookExecutionRepository?: PlaybookExecutionRepository;
   readonly connectorService?: ConnectorService;
   readonly agentBuildService?: AgentBuildService;
   readonly isProduction?: boolean;
@@ -107,6 +110,12 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       registerPlaybookRoutes(app, {
         playbookService: options.playbookService,
         agentBuildService: options.agentBuildService,
+        guards,
+      });
+    }
+    if (options.playbookExecutionRepository) {
+      registerPlaybookExecutionRoutes(app, {
+        playbookExecutionRepository: options.playbookExecutionRepository,
         guards,
       });
     }

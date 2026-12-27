@@ -10,6 +10,7 @@ export * from "./model.js";
 export * from "./operation-log.js";
 export * from "./permissions.js";
 export * from "./playbook.js";
+export * from "./playbook-execution.js";
 export * from "./playbook-runtime.js";
 export * from "./scheduler.js";
 export * from "./tenant.js";

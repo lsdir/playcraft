@@ -326,7 +326,7 @@ export function MembersPage() {
   }
 
   return (
-    <PageContainer title={t("members.title")}>
+    <PageContainer title={false}>
       <ProTable<TenantMemberItem>
         rowKey="userId"
         actionRef={actionRef}

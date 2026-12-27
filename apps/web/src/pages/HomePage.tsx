@@ -19,6 +19,10 @@ export function HomePage({ scope = "all" }: HomePageProps) {
     return <Navigate to={`/ai/playbooks${suffix}`} replace />;
   }
 
+  if (scope !== "admin" && hasPermission("playbook_execution:read")) {
+    return <Navigate to={`/ai/executions${suffix}`} replace />;
+  }
+
   if (scope !== "admin" && hasPermission("model:read")) {
     return <Navigate to={`/ai/model-providers${suffix}`} replace />;
   }
@@ -50,7 +54,7 @@ export function HomePage({ scope = "all" }: HomePageProps) {
   }
 
   return (
-    <PageContainer title={t("home.title")}>
+    <PageContainer title={false}>
       <Card>
         <Result
           status="info"

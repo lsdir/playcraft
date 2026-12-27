@@ -487,7 +487,7 @@ export function JobsPage() {
   ];
 
   return (
-    <PageContainer title={t("jobs.title")}>
+    <PageContainer title={false}>
       <ProTable<ScheduledJobItem>
         rowKey="id"
         actionRef={actionRef}

@@ -297,7 +297,7 @@ export function RolesPage() {
   }
 
   return (
-    <PageContainer title={t("roles.title")}>
+    <PageContainer title={false}>
       <ProTable<RoleItem>
         rowKey="id"
         actionRef={actionRef}

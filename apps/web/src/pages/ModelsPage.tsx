@@ -987,7 +987,7 @@ export function ModelsPage() {
   ];
 
   return (
-    <PageContainer title={t("models.title")}>
+    <PageContainer title={false}>
       <ProTable<ModelProviderItem>
         rowKey="id"
         actionRef={actionRef}

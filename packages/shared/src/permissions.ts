@@ -89,6 +89,14 @@ export const PERMISSION_CATALOG = [
     description: "创建与编辑剧本草稿、使用 AI 生成代码、发布与回滚版本",
   },
   {
+    code: "playbook_execution:read",
+    scope: "tenant",
+    group: "playbook",
+    groupLabel: "剧本",
+    label: "查看执行记录",
+    description: "查看当前租户的剧本执行实例、输入输出与执行日志",
+  },
+  {
     code: "connector:read",
     scope: "tenant",
     group: "connector",
