@@ -9,8 +9,19 @@ import type {
   PlaybookSchemas,
   PlaybookStatus,
   PlaybookTestCase,
+  PlaybookVersionDependencies,
 } from "@pc/shared";
-import { type SQL, and, count, desc, eq, ilike, or, sql } from "drizzle-orm";
+import {
+  type SQL,
+  and,
+  count,
+  desc,
+  eq,
+  ilike,
+  inArray,
+  or,
+  sql,
+} from "drizzle-orm";
 import type { Database } from "../db/client.ts";
 import { escapeLike } from "../db/query.ts";
 import {
@@ -34,6 +45,7 @@ function decodeVersionRow(
     testCases: row.testCases
       ? (JSON.parse(row.testCases) as PlaybookTestCase[])
       : [],
+    dependencies: row.dependencies ?? { connectors: [], playbooks: [] },
   };
 }
 
@@ -54,6 +66,7 @@ export interface PlaybookVersionRecord {
   schemas: PlaybookSchemas;
   testCases: PlaybookTestCase[];
   sourceCode: string;
+  dependencies: PlaybookVersionDependencies;
   generateModel: ModelRef | null;
   executeModel: ModelRef | null;
   changelog: string;
@@ -165,6 +178,18 @@ export interface PlaybookRepository {
     playbookId: string,
     versionId: string,
   ): Promise<PlaybookVersionRecord | null>;
+  listBindingMetaByVersionIds(
+    tenantId: string,
+    versionIds: readonly string[],
+  ): Promise<
+    Array<{
+      playbookVersionId: string;
+      playbookId: string;
+      playbookCode: string;
+      playbookName: string;
+      playbookVersion: number;
+    }>
+  >;
   create(input: CreatePlaybookRecordInput): Promise<PlaybookRecord>;
   updateDraft(
     tenantId: string,
@@ -364,6 +389,29 @@ export class PgPlaybookRepository implements PlaybookRepository {
     return row ? decodeVersionRow(row) : null;
   }
 
+  async listBindingMetaByVersionIds(
+    tenantId: string,
+    versionIds: readonly string[],
+  ) {
+    if (versionIds.length === 0) return [];
+    return this.#db
+      .select({
+        playbookVersionId: playbookVersions.id,
+        playbookId: playbooks.id,
+        playbookCode: playbooks.code,
+        playbookName: playbooks.name,
+        playbookVersion: playbookVersions.version,
+      })
+      .from(playbookVersions)
+      .innerJoin(playbooks, eq(playbooks.id, playbookVersions.playbookId))
+      .where(
+        and(
+          eq(playbookVersions.tenantId, tenantId),
+          inArray(playbookVersions.id, [...versionIds]),
+        ),
+      );
+  }
+
   async create(input: CreatePlaybookRecordInput): Promise<PlaybookRecord> {
     const [row] = await this.#db
       .insert(playbooks)
@@ -460,6 +508,8 @@ export class PgPlaybookRepository implements PlaybookRepository {
         sourceCode: active?.sourceCode ?? "",
         generateModel: active?.generateModel ?? null,
         executeModel: active?.executeModel ?? null,
+        connectors: active?.dependencies?.connectors ?? [],
+        playbooks: active?.dependencies?.playbooks ?? [],
       };
 
       const [maxRow] = await tx
@@ -482,6 +532,18 @@ export class PgPlaybookRepository implements PlaybookRepository {
           schemas: snapshot.schemas,
           testCases: JSON.stringify(snapshot.testCases),
           sourceCode: snapshot.sourceCode,
+          dependencies: {
+            connectors: (snapshot.connectors ?? []).map((b) => ({
+              alias: b.alias,
+              connectorId: b.connectorId,
+              connectorVersionId: b.connectorVersionId,
+            })),
+            playbooks: (snapshot.playbooks ?? []).map((b) => ({
+              alias: b.alias,
+              playbookId: b.playbookId,
+              playbookVersionId: b.playbookVersionId,
+            })),
+          },
           generateModel: snapshot.generateModel,
           executeModel: snapshot.executeModel,
           changelog,
@@ -608,6 +670,8 @@ export class PgPlaybookRepository implements PlaybookRepository {
               sourceCode: target.sourceCode,
               generateModel: target.generateModel,
               executeModel: target.executeModel,
+              connectors: target.dependencies?.connectors ?? [],
+              playbooks: target.dependencies?.playbooks ?? [],
             };
 
       const [updated] = await tx

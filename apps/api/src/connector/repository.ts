@@ -15,7 +15,7 @@ import {
   connectorGrants,
   connectorVersions,
   connectors,
-  playbookVersionConnectors,
+  playbookVersions,
   roles,
   users,
 } from "../db/schema.ts";
@@ -327,28 +327,55 @@ export class DrizzleConnectorRepository implements ConnectorRepository {
     tenantId: string,
     playbookVersionId: string,
   ) {
-    return this.#db
+    const [versionRow] = await this.#db
+      .select({ dependencies: playbookVersions.dependencies })
+      .from(playbookVersions)
+      .where(
+        and(
+          eq(playbookVersions.tenantId, tenantId),
+          eq(playbookVersions.id, playbookVersionId),
+        ),
+      )
+      .limit(1);
+
+    const rawBindings = versionRow?.dependencies?.connectors ?? [];
+    if (rawBindings.length === 0) return [];
+
+    const versionIds = rawBindings.map((b) => b.connectorVersionId);
+    const metaRows = await this.#db
       .select({
-        alias: playbookVersionConnectors.alias,
-        connectorVersionId: playbookVersionConnectors.connectorVersionId,
+        connectorVersionId: connectorVersions.id,
         connectorId: connectors.id,
         connectorCode: connectors.code,
         connectorName: connectors.name,
         connectorVersion: connectorVersions.version,
         type: connectors.type,
       })
-      .from(playbookVersionConnectors)
-      .innerJoin(
-        connectorVersions,
-        eq(connectorVersions.id, playbookVersionConnectors.connectorVersionId),
-      )
+      .from(connectorVersions)
       .innerJoin(connectors, eq(connectors.id, connectorVersions.connectorId))
       .where(
         and(
-          eq(playbookVersionConnectors.tenantId, tenantId),
-          eq(playbookVersionConnectors.playbookVersionId, playbookVersionId),
+          eq(connectorVersions.tenantId, tenantId),
+          inArray(connectorVersions.id, versionIds),
         ),
       );
+
+    const metaMap = new Map(metaRows.map((m) => [m.connectorVersionId, m]));
+    return rawBindings
+      .map((b) => {
+        const meta = metaMap.get(b.connectorVersionId);
+        if (!meta) return null;
+        return {
+          alias: b.alias,
+          connectorVersionId: b.connectorVersionId,
+          connectorId: meta.connectorId,
+          connectorCode: meta.connectorCode,
+          connectorName: meta.connectorName,
+          connectorVersion: meta.connectorVersion,
+          type: meta.type,
+        };
+      })
+      .filter((item): item is NonNullable<typeof item> => item !== null);
   }
 
   async replacePlaybookVersionBindings(
@@ -357,24 +384,60 @@ export class DrizzleConnectorRepository implements ConnectorRepository {
     bindings: Array<{ alias: string; connectorVersionId: string }>,
   ): Promise<void> {
     await this.#db.transaction(async (tx) => {
-      await tx
-        .delete(playbookVersionConnectors)
+      const [existing] = await tx
+        .select({ dependencies: playbookVersions.dependencies })
+        .from(playbookVersions)
         .where(
           and(
-            eq(playbookVersionConnectors.tenantId, tenantId),
-            eq(playbookVersionConnectors.playbookVersionId, playbookVersionId),
+            eq(playbookVersions.tenantId, tenantId),
+            eq(playbookVersions.id, playbookVersionId),
           ),
-        );
+        )
+        .limit(1);
+      if (!existing) return;
+
+      let connectorIdByVersionId = new Map<string, string>();
       if (bindings.length > 0) {
-        await tx.insert(playbookVersionConnectors).values(
-          bindings.map((b) => ({
-            tenantId,
-            playbookVersionId,
-            connectorVersionId: b.connectorVersionId,
-            alias: b.alias,
-          })),
+        const versionRows = await tx
+          .select({
+            id: connectorVersions.id,
+            connectorId: connectorVersions.connectorId,
+          })
+          .from(connectorVersions)
+          .where(
+            and(
+              eq(connectorVersions.tenantId, tenantId),
+              inArray(
+                connectorVersions.id,
+                bindings.map((b) => b.connectorVersionId),
+              ),
+            ),
+          );
+        connectorIdByVersionId = new Map(
+          versionRows.map((v) => [v.id, v.connectorId]),
         );
       }
+
+      const nextConnectors = bindings.map((b) => ({
+        alias: b.alias,
+        connectorId: connectorIdByVersionId.get(b.connectorVersionId) ?? "",
+        connectorVersionId: b.connectorVersionId,
+      }));
+
+      await tx
+        .update(playbookVersions)
+        .set({
+          dependencies: {
+            connectors: nextConnectors,
+            playbooks: existing.dependencies?.playbooks ?? [],
+          },
+        })
+        .where(
+          and(
+            eq(playbookVersions.tenantId, tenantId),
+            eq(playbookVersions.id, playbookVersionId),
+          ),
+        );
     });
   }
 
@@ -509,17 +572,14 @@ export class DrizzleConnectorRepository implements ConnectorRepository {
     tenantId: string,
     connectorId: string,
   ): Promise<number> {
+    const matchJson = JSON.stringify({ connectors: [{ connectorId }] });
     const [row] = await this.#db
       .select({ total: count() })
-      .from(playbookVersionConnectors)
-      .innerJoin(
-        connectorVersions,
-        eq(connectorVersions.id, playbookVersionConnectors.connectorVersionId),
-      )
+      .from(playbookVersions)
       .where(
         and(
-          eq(playbookVersionConnectors.tenantId, tenantId),
-          eq(connectorVersions.connectorId, connectorId),
+          eq(playbookVersions.tenantId, tenantId),
+          sql`${playbookVersions.dependencies} @> ${matchJson}::jsonb`,
         ),
       );
     return Number(row?.total ?? 0);

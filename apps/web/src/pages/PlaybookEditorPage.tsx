@@ -18,6 +18,7 @@ import Editor, {
 import type {
   AdmissionGateStep,
   ModelRef,
+  PlaybookAiMention,
   PlaybookDetail,
   PlaybookStatus,
   PlaybookTestCase,
@@ -82,13 +83,14 @@ import {
 } from "../components/CodeEditorCard.tsx";
 import { ConnectorBindingsCard } from "../components/ConnectorBindingsCard.tsx";
 import { ModelSelector } from "../components/ModelSelector.tsx";
-import { PlaybookIconPicker } from "../components/PlaybookIconPicker.tsx";
-import { SchemaPanelCard } from "../components/SchemaPanelCard.tsx";
 import {
+  PlaybookAiSidebar,
   type SopAiMessage,
   type SopAiReference,
-  SopAiSidebar,
-} from "../components/SopAiSidebar.tsx";
+} from "../components/PlaybookAiSidebar.tsx";
+import { PlaybookBindingsCard } from "../components/PlaybookBindingsCard.tsx";
+import { PlaybookIconPicker } from "../components/PlaybookIconPicker.tsx";
+import { SchemaPanelCard } from "../components/SchemaPanelCard.tsx";
 import { SopDiffReview } from "../components/SopDiffReview.tsx";
 import { SopMarkdownPreview } from "../components/SopMarkdownPreview.tsx";
 import { SopOutlinePane } from "../components/SopOutlinePane.tsx";
@@ -446,6 +448,9 @@ export function PlaybookEditorPage() {
   const [connectorBindings, setConnectorBindings] = useState<
     NonNullable<PlaybookDetail["connectors"]>
   >([]);
+  const [playbookBindings, setPlaybookBindings] = useState<
+    NonNullable<PlaybookDetail["playbooks"]>
+  >([]);
   const [settingsForm] = Form.useForm<SettingsFormValues>();
   const [versionsOpen, setVersionsOpen] = useState(false);
 
@@ -548,6 +553,7 @@ export function PlaybookEditorPage() {
     setSop(fn.sop || SOP_TEMPLATE);
     setTestCases(fn.testCases);
     setConnectorBindings(fn.connectors ?? []);
+    setPlaybookBindings(fn.playbooks ?? []);
     setCode(fn.draftCode);
     setInputSchemaText(JSON.stringify(fn.draftInputSchema, null, 2));
     setOutputSchemaText(JSON.stringify(fn.draftOutputSchema, null, 2));
@@ -600,10 +606,10 @@ export function PlaybookEditorPage() {
     void Promise.all([
       fetchPlaybookAiMessages(id, "sop").catch(() => []),
       fetchPlaybookAiMessages(id, "schema").catch(() => []),
-      fetchPlaybookAiMessages(id, "tests").catch(() => []),
       fetchPlaybookAiMessages(id, "code").catch(() => []),
-    ]).then(([sopItems, schemaItems, testsItems, codeItems]) => {
+    ]).then(([sopItems, schemaItems, codeItems]) => {
       if (cancelled) return;
+      const testsItems: typeof sopItems = [];
       setAiMessages(
         sopItems.map((m) => ({
           id: m.id,
@@ -649,6 +655,8 @@ export function PlaybookEditorPage() {
     setCode(updated.draftCode);
     setInputSchemaText(JSON.stringify(updated.draftInputSchema, null, 2));
     setOutputSchemaText(JSON.stringify(updated.draftOutputSchema, null, 2));
+    setConnectorBindings(updated.connectors ?? []);
+    setPlaybookBindings(updated.playbooks ?? []);
     setExecuteModel(updated.executeModel ?? undefined);
   };
 
@@ -664,6 +672,16 @@ export function PlaybookEditorPage() {
       return true;
     }
     if (JSON.stringify(testCases) !== JSON.stringify(fn.testCases)) return true;
+    if (
+      JSON.stringify(connectorBindings) !== JSON.stringify(fn.connectors ?? [])
+    ) {
+      return true;
+    }
+    if (
+      JSON.stringify(playbookBindings) !== JSON.stringify(fn.playbooks ?? [])
+    ) {
+      return true;
+    }
     const savedExec = fn.executeModel ?? null;
     const currentExec = executeModel ?? null;
     if (
@@ -680,6 +698,8 @@ export function PlaybookEditorPage() {
     inputSchemaText,
     outputSchemaText,
     testCases,
+    connectorBindings,
+    playbookBindings,
     executeModel,
   ]);
 
@@ -720,6 +740,7 @@ export function PlaybookEditorPage() {
         sop,
         testCases,
         connectors: connectorBindings,
+        playbooks: playbookBindings,
         draftCode: code,
         draftInputSchema: inputSchema,
         draftOutputSchema: outputSchema,
@@ -1001,6 +1022,7 @@ export function PlaybookEditorPage() {
     mutationFn: async (payload: {
       intent: string;
       activeRefs: SopAiReference[];
+      mentions?: PlaybookAiMention[];
     }) => {
       if (!id) throw new Error("Missing playbook id");
       sopStreamAbortRef.current?.abort();
@@ -1021,6 +1043,7 @@ export function PlaybookEditorPage() {
           {
             sop: baseSop,
             instruction: payload.intent,
+            ...(payload.mentions ? { mentions: payload.mentions } : {}),
             model: aiChatModel,
             ...(primaryRef
               ? {
@@ -1115,7 +1138,11 @@ export function PlaybookEditorPage() {
     },
   });
 
-  const handleSendAiPrompt = (prompt: string, usedRefIds: string[]) => {
+  const handleSendAiPrompt = (
+    prompt: string,
+    usedRefIds: string[],
+    mentions?: PlaybookAiMention[],
+  ) => {
     const model = sopEditorRef.current?.getModel();
     const usedSet = new Set(usedRefIds);
     const activeRefs: SopAiReference[] = [];
@@ -1154,11 +1181,15 @@ export function PlaybookEditorPage() {
         content: prompt,
       },
     ]);
-    draftSopMutation.mutate({ intent: cleanPromptForAi, activeRefs });
+    draftSopMutation.mutate({ intent: cleanPromptForAi, activeRefs, mentions });
   };
 
   const schemaChatMutation = useMutation({
-    mutationFn: async (instruction: string) => {
+    mutationFn: async (payload: {
+      instruction: string;
+      mentions?: PlaybookAiMention[];
+    }) => {
+      const { instruction, mentions } = payload;
       if (!id) throw new Error("Missing playbook id");
       schemaStreamAbortRef.current?.abort();
       const controller = new AbortController();
@@ -1175,6 +1206,7 @@ export function PlaybookEditorPage() {
             inputSchema: parseJsonObject(inputSchemaText) ?? {},
             outputSchema: parseJsonObject(outputSchemaText) ?? {},
             instruction,
+            ...(mentions ? { mentions } : {}),
             model: aiChatModel,
           },
           {
@@ -1209,6 +1241,7 @@ export function PlaybookEditorPage() {
                   inputSchema?: Record<string, unknown>;
                   outputSchema?: Record<string, unknown>;
                   connectors?: NonNullable<PlaybookDetail["connectors"]>;
+                  playbooks?: NonNullable<PlaybookDetail["playbooks"]>;
                   testCases?: PlaybookTestCase[];
                 };
                 if (parsed.inputSchema) {
@@ -1223,6 +1256,9 @@ export function PlaybookEditorPage() {
                 }
                 if (parsed.connectors) {
                   setConnectorBindings(parsed.connectors);
+                }
+                if (parsed.playbooks) {
+                  setPlaybookBindings(parsed.playbooks);
                 }
                 if (parsed.testCases) {
                   setTestCases(parsed.testCases);
@@ -1271,12 +1307,16 @@ export function PlaybookEditorPage() {
     },
   });
 
-  const handleSendSchemaAiPrompt = (prompt: string) => {
+  const handleSendSchemaAiPrompt = (
+    prompt: string,
+    _usedRefIds: string[],
+    mentions?: PlaybookAiMention[],
+  ) => {
     setSchemaAiMessages((prev) => [
       ...prev,
       { id: `schema-user-${Date.now()}`, role: "user", content: prompt },
     ]);
-    schemaChatMutation.mutate(prompt);
+    schemaChatMutation.mutate({ instruction: prompt, mentions });
   };
 
   const testsChatMutation = useMutation({
@@ -1487,6 +1527,8 @@ export function PlaybookEditorPage() {
         draftCode: code,
         draftInputSchema: schemas.inputSchema,
         draftOutputSchema: schemas.outputSchema,
+        connectors: connectorBindings,
+        playbooks: playbookBindings,
         executeModel: executeModel ?? null,
       });
       return publishPlaybook(id, { changelog });
@@ -1886,6 +1928,7 @@ export function PlaybookEditorPage() {
     mutationFn: async (payload: {
       intent: string;
       activeRefs: SopAiReference[];
+      mentions?: PlaybookAiMention[];
     }) => {
       if (!id) throw new Error("Missing playbook id");
       codeStreamAbortRef.current?.abort();
@@ -1910,6 +1953,7 @@ export function PlaybookEditorPage() {
             inputSchema: schemas?.inputSchema ?? {},
             outputSchema: schemas?.outputSchema ?? {},
             instruction: payload.intent,
+            ...(payload.mentions ? { mentions: payload.mentions } : {}),
             model: aiChatModel,
             ...(primaryRef
               ? {
@@ -1998,7 +2042,11 @@ export function PlaybookEditorPage() {
     },
   });
 
-  const handleSendCodeAiPrompt = (prompt: string, usedRefIds: string[]) => {
+  const handleSendCodeAiPrompt = (
+    prompt: string,
+    usedRefIds: string[],
+    mentions?: PlaybookAiMention[],
+  ) => {
     const model = codeEditorRef.current?.getModel();
     const activeRefs: SopAiReference[] = [];
     for (const refId of usedRefIds) {
@@ -2034,7 +2082,11 @@ export function PlaybookEditorPage() {
         content: prompt,
       },
     ]);
-    refineCodeMutation.mutate({ intent: cleanPromptForAi, activeRefs });
+    refineCodeMutation.mutate({
+      intent: cleanPromptForAi,
+      activeRefs,
+      mentions,
+    });
   };
 
   const handleAiFixVerification = () => {
@@ -2879,7 +2931,7 @@ export function PlaybookEditorPage() {
                 transition: draggingPane === "ai" ? "none" : PANEL_TRANSITION,
               }}
             >
-              <SopAiSidebar
+              <PlaybookAiSidebar
                 messages={aiMessages}
                 loading={draftSopMutation.isPending}
                 canWrite={canWrite}
@@ -2951,6 +3003,15 @@ export function PlaybookEditorPage() {
                     invalidateDownstreamFrom(1);
                   }}
                 />
+                <PlaybookBindingsCard
+                  playbookId={fn.id}
+                  bindings={playbookBindings}
+                  canWrite={canWrite}
+                  onChangeBindings={(next) => {
+                    setPlaybookBindings(next);
+                    invalidateDownstreamFrom(1);
+                  }}
+                />
                 <TestSuiteCard
                   testCases={testCases}
                   inputSchemaText={inputSchemaText}
@@ -2984,7 +3045,7 @@ export function PlaybookEditorPage() {
                   top: 72,
                 }}
               >
-                <SopAiSidebar
+                <PlaybookAiSidebar
                   messages={schemaAiMessages}
                   loading={schemaChatMutation.isPending}
                   canWrite={canWrite}
@@ -3131,7 +3192,7 @@ export function PlaybookEditorPage() {
                 transition: draggingPane === "ai" ? "none" : PANEL_TRANSITION,
               }}
             >
-              <SopAiSidebar
+              <PlaybookAiSidebar
                 messages={codeAiMessages}
                 loading={refineCodeMutation.isPending}
                 canWrite={canWrite && !generating}

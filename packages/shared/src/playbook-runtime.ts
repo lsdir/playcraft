@@ -22,6 +22,9 @@ export interface PlaybookExecutionLog {
   readonly data?: unknown;
 }
 
+export const MAX_PLAYBOOK_CALL_DEPTH = 12;
+export const MAX_PLAYBOOK_CALLS = 50;
+
 export type PlaybookExecutionErrorCode =
   | "TIMEOUT"
   | "OOM"
@@ -29,7 +32,8 @@ export type PlaybookExecutionErrorCode =
   | "RUNTIME_ERROR"
   | "ABORTED"
   | "RUNNER_UNAVAILABLE"
-  | "INVALID_OUTPUT";
+  | "INVALID_OUTPUT"
+  | "PLAYBOOK_MAX_DEPTH_EXCEEDED";
 
 export interface PlaybookExecutionError {
   readonly code: PlaybookExecutionErrorCode;
@@ -46,6 +50,18 @@ export interface ResolvedPlaybookConnector {
 
 export interface PlaybookConnectorHandle {
   call(params?: Record<string, unknown>): Promise<unknown>;
+}
+
+export interface ResolvedPlaybookDependency {
+  readonly alias: string;
+  readonly playbookId: string;
+  readonly playbookVersionId: string;
+  readonly inputSchema?: Record<string, unknown>;
+  readonly outputSchema?: Record<string, unknown>;
+}
+
+export interface PlaybookCallHandle {
+  call(input?: Record<string, unknown>): Promise<unknown>;
 }
 
 /**
@@ -65,6 +81,14 @@ export interface PlaybookExecutionRequest {
   readonly env?: Readonly<Record<string, string>>;
   /** Resolved connector snapshots authorized and bound to this playbook version. */
   readonly resolvedConnectors?: readonly ResolvedPlaybookConnector[];
+  /** Resolved child playbook dependencies bound to this playbook version. */
+  readonly resolvedPlaybooks?: readonly ResolvedPlaybookDependency[];
+  /** Current nesting depth (0 for top-level invocations). */
+  readonly callDepth?: number;
+  /** Internal control-plane callback URL for child playbook invocations. */
+  readonly callbackUrl?: string;
+  /** Stateless HMAC token authorizing child playbook callbacks for this invocation. */
+  readonly callbackToken?: string;
 }
 
 /**
@@ -105,4 +129,5 @@ export interface PlaybookExecutionContext {
   readonly signal: AbortSignal;
   log(level: PlaybookLogLevel, message: string, data?: unknown): void;
   connector(alias: string): PlaybookConnectorHandle;
+  playbook(alias: string): PlaybookCallHandle;
 }

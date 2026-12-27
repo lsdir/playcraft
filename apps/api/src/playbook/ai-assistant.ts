@@ -406,6 +406,7 @@ export class PlaybookAiAssistant {
       inputSchema: Record<string, unknown>;
       outputSchema: Record<string, unknown>;
       connectors?: readonly import("@pc/shared").PlaybookConnectorBinding[];
+      playbooks?: readonly import("@pc/shared").PlaybookDependencyBinding[];
       testCases?: readonly PlaybookTestCase[];
       availableConnectors?: ReadonlyArray<{
         id: string;
@@ -415,6 +416,16 @@ export class PlaybookAiAssistant {
         activeVersionId: string;
         activeVersion: number;
         type: import("@pc/shared").ConnectorType;
+      }>;
+      availablePlaybooks?: ReadonlyArray<{
+        id: string;
+        code: string;
+        name: string;
+        description: string;
+        activeVersionId: string;
+        activeVersion: number;
+        inputSchema?: Record<string, unknown>;
+        outputSchema?: Record<string, unknown>;
       }>;
       instruction: string;
       history?: readonly PlaybookConversationTurn[];
@@ -439,10 +450,12 @@ export class PlaybookAiAssistant {
     callbacks.onStatus("thinking");
     const startedAt = Date.now();
     const available = input.availableConnectors ?? [];
+    const availablePlaybooks = input.availablePlaybooks ?? [];
     const patchState: {
       inputSchema?: Record<string, unknown>;
       outputSchema?: Record<string, unknown>;
       connectors?: import("@pc/shared").PlaybookConnectorBinding[];
+      playbooks?: import("@pc/shared").PlaybookDependencyBinding[];
       testCases?: PlaybookTestCase[];
       summaries: string[];
     } = { summaries: [] };
@@ -463,6 +476,7 @@ export class PlaybookAiAssistant {
           ...(patchState.connectors
             ? { connectors: patchState.connectors }
             : {}),
+          ...(patchState.playbooks ? { playbooks: patchState.playbooks } : {}),
           ...(patchState.testCases ? { testCases: patchState.testCases } : {}),
         }),
         summary: mergedSummary,
@@ -481,11 +495,23 @@ export class PlaybookAiAssistant {
             .join("\n")
         : "（暂无可用连接器）";
 
-    const systemPrompt = `你是 Playcraft 的「规格定义（Spec）」统一 Agent，同时负责左侧三张卡片：**参数定义（inputSchema / outputSchema）**、**依赖连接器**、**测试用例**。
+    const availablePlaybooksSummary =
+      availablePlaybooks.length > 0
+        ? availablePlaybooks
+            .map(
+              (p) =>
+                `- ${p.name}（code: ${p.code}，v${p.activeVersion}）${p.description ? `：${p.description}` : ""}`,
+            )
+            .join("\n")
+        : "（暂无可用已发布剧本）";
+
+    const systemPrompt = `你是 Playcraft 的「规格定义（Spec）」统一 Agent，同时负责左侧四张卡片：**参数定义（inputSchema / outputSchema）**、**依赖连接器**、**子剧本依赖**、**测试用例**。
 请根据用户意图自主决定调用哪一个或多个工具（只发一次对话，按需协同修改）：
 - 需要查找可用连接器时，调用 \`search_connectors\`。
+- 需要查找可复用的已发布子剧本时，调用 \`search_playbooks\`（会返回其输入/输出 Schema）。
 - 需要新增、删除或修改参数定义时，调用 \`update_schemas\`（根节点 type 必须为 "object"）。
 - 需要添加、移除或调整依赖连接器时，调用 \`set_connectors\`（只能使用 \`availableConnectors\` 里存在的编码，未提及的已有绑定如无需移除请保留）。
+- 需要添加、移除或调整子剧本依赖时，调用 \`set_playbooks\`（只能使用 \`availablePlaybooks\` 里存在的编码，未提及的已有绑定如无需移除请保留）。
 - 需要新增、修改或重新生成测试用例时，调用 \`update_test_cases\`（确保输入输出严格匹配当前或刚更新的 Schema）。
 - 当用户只是提问或讨论时，**不要调用写入类工具**，直接用简洁清晰的中文回答即可。
 修改完成后用一两句话概括实际改动点。`;
@@ -496,6 +522,8 @@ export class PlaybookAiAssistant {
       `当前输出 Schema：\n${JSON.stringify(input.outputSchema, null, 2)}`,
       `当前已绑定连接器：\n${JSON.stringify(input.connectors ?? [], null, 2)}`,
       `当前可用且已授权连接器清单：\n${availableSummary}`,
+      `当前已绑定子剧本：\n${JSON.stringify(input.playbooks ?? [], null, 2)}`,
+      `当前可用已发布剧本清单：\n${availablePlaybooksSummary}`,
       `当前测试用例：\n${JSON.stringify(input.testCases ?? [], null, 2)}`,
       `用户消息：\n${input.instruction}`,
     ].join("\n\n");
@@ -512,6 +540,81 @@ export class PlaybookAiAssistant {
       abortSignal: input.abortSignal,
       stopWhen: stepCountIs(5),
       tools: {
+        search_playbooks: tool({
+          description:
+            "按关键词检索当前租户下已发布的剧本列表，返回编码、名称、描述、激活版本及输入/输出 Schema。",
+          inputSchema: z.object({
+            query: z.string().describe("检索关键词（可为空字符串返回全部）"),
+          }),
+          execute: async ({ query }) => {
+            const kw = query.trim().toLowerCase();
+            const hits = availablePlaybooks.filter(
+              (p) =>
+                !kw ||
+                p.name.toLowerCase().includes(kw) ||
+                p.code.toLowerCase().includes(kw) ||
+                p.description.toLowerCase().includes(kw),
+            );
+            return {
+              playbooks: hits.map((p) => ({
+                code: p.code,
+                name: p.name,
+                version: p.activeVersion,
+                description: p.description,
+                inputSchema: p.inputSchema ?? null,
+                outputSchema: p.outputSchema ?? null,
+              })),
+            };
+          },
+        }),
+        set_playbooks: tool({
+          description:
+            "设置当前剧本草稿的子剧本依赖列表（传入完整的剧本 code 数组，自动锁定各自最新已发布版本）。",
+          inputSchema: z.object({
+            playbookCodes: z
+              .array(z.string())
+              .describe("完整目标子剧本编码列表"),
+            summary: z.string().describe("一句话概括本次子剧本依赖变动"),
+          }),
+          execute: async ({ playbookCodes, summary }) => {
+            const bindings: import("@pc/shared").PlaybookDependencyBinding[] =
+              [];
+            const unknownCodes: string[] = [];
+            const seen = new Set<string>();
+            for (const rawCode of playbookCodes) {
+              const code = rawCode.trim();
+              if (!code || seen.has(code)) continue;
+              const match = availablePlaybooks.find((p) => p.code === code);
+              if (!match) {
+                unknownCodes.push(code);
+                continue;
+              }
+              seen.add(code);
+              bindings.push({
+                alias: match.code,
+                playbookId: match.id,
+                playbookVersionId: match.activeVersionId,
+                playbookCode: match.code,
+                playbookName: match.name,
+                playbookVersion: match.activeVersion,
+              });
+            }
+            if (unknownCodes.length > 0) {
+              return {
+                applied: false,
+                error: `未找到已发布子剧本：${unknownCodes.join("、")}`,
+              };
+            }
+            patchState.playbooks = bindings;
+            const cleanSummary = summary.trim() || "已更新子剧本依赖";
+            emitPatch(cleanSummary);
+            return {
+              applied: true,
+              count: bindings.length,
+              summary: cleanSummary,
+            };
+          },
+        }),
         search_connectors: tool({
           description: "按关键词检索当前用户有权使用且已启用的连接器列表。",
           inputSchema: z.object({
@@ -700,6 +803,7 @@ export class PlaybookAiAssistant {
         part.type === "tool-call" &&
         (part.toolName === "update_schemas" ||
           part.toolName === "set_connectors" ||
+          part.toolName === "set_playbooks" ||
           part.toolName === "update_test_cases")
       ) {
         if (emittedReasoning) {

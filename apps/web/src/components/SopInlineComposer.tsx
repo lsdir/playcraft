@@ -1,3 +1,4 @@
+import type { PlaybookAiMention } from "@pc/shared";
 import { theme } from "antd";
 import {
   type KeyboardEvent,
@@ -7,11 +8,16 @@ import {
   useState,
 } from "react";
 import { useI18n } from "../preferences/I18nContext.tsx";
-import { type SopAiReference, formatSopRefRange } from "./SopAiSidebar.tsx";
+import {
+  type SopAiReference,
+  formatSopRefRange,
+} from "./PlaybookAiSidebar.tsx";
 
 export interface SopInlineComposerProps {
   references: SopAiReference[];
   pendingInsert: { ref: SopAiReference; seq: number } | null;
+  pendingMentionInsert?: { item: PlaybookAiMention; seq: number } | null;
+  mentionPickerOpen?: boolean;
   disabled: boolean;
   placeholder: string;
   /** Sent user prompts in chronological order for terminal-style ↑/↓ recall */
@@ -20,7 +26,15 @@ export interface SopInlineComposerProps {
   onContentChange: (hasContent: boolean) => void;
   onFocusReference: (refId: string) => void;
   onRemoveReference: (refId: string) => void;
-  onSubmit: (serializedText: string, usedRefIds: string[]) => void;
+  onMentionStateChange?: (state: { open: boolean; query: string }) => void;
+  onMentionKeyDown?: (
+    key: "ArrowUp" | "ArrowDown" | "Enter" | "Escape",
+  ) => boolean;
+  onSubmit: (
+    serializedText: string,
+    usedRefIds: string[],
+    mentions: PlaybookAiMention[],
+  ) => void;
   /** Increment to clear the composer (e.g. after sending) */
   clearSeq: number;
   /** Increment to trigger submit from external button */
@@ -60,17 +74,83 @@ function applyChipStyles(
   el.style.textDecoration = ref.stale ? "line-through" : "none";
 }
 
+const CONNECTOR_ICON_SVG =
+  '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></svg>';
+const PLAYBOOK_ICON_SVG =
+  '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.3 1 2.1V17h6v-.2c0-.8.4-1.6 1-2.1A7 7 0 0 0 12 2Z"/></svg>';
+
+function createMentionChipElement(
+  item: PlaybookAiMention,
+  colors: { text: string },
+): HTMLSpanElement {
+  const chip = document.createElement("span");
+  chip.contentEditable = "false";
+  chip.dataset.mentionJson = JSON.stringify(item);
+  chip.innerHTML = `${item.kind === "connector" ? CONNECTOR_ICON_SVG : PLAYBOOK_ICON_SVG}<span></span>`;
+  const labelSpan = chip.querySelector("span");
+  if (labelSpan) {
+    labelSpan.textContent = item.name ?? item.code;
+  }
+  chip.style.display = "inline-flex";
+  chip.style.alignItems = "center";
+  chip.style.gap = "3px";
+  chip.style.verticalAlign = "baseline";
+  chip.style.margin = "0 2px";
+  chip.style.padding = "0";
+  chip.style.fontSize = "13px";
+  chip.style.fontWeight = "500";
+  chip.style.userSelect = "none";
+  chip.style.color = colors.text;
+  return chip;
+}
+
+function getActiveMentionTrigger(root: HTMLElement): {
+  node: Text;
+  startOffset: number;
+  endOffset: number;
+  query: string;
+} | null {
+  const sel = window.getSelection();
+  if (!sel || sel.rangeCount === 0 || !sel.isCollapsed) return null;
+  const range = sel.getRangeAt(0);
+  if (!root.contains(range.startContainer)) return null;
+  if (range.startContainer.nodeType !== Node.TEXT_NODE) return null;
+  const node = range.startContainer as Text;
+  const beforeCaret = (node.textContent ?? "").slice(0, range.startOffset);
+  const match = beforeCaret.match(/(?:^|\s)@([^\s@]*)$/);
+  if (!match) return null;
+  const query = match[1] ?? "";
+  const atIndex = beforeCaret.length - query.length - 1;
+  return { node, startOffset: atIndex, endOffset: range.startOffset, query };
+}
+
 function serializeComposer(
   root: HTMLElement,
   refMap: Map<string, SopAiReference>,
-): { text: string; usedRefIds: string[] } {
+): { text: string; usedRefIds: string[]; mentions: PlaybookAiMention[] } {
   const usedRefIds: string[] = [];
+  const mentions: PlaybookAiMention[] = [];
+  const seenMentions = new Set<string>();
   const walk = (node: Node): string => {
     if (node.nodeType === Node.TEXT_NODE) {
       return (node.textContent ?? "").replace(/\u00A0/g, " ");
     }
     if (node.nodeType !== Node.ELEMENT_NODE) return "";
     const el = node as HTMLElement;
+    const mentionJson = el.dataset.mentionJson;
+    if (mentionJson) {
+      try {
+        const parsed = JSON.parse(mentionJson) as PlaybookAiMention;
+        const key = `${parsed.kind}:${parsed.id}`;
+        if (!seenMentions.has(key)) {
+          seenMentions.add(key);
+          mentions.push(parsed);
+        }
+        return `@${parsed.code}`;
+      } catch {
+        return "";
+      }
+    }
     const refId = el.dataset.refId;
     if (refId) {
       const ref = refMap.get(refId);
@@ -95,12 +175,14 @@ function serializeComposer(
   for (const child of Array.from(root.childNodes)) {
     raw += walk(child);
   }
-  return { text: raw.replace(/^\n/, "").trim(), usedRefIds };
+  return { text: raw.replace(/^\n/, "").trim(), usedRefIds, mentions };
 }
 
 export function SopInlineComposer({
   references,
   pendingInsert,
+  pendingMentionInsert,
+  mentionPickerOpen = false,
   disabled,
   placeholder,
   commandHistory = [],
@@ -108,6 +190,8 @@ export function SopInlineComposer({
   onContentChange,
   onFocusReference,
   onRemoveReference,
+  onMentionStateChange,
+  onMentionKeyDown,
   onSubmit,
   clearSeq,
   submitSeq,
@@ -118,6 +202,7 @@ export function SopInlineComposer({
   const editorRef = useRef<HTMLDivElement | null>(null);
   const lastRangeRef = useRef<Range | null>(null);
   const lastInsertSeqRef = useRef(0);
+  const lastMentionInsertSeqRef = useRef(0);
   const lastClearSeqRef = useRef(clearSeq);
   const lastSubmitSeqRef = useRef(submitSeq);
   const historyIndexRef = useRef<number>(-1);
@@ -161,10 +246,27 @@ export function SopInlineComposer({
     const textOnly = (root.textContent ?? "")
       .replace(/[\u00A0\u200B]/g, "")
       .trim();
-    const empty = textOnly.length === 0 && presentIds.size === 0;
+    const hasMentionChip = Boolean(root.querySelector("[data-mention-json]"));
+    const empty =
+      textOnly.length === 0 && presentIds.size === 0 && !hasMentionChip;
     setIsEmpty(empty);
     onContentChange(!empty);
   }, [onContentChange, onRemoveReference, references]);
+
+  const notifyMentionState = useCallback(() => {
+    if (!onMentionStateChange) return;
+    const root = editorRef.current;
+    if (!root) {
+      onMentionStateChange({ open: false, query: "" });
+      return;
+    }
+    const trigger = getActiveMentionTrigger(root);
+    if (trigger) {
+      onMentionStateChange({ open: true, query: trigger.query });
+    } else {
+      onMentionStateChange({ open: false, query: "" });
+    }
+  }, [onMentionStateChange]);
 
   const saveCaretRange = useCallback(() => {
     const root = editorRef.current;
@@ -180,9 +282,9 @@ export function SopInlineComposer({
     const root = editorRef.current;
     if (!root || disabled) return;
     const refMap = new Map(references.map((r) => [r.id, r]));
-    const { text, usedRefIds } = serializeComposer(root, refMap);
-    if (!text) return;
-    onSubmit(text, usedRefIds);
+    const { text, usedRefIds, mentions } = serializeComposer(root, refMap);
+    if (!text && mentions.length === 0) return;
+    onSubmit(text, usedRefIds, mentions);
   }, [disabled, onSubmit, references]);
 
   // Clear DOM when clearSeq increments
@@ -261,6 +363,72 @@ export function SopInlineComposer({
     onContentChange(true);
   }, [pendingInsert, getChipColors, onContentChange, t]);
 
+  // Insert inline @mention chip right where the user typed @<query>
+  useEffect(() => {
+    if (
+      !pendingMentionInsert ||
+      pendingMentionInsert.seq === lastMentionInsertSeqRef.current
+    ) {
+      return;
+    }
+    lastMentionInsertSeqRef.current = pendingMentionInsert.seq;
+    const root = editorRef.current;
+    if (!root) return;
+
+    const chip = createMentionChipElement(pendingMentionInsert.item, {
+      text: token.colorPrimary,
+    });
+    const trailingSpace = document.createTextNode("\u00A0");
+
+    root.focus();
+    const sel = window.getSelection();
+    if (
+      lastRangeRef.current &&
+      root.contains(lastRangeRef.current.commonAncestorContainer)
+    ) {
+      sel?.removeAllRanges();
+      sel?.addRange(lastRangeRef.current);
+    }
+
+    const trigger = getActiveMentionTrigger(root);
+    let range: Range;
+    if (trigger) {
+      range = document.createRange();
+      range.setStart(trigger.node, trigger.startOffset);
+      range.setEnd(trigger.node, trigger.endOffset);
+      range.deleteContents();
+    } else if (
+      lastRangeRef.current &&
+      root.contains(lastRangeRef.current.commonAncestorContainer)
+    ) {
+      range = lastRangeRef.current.cloneRange();
+      range.deleteContents();
+    } else {
+      range = document.createRange();
+      range.selectNodeContents(root);
+      range.collapse(false);
+    }
+
+    range.insertNode(trailingSpace);
+    range.insertNode(chip);
+
+    const nextRange = document.createRange();
+    nextRange.setStartAfter(trailingSpace);
+    nextRange.collapse(true);
+    sel?.removeAllRanges();
+    sel?.addRange(nextRange);
+    lastRangeRef.current = nextRange.cloneRange();
+
+    setIsEmpty(false);
+    onContentChange(true);
+    onMentionStateChange?.({ open: false, query: "" });
+  }, [
+    pendingMentionInsert,
+    token.colorPrimary,
+    onContentChange,
+    onMentionStateChange,
+  ]);
+
   const replaceComposerText = (text: string) => {
     const root = editorRef.current;
     if (!root) return;
@@ -302,6 +470,21 @@ export function SopInlineComposer({
 
   const handleKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.nativeEvent.isComposing) return;
+
+    if (
+      mentionPickerOpen &&
+      onMentionKeyDown &&
+      (e.key === "ArrowUp" ||
+        e.key === "ArrowDown" ||
+        e.key === "Enter" ||
+        e.key === "Escape")
+    ) {
+      if (onMentionKeyDown(e.key)) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+    }
 
     if (e.key === "ArrowUp" && !e.metaKey && !e.ctrlKey && !e.altKey) {
       if (commandHistory.length === 0) return;
@@ -381,9 +564,25 @@ export function SopInlineComposer({
           historyIndexRef.current = -1;
           saveCaretRange();
           syncDomState();
+          notifyMentionState();
         }}
-        onKeyUp={saveCaretRange}
-        onMouseUp={saveCaretRange}
+        onKeyUp={(e) => {
+          if (
+            mentionPickerOpen &&
+            (e.key === "ArrowUp" ||
+              e.key === "ArrowDown" ||
+              e.key === "Enter" ||
+              e.key === "Escape")
+          ) {
+            return;
+          }
+          saveCaretRange();
+          notifyMentionState();
+        }}
+        onMouseUp={() => {
+          saveCaretRange();
+          notifyMentionState();
+        }}
         onKeyDown={handleKeyDown}
         onClick={(e) => {
           const target = (e.target as HTMLElement | null)?.closest<HTMLElement>(

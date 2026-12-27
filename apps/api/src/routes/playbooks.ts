@@ -2,6 +2,7 @@ import {
   type CreatePlaybookRequest,
   type ModelRef,
   type PaginatedResult,
+  type PlaybookAiMention,
   type PlaybookAiMessageItem,
   type PlaybookAiScope,
   type PlaybookDetail,
@@ -377,6 +378,7 @@ export function registerPlaybookRoutes(
       startLine?: number;
       endLine?: number;
       model?: ModelRef | null;
+      mentions?: PlaybookAiMention[];
     };
   }>(
     "/api/playbooks/:id/ai/sop/stream",
@@ -405,11 +407,25 @@ export function registerPlaybookRoutes(
       };
 
       try {
+        const user = request.authUser;
+        const connectorAccessFilter =
+          user !== undefined &&
+          !isSystemAdmin(user.username) &&
+          !user.permissions.includes("connector:write")
+            ? {
+                userId: user.id,
+                roleIds: user.roles.map((r) => r.id),
+              }
+            : undefined;
         const result = await playbookService.aiSopStream(
           tenantId,
           request.params.id,
           username,
-          { ...request.body, abortSignal: abortController.signal },
+          {
+            ...request.body,
+            ...(connectorAccessFilter ? { connectorAccessFilter } : {}),
+            abortSignal: abortController.signal,
+          },
           {
             onStatus: (status) => writeEvent("status", { status }),
             onTextDelta: (delta) => writeEvent("delta", { delta }),
@@ -456,6 +472,7 @@ export function registerPlaybookRoutes(
       startLine?: number;
       endLine?: number;
       model?: ModelRef | null;
+      mentions?: PlaybookAiMention[];
     };
   }>(
     "/api/playbooks/:id/ai/code/stream",
@@ -484,11 +501,25 @@ export function registerPlaybookRoutes(
       };
 
       try {
+        const user = request.authUser;
+        const connectorAccessFilter =
+          user !== undefined &&
+          !isSystemAdmin(user.username) &&
+          !user.permissions.includes("connector:write")
+            ? {
+                userId: user.id,
+                roleIds: user.roles.map((r) => r.id),
+              }
+            : undefined;
         const result = await playbookService.aiCodeStream(
           tenantId,
           request.params.id,
           username,
-          { ...request.body, abortSignal: abortController.signal },
+          {
+            ...request.body,
+            ...(connectorAccessFilter ? { connectorAccessFilter } : {}),
+            abortSignal: abortController.signal,
+          },
           {
             onStatus: (status) => writeEvent("status", { status }),
             onTextDelta: (delta) => writeEvent("delta", { delta }),
@@ -531,6 +562,7 @@ export function registerPlaybookRoutes(
       outputSchema?: Record<string, unknown>;
       instruction: string;
       model?: ModelRef | null;
+      mentions?: PlaybookAiMention[];
     };
   }>(
     "/api/playbooks/:id/ai/schema/stream",

@@ -4,6 +4,7 @@ import type {
   ListPlaybooksQuery,
   ModelRef,
   PaginatedResult,
+  PlaybookAiMention,
   PlaybookAiMessageItem,
   PlaybookAiMessageMetadata,
   PlaybookAiScope,
@@ -460,7 +461,7 @@ export async function invokePlaybookRemote(
   return {
     ok: res.ok,
     durationMs: res.durationMs,
-    traceId: res.invocationId,
+    traceId: res.traceId ?? res.invocationId,
     output: res.output ?? undefined,
     error: res.error?.message,
     logs: [
@@ -468,11 +469,9 @@ export async function invokePlaybookRemote(
         timestamp: entry.timestamp.includes("T")
           ? entry.timestamp.slice(11, 19)
           : entry.timestamp,
-        level: (entry.level === "warn" ? "info" : entry.level) as
-          | "info"
-          | "error"
-          | "success",
+        level: entry.level,
         message: entry.message,
+        ...(entry.data !== undefined ? { data: entry.data } : {}),
       })),
       {
         timestamp: formatLogTime(new Date()),
@@ -600,6 +599,7 @@ export async function streamSopWithAiRemote(
   payload: {
     sop: string;
     instruction: string;
+    mentions?: PlaybookAiMention[];
     selectedText?: string;
     startLine?: number;
     endLine?: number;
@@ -624,6 +624,7 @@ export async function streamCodeWithAiRemote(
     inputSchema: Record<string, unknown>;
     outputSchema: Record<string, unknown>;
     instruction: string;
+    mentions?: PlaybookAiMention[];
     selectedText?: string;
     startLine?: number;
     endLine?: number;
@@ -647,6 +648,7 @@ export async function streamSchemaWithAiRemote(
     inputSchema: Record<string, unknown>;
     outputSchema: Record<string, unknown>;
     instruction: string;
+    mentions?: PlaybookAiMention[];
     model?: ModelRef | null;
   },
   callbacks: StreamAiChatCallbacks,
@@ -778,8 +780,9 @@ export interface CodeTestCaseRunResult {
 
 export interface CodeVerificationLogEntry {
   timestamp: string;
-  level: "info" | "success" | "error";
+  level: "info" | "warn" | "success" | "error";
   message: string;
+  data?: unknown;
 }
 
 export interface CodeVerificationResult {

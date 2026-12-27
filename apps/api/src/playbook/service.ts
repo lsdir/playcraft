@@ -6,9 +6,11 @@ import type {
   ListPlaybooksQuery,
   ModelRef,
   PaginatedResult,
+  PlaybookAiMention,
   PlaybookAiMessageItem,
   PlaybookAiScope,
   PlaybookConnectorBinding,
+  PlaybookDependencyBinding,
   PlaybookDetail,
   PlaybookDraft,
   PlaybookExecutionLog,
@@ -21,6 +23,7 @@ import type {
   PlaybookTestCase,
   PlaybookVersionItem,
   PublishPlaybookRequest,
+  ResolvedPlaybookDependency,
   StaticCheckResult,
   UpdatePlaybookDraftRequest,
 } from "@pc/shared";
@@ -32,6 +35,7 @@ import type {
   PlaybookAiStreamCallbacks,
   PlaybookAiStreamResult,
 } from "./ai-assistant.ts";
+import { issuePlaybookCallbackToken } from "./callback-token.ts";
 import type { PlaybookExecutionRepository } from "./execution-repository.ts";
 import type {
   PlaybookAiMessageRecord,
@@ -111,6 +115,8 @@ function toVersionItem(
     inputSchema: row.schemas.input,
     outputSchema: row.schemas.output,
     testCases: row.testCases,
+    connectors: row.dependencies?.connectors ?? [],
+    playbooks: row.dependencies?.playbooks ?? [],
     generateModel: row.generateModel,
     executeModel: row.executeModel,
     changelog: row.changelog,
@@ -132,6 +138,8 @@ function resolveEditableDraft(
       sourceCode: activeVersion.sourceCode,
       generateModel: activeVersion.generateModel,
       executeModel: activeVersion.executeModel,
+      connectors: activeVersion.dependencies?.connectors ?? [],
+      playbooks: activeVersion.dependencies?.playbooks ?? [],
     };
   }
   return {
@@ -166,6 +174,7 @@ function toPlaybookDetail(
     sop: currentDraft.sop,
     testCases: currentDraft.testCases,
     connectors: currentDraft.connectors ?? [],
+    playbooks: currentDraft.playbooks ?? [],
     references: [],
     generateModel: currentDraft.generateModel,
     executeModel: currentDraft.executeModel,
@@ -193,12 +202,18 @@ export interface PlaybookVerifyResult {
   logs: PlaybookExecutionLog[];
 }
 
+export interface PlaybookCallbackOptions {
+  readonly secret: string;
+  readonly url: string;
+}
+
 export class PlaybookService {
   readonly #repo: PlaybookRepository;
   readonly #aiAssistant?: PlaybookAiAssistant;
   readonly #runner?: PlaybookRunner;
   readonly #connectorService?: ConnectorService;
   readonly #executionRepo?: PlaybookExecutionRepository;
+  readonly #callbackOptions?: PlaybookCallbackOptions;
 
   constructor(
     repo: PlaybookRepository,
@@ -206,12 +221,14 @@ export class PlaybookService {
     runner?: PlaybookRunner,
     connectorService?: ConnectorService,
     executionRepo?: PlaybookExecutionRepository,
+    callbackOptions?: PlaybookCallbackOptions,
   ) {
     this.#repo = repo;
     this.#aiAssistant = aiAssistant;
     this.#runner = runner;
     this.#connectorService = connectorService;
     this.#executionRepo = executionRepo;
+    this.#callbackOptions = callbackOptions;
   }
 
   #requireRunner(): PlaybookRunner {
@@ -337,14 +354,22 @@ export class PlaybookService {
     }
     const versions = await this.#repo.listVersions(tenantId, id);
     const detail = toPlaybookDetail(row, versions);
-    if (this.#connectorService && detail.versions.length > 0) {
+    if (detail.versions.length > 0) {
       const connectorService = this.#connectorService;
       detail.versions = await Promise.all(
         detail.versions.map(async (v) => ({
           ...v,
-          connectors: await connectorService.listPlaybookVersionBindings(
+          ...(connectorService
+            ? {
+                connectors: await connectorService.listPlaybookVersionBindings(
+                  tenantId,
+                  v.id,
+                ),
+              }
+            : {}),
+          playbooks: await this.#enrichPlaybookBindings(
             tenantId,
-            v.id,
+            v.playbooks ?? [],
           ),
         })),
       );
@@ -352,10 +377,112 @@ export class PlaybookService {
         const activeDetail = detail.versions.find(
           (v) => v.id === row.activeVersionId,
         );
-        detail.connectors = activeDetail?.connectors ?? [];
+        if (connectorService) {
+          detail.connectors = activeDetail?.connectors ?? [];
+        }
+        detail.playbooks = activeDetail?.playbooks ?? [];
       }
     }
+    if (row.draft !== null && detail.playbooks && detail.playbooks.length > 0) {
+      detail.playbooks = await this.#enrichPlaybookBindings(
+        tenantId,
+        detail.playbooks,
+      );
+    }
     return detail;
+  }
+
+  async #validatePlaybookBindings(
+    tenantId: string,
+    bindings: unknown,
+  ): Promise<void> {
+    if (!Array.isArray(bindings)) {
+      throw new AppError(400, "INVALID_INPUT", "子剧本依赖必须是数组");
+    }
+    if (bindings.length > 50) {
+      throw new AppError(400, "INVALID_INPUT", "子剧本依赖最多 50 个");
+    }
+    const seenAliases = new Set<string>();
+    const versionIds: string[] = [];
+    for (const item of bindings) {
+      if (!item || typeof item !== "object") {
+        throw new AppError(400, "INVALID_INPUT", "子剧本依赖项格式无效");
+      }
+      const b = item as Partial<PlaybookDependencyBinding>;
+      const alias = typeof b.alias === "string" ? b.alias.trim() : "";
+      if (!alias || alias.length > 64) {
+        throw new AppError(
+          400,
+          "INVALID_INPUT",
+          "子剧本别名长度需在 1-64 之间",
+        );
+      }
+      if (seenAliases.has(alias)) {
+        throw new AppError(400, "INVALID_INPUT", `子剧本别名重复：${alias}`);
+      }
+      seenAliases.add(alias);
+      if (
+        typeof b.playbookId !== "string" ||
+        !b.playbookId.trim() ||
+        typeof b.playbookVersionId !== "string" ||
+        !b.playbookVersionId.trim()
+      ) {
+        throw new AppError(400, "INVALID_INPUT", "子剧本依赖缺少有效 ID");
+      }
+      versionIds.push(b.playbookVersionId);
+    }
+    if (versionIds.length > 0) {
+      const found = await this.#repo.listBindingMetaByVersionIds(
+        tenantId,
+        versionIds,
+      );
+      const foundSet = new Set(found.map((m) => m.playbookVersionId));
+      for (const vid of versionIds) {
+        if (!foundSet.has(vid)) {
+          throw new AppError(
+            400,
+            "INVALID_INPUT",
+            "子剧本依赖版本不存在或不属于当前租户",
+          );
+        }
+      }
+    }
+  }
+
+  async #enrichPlaybookBindings(
+    tenantId: string,
+    bindings: PlaybookDependencyBinding[],
+  ): Promise<PlaybookDependencyBinding[]> {
+    if (bindings.length === 0) return [];
+    const missingIds = [
+      ...new Set(
+        bindings
+          .filter(
+            (b) =>
+              !b.playbookName ||
+              !b.playbookCode ||
+              b.playbookVersion === undefined,
+          )
+          .map((b) => b.playbookVersionId),
+      ),
+    ];
+    if (missingIds.length === 0) return bindings;
+
+    const metaRows = await this.#repo.listBindingMetaByVersionIds(
+      tenantId,
+      missingIds,
+    );
+    const metaMap = new Map(metaRows.map((m) => [m.playbookVersionId, m]));
+    return bindings.map((b) => {
+      const meta = metaMap.get(b.playbookVersionId);
+      if (!meta) return b;
+      return {
+        ...b,
+        playbookCode: b.playbookCode ?? meta.playbookCode,
+        playbookName: b.playbookName ?? meta.playbookName,
+        playbookVersion: b.playbookVersion ?? meta.playbookVersion,
+      };
+    });
   }
 
   async createPlaybook(
@@ -460,18 +587,28 @@ export class PlaybookService {
       testCases !== undefined ||
       payload.generateModel !== undefined ||
       payload.executeModel !== undefined ||
-      payload.connectors !== undefined;
+      payload.connectors !== undefined ||
+      payload.playbooks !== undefined;
 
     let nextDraft: PlaybookDraft | null | undefined;
     if (hasVersionedFieldChange) {
       const activeVersion = await this.#repo.findActiveVersion(tenantId, id);
       const base = resolveEditableDraft(current, activeVersion);
-      if (current.draft === null && activeVersion && this.#connectorService) {
-        base.connectors =
-          await this.#connectorService.listPlaybookVersionBindings(
-            tenantId,
-            activeVersion.id,
-          );
+      if (current.draft === null && activeVersion) {
+        if (this.#connectorService) {
+          base.connectors =
+            await this.#connectorService.listPlaybookVersionBindings(
+              tenantId,
+              activeVersion.id,
+            );
+        }
+        base.playbooks = await this.#enrichPlaybookBindings(
+          tenantId,
+          activeVersion.dependencies?.playbooks ?? [],
+        );
+      }
+      if (payload.playbooks !== undefined) {
+        await this.#validatePlaybookBindings(tenantId, payload.playbooks);
       }
       const candidate: PlaybookDraft = {
         sop: payload.sop ?? base.sop,
@@ -493,11 +630,16 @@ export class PlaybookService {
           payload.connectors !== undefined
             ? payload.connectors
             : (base.connectors ?? []),
+        playbooks:
+          payload.playbooks !== undefined
+            ? payload.playbooks
+            : (base.playbooks ?? []),
       };
-      // Compare normalized connectors so an unchanged active version never materializes a draft
+      // Compare normalized dependencies so an unchanged active version never materializes a draft
       const normalizedBase: PlaybookDraft = {
         ...base,
         connectors: base.connectors ?? [],
+        playbooks: base.playbooks ?? [],
       };
       if (
         current.draft !== null ||
@@ -710,6 +852,63 @@ export class PlaybookService {
     return result;
   }
 
+  async #resolveMentionsBlock(
+    tenantId: string,
+    mentions: readonly PlaybookAiMention[] | undefined,
+    connectorAccessFilter?: { userId: string; roleIds: readonly string[] },
+  ): Promise<string> {
+    if (!mentions || mentions.length === 0) return "";
+    const lines: string[] = [];
+    const seen = new Set<string>();
+    for (const m of mentions.slice(0, 20)) {
+      const key = `${m.kind}:${m.id}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (m.kind === "connector" && this.#connectorService) {
+        try {
+          if (connectorAccessFilter) {
+            const allowed = await this.#connectorService.listConnectors(
+              tenantId,
+              {
+                keyword: m.code,
+                status: "enabled",
+                page: 1,
+                pageSize: 20,
+                accessFilter: connectorAccessFilter,
+              },
+            );
+            if (!allowed.items.some((item) => item.id === m.id)) continue;
+          }
+          const detail = await this.#connectorService.getConnectorDetail(
+            tenantId,
+            m.id,
+          );
+          const activeVer = detail.versions.find(
+            (v) => v.id === detail.activeVersionId,
+          );
+          lines.push(
+            `- 连接器「${detail.name}」（code: ${detail.code}${activeVer ? `，v${activeVer.version}` : ""}）：描述=${detail.description || "无"}；schemas=${JSON.stringify(activeVer?.schemas ?? null)}`,
+          );
+        } catch {
+          // Ignore deleted or inaccessible connector mention
+        }
+      } else if (m.kind === "playbook") {
+        const pb = await this.#repo.findById(tenantId, m.id);
+        if (!pb || pb.status !== "published" || !pb.activeVersionId) continue;
+        const activeVer = await this.#repo.findVersionById(
+          tenantId,
+          pb.id,
+          pb.activeVersionId,
+        );
+        lines.push(
+          `- 子剧本「${pb.name}」（code: ${pb.code}${activeVer ? `，v${activeVer.version}` : ""}）：描述=${pb.description || "无"}；inputSchema=${JSON.stringify(activeVer?.schemas.input ?? null)}；outputSchema=${JSON.stringify(activeVer?.schemas.output ?? null)}`,
+        );
+      }
+    }
+    if (lines.length === 0) return "";
+    return `用户通过 @ 引用的资源上下文：\n${lines.join("\n")}\n\n`;
+  }
+
   async aiSopStream(
     tenantId: string,
     id: string,
@@ -717,6 +916,11 @@ export class PlaybookService {
     payload: {
       sop?: string;
       instruction: string;
+      mentions?: PlaybookAiMention[];
+      connectorAccessFilter?: {
+        userId: string;
+        roleIds: readonly string[];
+      };
       selectedText?: string;
       startLine?: number;
       endLine?: number;
@@ -745,11 +949,16 @@ export class PlaybookService {
       callbacks,
     );
 
+    const mentionsPrefix = await this.#resolveMentionsBlock(
+      tenantId,
+      payload.mentions,
+      payload.connectorAccessFilter,
+    );
     const result = await ai.streamSopChat(
       tenantId,
       {
         sop: payload.sop ?? base.sop,
-        instruction: payload.instruction,
+        instruction: `${mentionsPrefix}${payload.instruction}`,
         selectedText: payload.selectedText,
         startLine: payload.startLine,
         endLine: payload.endLine,
@@ -817,6 +1026,7 @@ export class PlaybookService {
       inputSchema?: Record<string, unknown>;
       outputSchema?: Record<string, unknown>;
       instruction: string;
+      mentions?: PlaybookAiMention[];
       model?: ModelRef | null;
       connectorAccessFilter?: {
         userId: string;
@@ -876,6 +1086,41 @@ export class PlaybookService {
           }))
       : [];
 
+    const publishedPlaybooksPage = await this.#repo.listPage({
+      tenantId,
+      status: "published",
+      page: 1,
+      pageSize: 100,
+    });
+    const availablePlaybooks = (
+      await Promise.all(
+        publishedPlaybooksPage.items.map(async (item) => {
+          if (!item.activeVersion) return null;
+          const ver = await this.#repo.findVersionById(
+            tenantId,
+            item.playbook.id,
+            item.activeVersion.id,
+          );
+          if (!ver) return null;
+          return {
+            id: item.playbook.id,
+            code: item.playbook.code,
+            name: item.playbook.name,
+            description: item.playbook.description,
+            activeVersionId: ver.id,
+            activeVersion: ver.version,
+            inputSchema: ver.schemas.input,
+            outputSchema: ver.schemas.output,
+          };
+        }),
+      )
+    ).filter((item): item is NonNullable<typeof item> => item !== null);
+
+    const mentionsPrefix = await this.#resolveMentionsBlock(
+      tenantId,
+      payload.mentions,
+      payload.connectorAccessFilter,
+    );
     const result = await ai.streamSchemaChat(
       tenantId,
       {
@@ -883,9 +1128,11 @@ export class PlaybookService {
         inputSchema: payload.inputSchema ?? base.schemas.input,
         outputSchema: payload.outputSchema ?? base.schemas.output,
         connectors: base.connectors ?? [],
+        playbooks: base.playbooks ?? [],
         testCases: base.testCases,
         availableConnectors,
-        instruction: payload.instruction,
+        availablePlaybooks,
+        instruction: `${mentionsPrefix}${payload.instruction}`,
         history: ctx.history,
         summary: ctx.summary,
         model: payload.model,
@@ -928,6 +1175,7 @@ export class PlaybookService {
       outputSchema?: Record<string, unknown>;
       testCases?: PlaybookTestCase[];
       instruction: string;
+      mentions?: PlaybookAiMention[];
       model?: ModelRef | null;
       connectorAccessFilter?: {
         userId: string;
@@ -1033,6 +1281,7 @@ export class PlaybookService {
       inputSchema?: Record<string, unknown>;
       outputSchema?: Record<string, unknown>;
       instruction: string;
+      mentions?: PlaybookAiMention[];
       selectedText?: string;
       startLine?: number;
       endLine?: number;
@@ -1092,6 +1341,11 @@ export class PlaybookService {
       inputSchema?: Record<string, unknown>;
       outputSchema?: Record<string, unknown>;
       instruction: string;
+      mentions?: PlaybookAiMention[];
+      connectorAccessFilter?: {
+        userId: string;
+        roleIds: readonly string[];
+      };
       selectedText?: string;
       startLine?: number;
       endLine?: number;
@@ -1120,6 +1374,11 @@ export class PlaybookService {
       callbacks,
     );
 
+    const mentionsPrefix = await this.#resolveMentionsBlock(
+      tenantId,
+      payload.mentions,
+      payload.connectorAccessFilter,
+    );
     const result = await ai.streamCodeChat(
       tenantId,
       {
@@ -1127,7 +1386,7 @@ export class PlaybookService {
         sop: payload.sop ?? base.sop,
         inputSchema: payload.inputSchema ?? base.schemas.input,
         outputSchema: payload.outputSchema ?? base.schemas.output,
-        instruction: payload.instruction,
+        instruction: `${mentionsPrefix}${payload.instruction}`,
         selectedText: payload.selectedText,
         startLine: payload.startLine,
         endLine: payload.endLine,
@@ -1216,6 +1475,8 @@ export class PlaybookService {
         sourceCode,
         generateModel: model,
         executeModel: base.executeModel,
+        connectors: base.connectors ?? [],
+        playbooks: base.playbooks ?? [],
       },
       updatedBy: actorUsername,
     });
@@ -1335,6 +1596,7 @@ export class PlaybookService {
       timeoutMs?: number;
       traceId?: string;
       parentExecutionId?: string;
+      callDepth?: number;
       actorUsername?: string;
       source?: PlaybookExecutionSource;
     },
@@ -1347,6 +1609,7 @@ export class PlaybookService {
 
     let sourceCode: string;
     let bindings: PlaybookConnectorBinding[] = [];
+    let playbookBindings: PlaybookDependencyBinding[] = [];
     let targetVersionId: string | null = null;
     if (payload.versionId) {
       const version = await this.#repo.findVersionById(
@@ -1359,23 +1622,18 @@ export class PlaybookService {
       }
       sourceCode = version.sourceCode;
       targetVersionId = version.id;
-      if (this.#connectorService) {
-        bindings = await this.#connectorService.listPlaybookVersionBindings(
-          tenantId,
-          version.id,
-        );
-      }
+      bindings = version.dependencies?.connectors ?? [];
+      playbookBindings = version.dependencies?.playbooks ?? [];
     } else if (payload.useDraft) {
       const active = await this.#repo.findActiveVersion(tenantId, id);
       const draft = resolveEditableDraft(current, active);
       sourceCode = draft.sourceCode;
       if (current.draft !== null) {
         bindings = current.draft.connectors ?? [];
-      } else if (active && this.#connectorService) {
-        bindings = await this.#connectorService.listPlaybookVersionBindings(
-          tenantId,
-          active.id,
-        );
+        playbookBindings = current.draft.playbooks ?? [];
+      } else if (active) {
+        bindings = active.dependencies?.connectors ?? [];
+        playbookBindings = active.dependencies?.playbooks ?? [];
       }
     } else {
       const active = await this.#repo.findActiveVersion(tenantId, id);
@@ -1383,11 +1641,9 @@ export class PlaybookService {
         ? active.sourceCode
         : resolveEditableDraft(current, null).sourceCode;
       targetVersionId = active?.id ?? null;
-      if (active && this.#connectorService) {
-        bindings = await this.#connectorService.listPlaybookVersionBindings(
-          tenantId,
-          active.id,
-        );
+      if (active) {
+        bindings = active.dependencies?.connectors ?? [];
+        playbookBindings = active.dependencies?.playbooks ?? [];
       }
     }
 
@@ -1395,6 +1651,12 @@ export class PlaybookService {
       tenantId,
       bindings,
     );
+    const resolvedPlaybooks: ResolvedPlaybookDependency[] =
+      playbookBindings.map((b) => ({
+        alias: b.alias,
+        playbookId: b.playbookId,
+        playbookVersionId: b.playbookVersionId,
+      }));
 
     const input =
       payload.input &&
@@ -1406,8 +1668,24 @@ export class PlaybookService {
     const invocationId = randomUUID();
     const traceId = normalizeTraceId(payload.traceId) ?? randomUUID();
     const parentExecutionId = payload.parentExecutionId ?? null;
+    const callDepth = payload.callDepth ?? 0;
     const executionRepo =
       targetVersionId !== null ? this.#executionRepo : undefined;
+
+    const callbackToken =
+      resolvedPlaybooks.length > 0 && this.#callbackOptions
+        ? issuePlaybookCallbackToken(
+            {
+              tenantId,
+              parentExecutionId: invocationId,
+              traceId,
+              callDepth,
+              actorUsername: payload.actorUsername ?? "",
+              allowedPlaybooks: resolvedPlaybooks,
+            },
+            this.#callbackOptions.secret,
+          )
+        : undefined;
 
     if (executionRepo) {
       await executionRepo.create({
@@ -1435,6 +1713,18 @@ export class PlaybookService {
         input,
         timeoutMs: payload.timeoutMs ?? 30_000,
         ...(resolvedConnectors ? { resolvedConnectors } : {}),
+        ...(resolvedPlaybooks.length > 0
+          ? {
+              resolvedPlaybooks,
+              callDepth,
+              ...(this.#callbackOptions && callbackToken
+                ? {
+                    callbackUrl: this.#callbackOptions.url,
+                    callbackToken,
+                  }
+                : {}),
+            }
+          : {}),
       });
     } catch (error) {
       if (executionRepo) {
@@ -1540,17 +1830,56 @@ export class PlaybookService {
       tenantId,
       verifyBindings,
     );
+    const verifyPlaybookBindings =
+      current.draft !== null
+        ? (current.draft.playbooks ?? [])
+        : (active?.dependencies?.playbooks ?? []);
+    const verifyResolvedPlaybooks: ResolvedPlaybookDependency[] =
+      verifyPlaybookBindings.map((b) => ({
+        alias: b.alias,
+        playbookId: b.playbookId,
+        playbookVersionId: b.playbookVersionId,
+      }));
+    const verifyTraceId = randomUUID();
 
     const testResults: PlaybookVerifyCaseResult[] = [];
     for (const tc of testCases) {
+      const invocationId = randomUUID();
+      const verifyCallbackToken =
+        verifyResolvedPlaybooks.length > 0 && this.#callbackOptions
+          ? issuePlaybookCallbackToken(
+              {
+                tenantId,
+                parentExecutionId: invocationId,
+                traceId: verifyTraceId,
+                callDepth: 0,
+                actorUsername: "verify",
+                allowedPlaybooks: verifyResolvedPlaybooks,
+              },
+              this.#callbackOptions.secret,
+            )
+          : undefined;
       const exec = await runner.run({
-        invocationId: randomUUID(),
+        invocationId,
+        traceId: verifyTraceId,
         tenantId,
         sourceCode,
         input: tc.input,
         timeoutMs: 15_000,
         ...(verifyResolvedConnectors
           ? { resolvedConnectors: verifyResolvedConnectors }
+          : {}),
+        ...(verifyResolvedPlaybooks.length > 0
+          ? {
+              resolvedPlaybooks: verifyResolvedPlaybooks,
+              callDepth: 0,
+              ...(this.#callbackOptions && verifyCallbackToken
+                ? {
+                    callbackUrl: this.#callbackOptions.url,
+                    callbackToken: verifyCallbackToken,
+                  }
+                : {}),
+            }
           : {}),
       });
 

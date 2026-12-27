@@ -20,7 +20,7 @@ interface WorkerPayload {
 }
 
 interface ParentMessage {
-  type: "init" | "connector_result";
+  type: "init" | "connector_result" | "playbook_result";
   payload?: WorkerPayload;
   id?: string;
   ok?: boolean;
@@ -126,14 +126,21 @@ async function main(): Promise<void> {
       resolveInit(msg.payload);
       return;
     }
-    if (msg.type === "connector_result" && msg.id) {
+    if (
+      (msg.type === "connector_result" || msg.type === "playbook_result") &&
+      msg.id
+    ) {
       const pending = pendingRpc.get(msg.id);
       if (!pending) return;
       pendingRpc.delete(msg.id);
       if (msg.ok) {
         pending.resolve(msg.body);
       } else {
-        pending.reject(new Error(msg.error ?? "Connector call failed"));
+        const fallback =
+          msg.type === "playbook_result"
+            ? "Playbook call failed"
+            : "Connector call failed";
+        pending.reject(new Error(msg.error ?? fallback));
       }
     }
   });
@@ -157,7 +164,24 @@ async function main(): Promise<void> {
     return new Promise((resolve, reject) => {
       pendingRpc.set(id, { resolve, reject });
       rawStdoutWrite(
-        `\n${RPC_PREFIX}${JSON.stringify({ id, alias: normalizedAlias, params })}\n`,
+        `\n${RPC_PREFIX}${JSON.stringify({ kind: "connector", id, alias: normalizedAlias, params })}\n`,
+      );
+    });
+  };
+
+  const callPlaybook = (
+    alias: string,
+    input: Record<string, unknown> = {},
+  ): Promise<unknown> => {
+    const normalizedAlias = String(alias ?? "").trim();
+    if (!normalizedAlias) {
+      return Promise.reject(new Error("Playbook alias must not be empty"));
+    }
+    const id = `rpc-${++rpcSeq}`;
+    return new Promise((resolve, reject) => {
+      pendingRpc.set(id, { resolve, reject });
+      rawStdoutWrite(
+        `\n${RPC_PREFIX}${JSON.stringify({ kind: "playbook", id, alias: normalizedAlias, input })}\n`,
       );
     });
   };
@@ -230,6 +254,9 @@ async function main(): Promise<void> {
     log: pushLog,
     connector: (alias: string) => ({
       call: (params?: Record<string, unknown>) => callConnector(alias, params),
+    }),
+    playbook: (alias: string) => ({
+      call: (input?: Record<string, unknown>) => callPlaybook(alias, input),
     }),
   };
 

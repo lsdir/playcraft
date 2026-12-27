@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { Redis } from "ioredis";
 import { DrizzleAgentBuildJobRepository } from "./agent-build/repository.ts";
 import { AgentBuildService } from "./agent-build/service.ts";
@@ -109,12 +110,25 @@ const connectorService = new ConnectorService(connectorRepository, {
   baseUrl: runtimeUrl,
   authToken: process.env.PLAYBOOK_RUNTIME_TOKEN,
 });
+const callbackSecret =
+  process.env.PLAYBOOK_CALLBACK_SECRET?.trim() ||
+  createHmac("sha256", config.secretEncryptionKey)
+    .update("playcraft:playbook-callback:v1")
+    .digest("hex");
+const callbackUrl = (
+  process.env.PLAYBOOK_CALLBACK_URL ??
+  `http://127.0.0.1:${config.port}/api/internal/playbooks/invoke`
+).trim();
 const playbookService = new PlaybookService(
   playbookRepository,
   playbookAiAssistant,
   playbookRunner,
   connectorService,
   playbookExecutionRepository,
+  {
+    secret: callbackSecret,
+    url: callbackUrl,
+  },
 );
 const agentBuildJobRepository = new DrizzleAgentBuildJobRepository(db);
 const agentBuildService = new AgentBuildService({
@@ -139,6 +153,7 @@ const app = buildApp({
   modelService,
   playbookService,
   playbookExecutionRepository,
+  playbookCallbackSecret: callbackSecret,
   connectorService,
   agentBuildService,
   isProduction: config.isProduction,

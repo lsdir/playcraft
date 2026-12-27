@@ -36,6 +36,20 @@ export interface PlaybookConnectorBinding {
   type?: ConnectorType;
 }
 
+export interface PlaybookDependencyBinding {
+  alias: string;
+  playbookId: string;
+  playbookVersionId: string;
+  playbookCode?: string;
+  playbookName?: string;
+  playbookVersion?: number;
+}
+
+export interface PlaybookVersionDependencies {
+  connectors: PlaybookConnectorBinding[];
+  playbooks: PlaybookDependencyBinding[];
+}
+
 export interface PlaybookDraft {
   sop: string;
   schemas: PlaybookSchemas;
@@ -44,6 +58,7 @@ export interface PlaybookDraft {
   generateModel: ModelRef | null;
   executeModel: ModelRef | null;
   connectors?: PlaybookConnectorBinding[];
+  playbooks?: PlaybookDependencyBinding[];
 }
 
 export interface PlaybookReference {
@@ -76,6 +91,7 @@ export interface PlaybookVersionItem {
   outputSchema: Record<string, unknown>;
   testCases?: PlaybookTestCase[];
   connectors?: PlaybookConnectorBinding[];
+  playbooks?: PlaybookDependencyBinding[];
   generateModel?: ModelRef | null;
   executeModel?: ModelRef | null;
   changelog: string;
@@ -105,6 +121,7 @@ export interface PlaybookDetail extends PlaybookItem {
   sop: string;
   testCases: PlaybookTestCase[];
   connectors?: PlaybookConnectorBinding[];
+  playbooks?: PlaybookDependencyBinding[];
   references: PlaybookReference[];
   generateModel: ModelRef | null;
   executeModel: ModelRef | null;
@@ -135,6 +152,7 @@ export interface UpdatePlaybookDraftRequest {
   sop?: string;
   testCases?: PlaybookTestCase[];
   connectors?: PlaybookConnectorBinding[];
+  playbooks?: PlaybookDependencyBinding[];
   references?: PlaybookReference[];
   generateModel?: ModelRef | null;
   executeModel?: ModelRef | null;
@@ -162,6 +180,14 @@ export interface StaticCheckResult {
 
 export type PlaybookAiScope = "sop" | "schema" | "tests" | "code";
 export type PlaybookAiRole = "user" | "assistant";
+
+export interface PlaybookAiMention {
+  kind: "connector" | "playbook";
+  id: string;
+  code: string;
+  name?: string;
+  version?: number;
+}
 
 export interface PlaybookAiMessageMetadata {
   providerId?: string;

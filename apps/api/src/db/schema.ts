@@ -22,6 +22,7 @@ import type {
   PlaybookSchemas,
   PlaybookStatus,
   PlaybookTestCase,
+  PlaybookVersionDependencies,
   ScheduleConfig,
   ScheduleType,
   TenantStatus,
@@ -360,6 +361,10 @@ export const playbookVersions = pgTable(
     // Stored as raw JSON text so valid RFC 8259 sequences like \u0000 never hit jsonb limits
     testCases: text("test_cases").notNull().default("[]"),
     sourceCode: text("source_code").notNull().default(""),
+    dependencies: jsonb("dependencies")
+      .$type<PlaybookVersionDependencies>()
+      .notNull()
+      .default({ connectors: [], playbooks: [] }),
     generateModel: jsonb("generate_model").$type<ModelRef | null>(),
     executeModel: jsonb("execute_model").$type<ModelRef | null>(),
     changelog: text("changelog").notNull().default(""),
@@ -585,35 +590,6 @@ export const connectorGrants = pgTable(
       table.tenantId,
       table.subjectType,
       table.subjectId,
-    ),
-  ],
-);
-
-export const playbookVersionConnectors = pgTable(
-  "playbook_version_connectors",
-  {
-    id: uuid("id").defaultRandom().primaryKey(),
-    tenantId: uuid("tenant_id")
-      .notNull()
-      .references(() => tenants.id, { onDelete: "cascade" }),
-    playbookVersionId: uuid("playbook_version_id")
-      .notNull()
-      .references(() => playbookVersions.id, { onDelete: "cascade" }),
-    connectorVersionId: uuid("connector_version_id")
-      .notNull()
-      .references(() => connectorVersions.id, { onDelete: "restrict" }),
-    alias: varchar("alias", { length: 64 }).notNull(),
-    createdAt: timestamp("created_at", { withTimezone: true })
-      .notNull()
-      .defaultNow(),
-  },
-  (table) => [
-    uniqueIndex("playbook_version_connectors_version_alias_unique").on(
-      table.playbookVersionId,
-      table.alias,
-    ),
-    index("playbook_version_connectors_connector_version_idx").on(
-      table.connectorVersionId,
     ),
   ],
 );

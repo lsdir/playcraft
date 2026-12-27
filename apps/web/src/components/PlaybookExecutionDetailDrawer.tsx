@@ -1,5 +1,6 @@
 import type {
   PlaybookExecutionDetail,
+  PlaybookExecutionItem,
   PlaybookExecutionLog,
   PlaybookExecutionStatus,
 } from "@pc/shared";
@@ -15,7 +16,10 @@ import {
   Typography,
   theme,
 } from "antd";
-import { fetchPlaybookExecutionDetail } from "../api/playbookExecutions.ts";
+import {
+  fetchPlaybookExecutionDetail,
+  fetchPlaybookExecutions,
+} from "../api/playbookExecutions.ts";
 import { useI18n } from "../preferences/I18nContext.tsx";
 import type { MessageKey } from "../preferences/messages.ts";
 
@@ -56,6 +60,19 @@ export function PlaybookExecutionDetailDrawer({
   });
 
   const detail: PlaybookExecutionDetail | undefined = detailQuery.data;
+
+  const traceQuery = useQuery({
+    queryKey: ["playbook-execution-trace", detail?.traceId],
+    queryFn: () =>
+      fetchPlaybookExecutions({
+        traceId: detail?.traceId,
+        page: 1,
+        pageSize: 100,
+      }),
+    enabled: Boolean(executionId && detail?.traceId),
+  });
+
+  const callChain = buildCallChain(traceQuery.data?.items ?? []);
 
   const formatDateTime = (iso: string | null) =>
     iso ? new Date(iso).toLocaleString() : "—";
@@ -183,6 +200,76 @@ export function PlaybookExecutionDetailDrawer({
             {formatDateTime(detail.finishedAt)}
           </Descriptions.Item>
         </Descriptions>
+
+        {callChain.length > 1 && (
+          <div>
+            <Text strong style={{ display: "block", marginBottom: 8 }}>
+              {t("executions.drawer.callChain")}
+            </Text>
+            <div
+              style={{
+                background: token.colorFillQuaternary,
+                border: `1px solid ${token.colorBorderSecondary}`,
+                borderRadius: token.borderRadius,
+                padding: 10,
+                display: "flex",
+                flexDirection: "column",
+                gap: 6,
+              }}
+            >
+              {callChain.map(({ item, depth }) => {
+                const isCurrent = item.id === detail.id;
+                return (
+                  <div
+                    key={item.id}
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 8,
+                      paddingLeft: depth * 18,
+                      paddingBlock: 4,
+                      paddingRight: 8,
+                      borderRadius: token.borderRadiusSM,
+                      background: isCurrent
+                        ? token.colorPrimaryBg
+                        : "transparent",
+                    }}
+                  >
+                    <Tag
+                      color={STATUS_TAG_COLOR[item.status]}
+                      style={{ marginInlineEnd: 0 }}
+                    >
+                      {t(`executions.status.${item.status}` as MessageKey)}
+                    </Tag>
+                    {onSelectExecution && !isCurrent ? (
+                      <Button
+                        type="link"
+                        size="small"
+                        style={{ paddingInline: 0 }}
+                        onClick={() => onSelectExecution(item.id)}
+                      >
+                        {item.playbookName}
+                      </Button>
+                    ) : (
+                      <Text strong={isCurrent}>{item.playbookName}</Text>
+                    )}
+                    {item.versionNumber !== null && (
+                      <Tag style={{ marginInlineEnd: 0 }}>
+                        v{item.versionNumber}
+                      </Tag>
+                    )}
+                    <Text
+                      type="secondary"
+                      style={{ marginLeft: "auto", fontSize: 12 }}
+                    >
+                      {item.durationMs !== null ? `${item.durationMs} ms` : "—"}
+                    </Text>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         <JsonSection
           title={t("executions.drawer.input")}
@@ -334,4 +421,43 @@ function JsonSection({
       )}
     </div>
   );
+}
+
+interface CallChainNode {
+  item: PlaybookExecutionItem;
+  depth: number;
+}
+
+function buildCallChain(
+  items: readonly PlaybookExecutionItem[],
+): CallChainNode[] {
+  if (items.length <= 1) return [];
+  const byId = new Set(items.map((item) => item.id));
+  const childrenMap = new Map<string | null, PlaybookExecutionItem[]>();
+
+  const sorted = [...items].sort((a, b) =>
+    a.createdAt.localeCompare(b.createdAt),
+  );
+  for (const item of sorted) {
+    const parentKey =
+      item.parentExecutionId && byId.has(item.parentExecutionId)
+        ? item.parentExecutionId
+        : null;
+    const list = childrenMap.get(parentKey) ?? [];
+    list.push(item);
+    childrenMap.set(parentKey, list);
+  }
+
+  const ordered: CallChainNode[] = [];
+  const visited = new Set<string>();
+  const walk = (parentId: string | null, depth: number) => {
+    for (const child of childrenMap.get(parentId) ?? []) {
+      if (visited.has(child.id)) continue;
+      visited.add(child.id);
+      ordered.push({ item: child, depth });
+      walk(child.id, depth + 1);
+    }
+  };
+  walk(null, 0);
+  return ordered;
 }

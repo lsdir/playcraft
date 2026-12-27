@@ -1,19 +1,26 @@
 import {
+  ApiOutlined,
   ArrowUpOutlined,
   CheckOutlined,
   ClearOutlined,
   CopyOutlined,
   DownOutlined,
+  FunctionOutlined,
   MenuUnfoldOutlined,
   SearchOutlined,
   UserOutlined,
 } from "@ant-design/icons";
-import type { ModelRef, PlaybookAiMessageMetadata } from "@pc/shared";
+import type {
+  ModelRef,
+  PlaybookAiMention,
+  PlaybookAiMessageMetadata,
+} from "@pc/shared";
 import { useQuery } from "@tanstack/react-query";
 import {
   App as AntdApp,
   Button,
   Card,
+  Empty,
   Input,
   Popover,
   Space,
@@ -25,6 +32,8 @@ import {
 } from "antd";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { fetchModelOptions } from "../api/admin.ts";
+import { listMockConnectors } from "../api/connectors.ts";
+import { fetchPlaybooks } from "../api/playbooks.ts";
 import { useAuth } from "../auth/AuthContext.tsx";
 import { useI18n } from "../preferences/I18nContext.tsx";
 import { useThemeMode } from "../preferences/ThemeContext.tsx";
@@ -72,7 +81,7 @@ export function formatSopRefRange(ref: {
   return `L${ref.startLine}:${ref.startColumn}-${ref.endLine}:${ref.endColumn}`;
 }
 
-export interface SopAiSidebarProps {
+export interface PlaybookAiSidebarProps {
   messages: SopAiMessage[];
   loading: boolean;
   canWrite: boolean;
@@ -95,12 +104,16 @@ export interface SopAiSidebarProps {
   onModelChange: (next: ModelRef | undefined, source?: "user" | "auto") => void;
   onFocusReference: (ref: SopAiReference) => void;
   onRemoveReference: (id: string) => void;
-  onSend: (prompt: string, usedRefIds: string[]) => void;
+  onSend: (
+    prompt: string,
+    usedRefIds: string[],
+    mentions?: PlaybookAiMention[],
+  ) => void;
   onClearChat: () => void;
   onClose: () => void;
 }
 
-export function SopAiSidebar({
+export function PlaybookAiSidebar({
   messages,
   loading,
   canWrite,
@@ -121,7 +134,7 @@ export function SopAiSidebar({
   onSend,
   onClearChat,
   onClose,
-}: SopAiSidebarProps) {
+}: PlaybookAiSidebarProps) {
   const { t } = useI18n();
   const { modal } = AntdApp.useApp();
   const { user } = useAuth();
@@ -136,6 +149,13 @@ export function SopAiSidebar({
   const [modelTriggerHovered, setModelTriggerHovered] = useState(false);
   const [hoveredModelKey, setHoveredModelKey] = useState<string | null>(null);
   const [modelSearch, setModelSearch] = useState("");
+  const [mentionPickerOpen, setMentionPickerOpen] = useState(false);
+  const [mentionQuery, setMentionQuery] = useState("");
+  const [mentionActiveIdx, setMentionActiveIdx] = useState(0);
+  const [pendingMentionInsert, setPendingMentionInsert] = useState<{
+    item: PlaybookAiMention;
+    seq: number;
+  } | null>(null);
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
@@ -259,13 +279,126 @@ export function SopAiSidebar({
     }
   }, [messages.length, loading]);
 
+  const mentionConnectorsQuery = useQuery({
+    queryKey: ["ai-mention-connectors"],
+    queryFn: () =>
+      listMockConnectors({
+        status: "enabled",
+        usableOnly: true,
+        page: 1,
+        pageSize: 100,
+      }),
+    enabled: mentionPickerOpen,
+    staleTime: 30_000,
+  });
+
+  const mentionPlaybooksQuery = useQuery({
+    queryKey: ["ai-mention-playbooks"],
+    queryFn: () =>
+      fetchPlaybooks({
+        status: "published",
+        page: 1,
+        pageSize: 100,
+      }),
+    enabled: mentionPickerOpen,
+    staleTime: 30_000,
+  });
+
+  const mentionKw = mentionQuery.trim().toLowerCase();
+  const mentionConnectors = useMemo(
+    () =>
+      (mentionConnectorsQuery.data?.items ?? []).filter(
+        (c) =>
+          c.activeVersion !== null &&
+          (!mentionKw ||
+            c.name.toLowerCase().includes(mentionKw) ||
+            c.code.toLowerCase().includes(mentionKw)),
+      ),
+    [mentionConnectorsQuery.data, mentionKw],
+  );
+  const mentionPlaybooks = useMemo(
+    () =>
+      (mentionPlaybooksQuery.data?.items ?? []).filter(
+        (p) =>
+          p.publishedVersionNumber !== null &&
+          (!mentionKw ||
+            p.name.toLowerCase().includes(mentionKw) ||
+            p.code.toLowerCase().includes(mentionKw)),
+      ),
+    [mentionPlaybooksQuery.data, mentionKw],
+  );
+
+  const flatMentionOptions = useMemo<PlaybookAiMention[]>(
+    () => [
+      ...mentionConnectors.map((c) => ({
+        kind: "connector" as const,
+        id: c.id,
+        code: c.code,
+        name: c.name,
+        version: c.activeVersion ?? undefined,
+      })),
+      ...mentionPlaybooks.map((p) => ({
+        kind: "playbook" as const,
+        id: p.id,
+        code: p.code,
+        name: p.name,
+        version: p.publishedVersionNumber ?? undefined,
+      })),
+    ],
+    [mentionConnectors, mentionPlaybooks],
+  );
+
+  const insertMentionItem = (item: PlaybookAiMention) => {
+    setPendingMentionInsert((prev) => ({
+      item,
+      seq: (prev?.seq ?? 0) + 1,
+    }));
+    setMentionPickerOpen(false);
+    setMentionQuery("");
+  };
+
+  const handleMentionKeyDown = (
+    key: "ArrowUp" | "ArrowDown" | "Enter" | "Escape",
+  ): boolean => {
+    if (!mentionPickerOpen) return false;
+    if (key === "Escape") {
+      setMentionPickerOpen(false);
+      return true;
+    }
+    if (flatMentionOptions.length === 0) return false;
+    if (key === "ArrowDown") {
+      setMentionActiveIdx((i) => (i + 1) % flatMentionOptions.length);
+      return true;
+    }
+    if (key === "ArrowUp") {
+      setMentionActiveIdx(
+        (i) => (i - 1 + flatMentionOptions.length) % flatMentionOptions.length,
+      );
+      return true;
+    }
+    if (key === "Enter") {
+      const target = flatMentionOptions[mentionActiveIdx];
+      if (target) insertMentionItem(target);
+      return true;
+    }
+    return false;
+  };
+
   const handleComposerSubmit = (
     serializedText: string,
     usedRefIds: string[],
+    mentions: PlaybookAiMention[],
   ) => {
-    if (!serializedText || loading || !canWrite) return;
+    if ((!serializedText && mentions.length === 0) || loading || !canWrite)
+      return;
     setClearSeq((s) => s + 1);
-    onSend(serializedText, usedRefIds);
+    setMentionPickerOpen(false);
+    setMentionQuery("");
+    onSend(
+      serializedText,
+      usedRefIds,
+      mentions.length > 0 ? mentions : undefined,
+    );
   };
 
   const renderMessageContent = (content: string) => {
@@ -689,6 +822,7 @@ export function SopAiSidebar({
       >
         <div
           style={{
+            position: "relative",
             border: `1px solid ${
               composerFocused ? token.colorBorder : token.colorBorderSecondary
             }`,
@@ -698,9 +832,181 @@ export function SopAiSidebar({
             transition: "border-color 0.2s ease",
           }}
         >
+          {mentionPickerOpen && (
+            <div
+              style={{
+                position: "absolute",
+                left: 0,
+                right: 0,
+                bottom: "calc(100% + 6px)",
+                zIndex: 20,
+                maxHeight: 260,
+                overflowY: "auto",
+                padding: 6,
+                borderRadius: token.borderRadiusLG,
+                background: token.colorBgElevated,
+                border: `1px solid ${token.colorBorderSecondary}`,
+                boxShadow: token.boxShadowSecondary,
+              }}
+            >
+              {flatMentionOptions.length === 0 ? (
+                <Empty
+                  image={Empty.PRESENTED_IMAGE_SIMPLE}
+                  description={t("playbooks.ai.mentionEmpty")}
+                  style={{ marginBlock: 12 }}
+                />
+              ) : (
+                <>
+                  {mentionConnectors.length > 0 && (
+                    <div style={{ marginBottom: 4 }}>
+                      <div
+                        style={{
+                          padding: "4px 8px 2px",
+                          fontSize: 11,
+                          color: token.colorTextQuaternary,
+                        }}
+                      >
+                        {t("menu.connectors")}
+                      </div>
+                      {mentionConnectors.map((c, idx) => {
+                        const active = idx === mentionActiveIdx;
+                        const item: PlaybookAiMention = {
+                          kind: "connector",
+                          id: c.id,
+                          code: c.code,
+                          name: c.name,
+                          version: c.activeVersion ?? undefined,
+                        };
+                        return (
+                          <button
+                            key={c.id}
+                            type="button"
+                            onMouseDown={(e) => e.preventDefault()}
+                            onMouseEnter={() => setMentionActiveIdx(idx)}
+                            onClick={() => insertMentionItem(item)}
+                            style={{
+                              width: "100%",
+                              display: "flex",
+                              alignItems: "center",
+                              justifyContent: "space-between",
+                              gap: 8,
+                              border: "none",
+                              cursor: "pointer",
+                              padding: "6px 8px",
+                              borderRadius: token.borderRadiusSM,
+                              background: active
+                                ? token.colorPrimaryBg
+                                : "transparent",
+                              color: active
+                                ? token.colorPrimary
+                                : token.colorText,
+                              fontSize: 12.5,
+                              textAlign: "left",
+                            }}
+                          >
+                            <Space size={6} style={{ minWidth: 0 }}>
+                              <ApiOutlined />
+                              <span
+                                style={{
+                                  overflow: "hidden",
+                                  textOverflow: "ellipsis",
+                                  whiteSpace: "nowrap",
+                                }}
+                              >
+                                {c.name}
+                              </span>
+                              <Text type="secondary" style={{ fontSize: 11 }}>
+                                {c.code}
+                              </Text>
+                            </Space>
+                            <Tag style={{ marginInlineEnd: 0 }}>
+                              v{c.activeVersion}
+                            </Tag>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                  {mentionPlaybooks.length > 0 && (
+                    <div>
+                      <div
+                        style={{
+                          padding: "4px 8px 2px",
+                          fontSize: 11,
+                          color: token.colorTextQuaternary,
+                        }}
+                      >
+                        {t("menu.playbooks")}
+                      </div>
+                      {mentionPlaybooks.map((p, idx) => {
+                        const flatIdx = mentionConnectors.length + idx;
+                        const active = flatIdx === mentionActiveIdx;
+                        const item: PlaybookAiMention = {
+                          kind: "playbook",
+                          id: p.id,
+                          code: p.code,
+                          name: p.name,
+                          version: p.publishedVersionNumber ?? undefined,
+                        };
+                        return (
+                          <button
+                            key={p.id}
+                            type="button"
+                            onMouseDown={(e) => e.preventDefault()}
+                            onMouseEnter={() => setMentionActiveIdx(flatIdx)}
+                            onClick={() => insertMentionItem(item)}
+                            style={{
+                              width: "100%",
+                              display: "flex",
+                              alignItems: "center",
+                              justifyContent: "space-between",
+                              gap: 8,
+                              border: "none",
+                              cursor: "pointer",
+                              padding: "6px 8px",
+                              borderRadius: token.borderRadiusSM,
+                              background: active
+                                ? token.colorPrimaryBg
+                                : "transparent",
+                              color: active
+                                ? token.colorPrimary
+                                : token.colorText,
+                              fontSize: 12.5,
+                              textAlign: "left",
+                            }}
+                          >
+                            <Space size={6} style={{ minWidth: 0 }}>
+                              <FunctionOutlined />
+                              <span
+                                style={{
+                                  overflow: "hidden",
+                                  textOverflow: "ellipsis",
+                                  whiteSpace: "nowrap",
+                                }}
+                              >
+                                {p.name}
+                              </span>
+                              <Text type="secondary" style={{ fontSize: 11 }}>
+                                {p.code}
+                              </Text>
+                            </Space>
+                            <Tag style={{ marginInlineEnd: 0 }}>
+                              v{p.publishedVersionNumber}
+                            </Tag>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          )}
           <SopInlineComposer
             references={references}
             pendingInsert={pendingInsert}
+            pendingMentionInsert={pendingMentionInsert}
+            mentionPickerOpen={mentionPickerOpen}
             disabled={!canWrite || loading}
             commandHistory={userCommandHistory}
             placeholder={t("playbooks.sop.aiComposerPlaceholder", {
@@ -713,6 +1019,14 @@ export function SopAiSidebar({
               if (target) onFocusReference(target);
             }}
             onRemoveReference={onRemoveReference}
+            onMentionStateChange={({ open, query }) => {
+              if (open !== mentionPickerOpen || query !== mentionQuery) {
+                setMentionActiveIdx(0);
+              }
+              setMentionPickerOpen(open);
+              setMentionQuery(query);
+            }}
+            onMentionKeyDown={handleMentionKeyDown}
             onSubmit={handleComposerSubmit}
             clearSeq={clearSeq}
             submitSeq={submitSeq}
@@ -729,172 +1043,197 @@ export function SopAiSidebar({
               borderTop: `1px solid ${token.colorBorderSecondary}`,
             }}
           >
-            <Popover
-              trigger="click"
-              placement="topLeft"
-              arrow={false}
-              open={modelPopoverOpen}
-              onOpenChange={(open) => {
-                if (!canWrite || loading) return;
-                setModelPopoverOpen(open);
-                if (!open) setModelSearch("");
-              }}
-              styles={{ body: { padding: 8, width: 236 } }}
-              content={
-                <div
-                  style={{ display: "flex", flexDirection: "column", gap: 6 }}
+            <Space size={2} style={{ minWidth: 0 }}>
+              <Tooltip title={t("playbooks.ai.mentionTooltip")}>
+                <Button
+                  type="text"
+                  size="small"
+                  disabled={!canWrite || loading}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => {
+                    setMentionPickerOpen((prev) => !prev);
+                    setMentionQuery("");
+                    setMentionActiveIdx(0);
+                  }}
+                  style={{
+                    paddingInline: 6,
+                    height: 26,
+                    fontWeight: 600,
+                    color: mentionPickerOpen
+                      ? token.colorPrimary
+                      : token.colorTextSecondary,
+                  }}
                 >
-                  <Input
-                    size="small"
-                    variant="filled"
-                    prefix={
-                      <SearchOutlined
-                        style={{ color: token.colorTextQuaternary }}
-                      />
-                    }
-                    value={modelSearch}
-                    onChange={(e) => setModelSearch(e.target.value)}
-                    placeholder={t("models.selector.placeholder")}
-                    allowClear
-                  />
-                  <div style={{ maxHeight: 220, overflowY: "auto" }}>
-                    {filteredGroups.map((group) => (
-                      <div key={group.providerId} style={{ marginBottom: 4 }}>
-                        <div
-                          style={{
-                            padding: "4px 8px 2px",
-                            fontSize: 11,
-                            color: token.colorTextQuaternary,
-                            userSelect: "none",
-                          }}
-                        >
-                          {group.providerName}
-                        </div>
-                        {group.models.map((item) => {
-                          const key = `${item.providerId}::${item.modelId}`;
-                          const isSelected =
-                            model?.providerId === item.providerId &&
-                            model?.modelId === item.modelId;
-                          const isHovered = hoveredModelKey === key;
-                          return (
-                            <button
-                              key={key}
-                              type="button"
-                              onMouseEnter={() => setHoveredModelKey(key)}
-                              onMouseLeave={() => setHoveredModelKey(null)}
-                              onClick={() => {
-                                onModelChange(
-                                  {
-                                    providerId: item.providerId,
-                                    modelId: item.modelId,
-                                  },
-                                  "user",
-                                );
-                                setModelPopoverOpen(false);
-                                setModelSearch("");
-                              }}
-                              style={{
-                                width: "100%",
-                                display: "flex",
-                                alignItems: "center",
-                                justifyContent: "space-between",
-                                gap: 8,
-                                border: "none",
-                                cursor: "pointer",
-                                padding: "5px 8px",
-                                borderRadius: token.borderRadiusSM,
-                                background: isSelected
-                                  ? token.colorPrimaryBg
-                                  : isHovered
-                                    ? token.colorFillTertiary
-                                    : "transparent",
-                                color: isSelected
-                                  ? token.colorPrimary
-                                  : token.colorText,
-                                fontSize: 12,
-                                lineHeight: "18px",
-                                textAlign: "left",
-                                transition: "background 0.15s ease",
-                              }}
-                            >
-                              <span
+                  @
+                </Button>
+              </Tooltip>
+              <Popover
+                trigger="click"
+                placement="topLeft"
+                arrow={false}
+                open={modelPopoverOpen}
+                onOpenChange={(open) => {
+                  if (!canWrite || loading) return;
+                  setModelPopoverOpen(open);
+                  if (!open) setModelSearch("");
+                }}
+                styles={{ body: { padding: 8, width: 236 } }}
+                content={
+                  <div
+                    style={{ display: "flex", flexDirection: "column", gap: 6 }}
+                  >
+                    <Input
+                      size="small"
+                      variant="filled"
+                      prefix={
+                        <SearchOutlined
+                          style={{ color: token.colorTextQuaternary }}
+                        />
+                      }
+                      value={modelSearch}
+                      onChange={(e) => setModelSearch(e.target.value)}
+                      placeholder={t("models.selector.placeholder")}
+                      allowClear
+                    />
+                    <div style={{ maxHeight: 220, overflowY: "auto" }}>
+                      {filteredGroups.map((group) => (
+                        <div key={group.providerId} style={{ marginBottom: 4 }}>
+                          <div
+                            style={{
+                              padding: "4px 8px 2px",
+                              fontSize: 11,
+                              color: token.colorTextQuaternary,
+                              userSelect: "none",
+                            }}
+                          >
+                            {group.providerName}
+                          </div>
+                          {group.models.map((item) => {
+                            const key = `${item.providerId}::${item.modelId}`;
+                            const isSelected =
+                              model?.providerId === item.providerId &&
+                              model?.modelId === item.modelId;
+                            const isHovered = hoveredModelKey === key;
+                            return (
+                              <button
+                                key={key}
+                                type="button"
+                                onMouseEnter={() => setHoveredModelKey(key)}
+                                onMouseLeave={() => setHoveredModelKey(null)}
+                                onClick={() => {
+                                  onModelChange(
+                                    {
+                                      providerId: item.providerId,
+                                      modelId: item.modelId,
+                                    },
+                                    "user",
+                                  );
+                                  setModelPopoverOpen(false);
+                                  setModelSearch("");
+                                }}
                                 style={{
-                                  overflow: "hidden",
-                                  textOverflow: "ellipsis",
-                                  whiteSpace: "nowrap",
+                                  width: "100%",
+                                  display: "flex",
+                                  alignItems: "center",
+                                  justifyContent: "space-between",
+                                  gap: 8,
+                                  border: "none",
+                                  cursor: "pointer",
+                                  padding: "5px 8px",
+                                  borderRadius: token.borderRadiusSM,
+                                  background: isSelected
+                                    ? token.colorPrimaryBg
+                                    : isHovered
+                                      ? token.colorFillTertiary
+                                      : "transparent",
+                                  color: isSelected
+                                    ? token.colorPrimary
+                                    : token.colorText,
+                                  fontSize: 12,
+                                  lineHeight: "18px",
+                                  textAlign: "left",
+                                  transition: "background 0.15s ease",
                                 }}
                               >
-                                {item.name}
-                              </span>
-                              {isSelected && (
-                                <CheckOutlined
+                                <span
                                   style={{
-                                    fontSize: 11,
-                                    flexShrink: 0,
-                                    color: token.colorPrimary,
+                                    overflow: "hidden",
+                                    textOverflow: "ellipsis",
+                                    whiteSpace: "nowrap",
                                   }}
-                                />
-                              )}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    ))}
+                                >
+                                  {item.name}
+                                </span>
+                                {isSelected && (
+                                  <CheckOutlined
+                                    style={{
+                                      fontSize: 11,
+                                      flexShrink: 0,
+                                      color: token.colorPrimary,
+                                    }}
+                                  />
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      ))}
+                    </div>
                   </div>
-                </div>
-              }
-            >
-              <button
-                type="button"
-                disabled={!canWrite || loading}
-                onMouseEnter={() => setModelTriggerHovered(true)}
-                onMouseLeave={() => setModelTriggerHovered(false)}
-                style={{
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: 6,
-                  maxWidth: 220,
-                  height: 26,
-                  padding: "0 8px",
-                  marginLeft: -4,
-                  border: "none",
-                  borderRadius: token.borderRadiusSM,
-                  cursor: !canWrite || loading ? "not-allowed" : "pointer",
-                  background:
-                    modelPopoverOpen || modelTriggerHovered
-                      ? token.colorFillTertiary
-                      : "transparent",
-                  color:
-                    modelPopoverOpen || modelTriggerHovered
-                      ? token.colorText
-                      : token.colorTextSecondary,
-                  fontSize: 12,
-                  fontWeight: 400,
-                  transition: "background 0.16s ease, color 0.16s ease",
-                }}
+                }
               >
-                <span
+                <button
+                  type="button"
+                  disabled={!canWrite || loading}
+                  onMouseEnter={() => setModelTriggerHovered(true)}
+                  onMouseLeave={() => setModelTriggerHovered(false)}
                   style={{
-                    overflow: "hidden",
-                    textOverflow: "ellipsis",
-                    whiteSpace: "nowrap",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 6,
+                    maxWidth: 220,
+                    height: 26,
+                    padding: "0 8px",
+                    marginLeft: -4,
+                    border: "none",
+                    borderRadius: token.borderRadiusSM,
+                    cursor: !canWrite || loading ? "not-allowed" : "pointer",
+                    background:
+                      modelPopoverOpen || modelTriggerHovered
+                        ? token.colorFillTertiary
+                        : "transparent",
+                    color:
+                      modelPopoverOpen || modelTriggerHovered
+                        ? token.colorText
+                        : token.colorTextSecondary,
+                    fontSize: 12,
+                    fontWeight: 400,
+                    transition: "background 0.16s ease, color 0.16s ease",
                   }}
                 >
-                  {activeModelName || t("models.selector.placeholder")}
-                </span>
-                <DownOutlined
-                  style={{
-                    fontSize: 10,
-                    flexShrink: 0,
-                    color: token.colorTextQuaternary,
-                    transform: modelPopoverOpen
-                      ? "rotate(180deg)"
-                      : "rotate(0deg)",
-                    transition: "transform 0.18s ease",
-                  }}
-                />
-              </button>
-            </Popover>
+                  <span
+                    style={{
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    {activeModelName || t("models.selector.placeholder")}
+                  </span>
+                  <DownOutlined
+                    style={{
+                      fontSize: 10,
+                      flexShrink: 0,
+                      color: token.colorTextQuaternary,
+                      transform: modelPopoverOpen
+                        ? "rotate(180deg)"
+                        : "rotate(0deg)",
+                      transition: "transform 0.18s ease",
+                    }}
+                  />
+                </button>
+              </Popover>
+            </Space>
             {loading && onStop ? (
               <Tooltip title="停止生成 (Esc)">
                 <Button
