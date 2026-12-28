@@ -18,13 +18,14 @@ apps/
   runtime/      Isolated playbook/function execution service (Node.js HTTP server + worker)
 packages/
   shared/       Shared TypeScript types and contracts
+e2e/            Playwright end-to-end tests, mock upstreams, and E2E helpers
 ```
 
 Development and verification tooling:
 
 - **Package manager**: `pnpm`
 - **Type checking**: `tsc --noEmit`
-- **Testing**: `Vitest`
+- **Testing**: `Vitest` (unit and route integration), `Playwright` (`@playwright/test`, Chromium, browser E2E)
 - **Linting and formatting**: `Biome`
 
 ## Technology stack

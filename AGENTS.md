@@ -19,6 +19,7 @@ Read the `AGENTS.md` inside each directory before working in it.
   - [apps/web/](apps/web/AGENTS.md) — React + Ant Design web console (static SPA)
   - [apps/runtime/](apps/runtime/AGENTS.md) — container entrypoint for executing function invocations
 - [packages/](packages/AGENTS.md) — internal libraries shared across multiple apps; no standalone services
+- `e2e/` — Playwright end-to-end tests, mock upstream servers, and database reset helpers; no product code
 - `docs/` — repository-level architecture and design documents; no code or agent skills
 - [.agents/](.agents/AGENTS.md) — agent skills and workspace customizations; no product code
 

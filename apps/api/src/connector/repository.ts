@@ -428,8 +428,10 @@ export class DrizzleConnectorRepository implements ConnectorRepository {
         .update(playbookVersions)
         .set({
           dependencies: {
+            ...existing.dependencies,
             connectors: nextConnectors,
             playbooks: existing.dependencies?.playbooks ?? [],
+            models: existing.dependencies?.models ?? [],
           },
         })
         .where(
