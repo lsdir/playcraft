@@ -224,7 +224,7 @@ export function registerInternalPlaybookRoutes(
         abortController.abort();
       }
     };
-    request.raw.on("close", onClose);
+    reply.raw.on("close", onClose);
 
     const started = Date.now();
     try {
@@ -273,7 +273,7 @@ export function registerInternalPlaybookRoutes(
         },
       };
     } finally {
-      request.raw.off("close", onClose);
+      reply.raw.off("close", onClose);
     }
   });
 }
