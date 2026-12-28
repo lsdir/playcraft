@@ -78,6 +78,8 @@ const CONNECTOR_ICON_SVG =
   '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></svg>';
 const PLAYBOOK_ICON_SVG =
   '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.3 1 2.1V17h6v-.2c0-.8.4-1.6 1-2.1A7 7 0 0 0 12 2Z"/></svg>';
+const MODEL_ICON_SVG =
+  '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>';
 
 function createMentionChipElement(
   item: PlaybookAiMention,
@@ -86,7 +88,13 @@ function createMentionChipElement(
   const chip = document.createElement("span");
   chip.contentEditable = "false";
   chip.dataset.mentionJson = JSON.stringify(item);
-  chip.innerHTML = `${item.kind === "connector" ? CONNECTOR_ICON_SVG : PLAYBOOK_ICON_SVG}<span></span>`;
+  const iconSvg =
+    item.kind === "connector"
+      ? CONNECTOR_ICON_SVG
+      : item.kind === "model"
+        ? MODEL_ICON_SVG
+        : PLAYBOOK_ICON_SVG;
+  chip.innerHTML = `${iconSvg}<span></span>`;
   const labelSpan = chip.querySelector("span");
   if (labelSpan) {
     labelSpan.textContent = item.name ?? item.code;

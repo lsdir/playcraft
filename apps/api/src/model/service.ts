@@ -5,6 +5,7 @@ import {
   type CreateModelProviderRequest,
   type ListModelProvidersQuery,
   MODEL_PROTOCOLS,
+  MODEL_PROVIDER_CODE_PATTERN,
   MODEL_TYPES,
   type ModelDefinition,
   type ModelMetadata,
@@ -13,12 +14,19 @@ import {
   type ModelProviderItem,
   type ModelType,
   type PaginatedResult,
+  type PlaybookModelChatResponse,
   type RemoteModelItem,
   type SaveModelProviderResponse,
   type TestModelResponse,
   type UpdateModelProviderRequest,
 } from "@pc/shared";
-import type { LanguageModel } from "ai";
+import {
+  type JSONSchema7,
+  type LanguageModel,
+  Output,
+  generateText,
+  jsonSchema,
+} from "ai";
 import {
   normalizePage,
   normalizePageSize,
@@ -103,11 +111,17 @@ export class ModelService {
     tenantId: string,
     input: CreateModelProviderRequest,
   ): Promise<SaveModelProviderResponse> {
+    const code = normalizeProviderCode(input.code);
     const name = normalizeProviderName(input.name);
     const protocol = parseProtocol(input.protocol);
     const baseUrl = validateProviderBaseUrl(input.baseUrl);
     const description = normalizeDescription(input.description);
     const enabled = input.enabled ?? true;
+
+    const existingCode = await this.#repo.findByCode(tenantId, code);
+    if (existingCode) {
+      throw new AppError(409, "MODEL_PROVIDER_CODE_EXISTS", "供应商编码已存在");
+    }
 
     const existing = await this.#repo.findByName(tenantId, name);
     if (existing) {
@@ -137,6 +151,7 @@ export class ModelService {
 
     const created = await this.#repo.create({
       tenantId,
+      code,
       name,
       protocol,
       baseUrl,
@@ -379,6 +394,7 @@ export class ModelService {
         })
         .map((model) => ({
           providerId: provider.id,
+          providerCode: provider.code,
           providerName: provider.name,
           protocol: provider.protocol,
           modelId: model.id,
@@ -389,6 +405,7 @@ export class ModelService {
       if (matchedModels.length > 0) {
         groups.push({
           providerId: provider.id,
+          providerCode: provider.code,
           providerName: provider.name,
           protocol: provider.protocol,
           models: matchedModels,
@@ -446,6 +463,88 @@ export class ModelService {
       providerId: provider.id,
       providerName: provider.name,
       modelId: model.id,
+    };
+  }
+
+  async listProvidersByIds(
+    tenantId: string,
+    ids: readonly string[],
+  ): Promise<ModelProviderItem[]> {
+    const records = await this.#repo.findByIds(tenantId, ids);
+    return records.map(toProviderItem);
+  }
+
+  async chatForPlaybook(
+    tenantId: string,
+    request: {
+      providerId: string;
+      modelId: string;
+      prompt: string;
+      messages: ReadonlyArray<{
+        role: "system" | "user" | "assistant";
+        content: string;
+      }>;
+      system?: string;
+      temperature?: number;
+      maxOutputTokens?: number;
+      outputSchema?: Record<string, unknown>;
+      abortSignal?: AbortSignal;
+    },
+  ): Promise<PlaybookModelChatResponse> {
+    const resolved = await this.resolveLanguageModel(
+      tenantId,
+      request.providerId,
+      request.modelId,
+    );
+
+    const baseParams = {
+      model: resolved.languageModel,
+      ...(request.system !== undefined ? { system: request.system } : {}),
+      ...(request.temperature !== undefined
+        ? { temperature: request.temperature }
+        : {}),
+      ...(request.maxOutputTokens !== undefined
+        ? { maxOutputTokens: request.maxOutputTokens }
+        : {}),
+      ...(request.abortSignal ? { abortSignal: request.abortSignal } : {}),
+      ...(request.outputSchema
+        ? {
+            output: Output.object({
+              schema: jsonSchema(request.outputSchema as JSONSchema7),
+            }),
+          }
+        : {}),
+    };
+
+    const result =
+      request.messages.length > 0
+        ? await generateText({
+            ...baseParams,
+            messages: request.messages.map((m) => ({
+              role: m.role,
+              content: m.content,
+            })),
+          })
+        : await generateText({ ...baseParams, prompt: request.prompt });
+
+    const inputTokens = result.usage?.inputTokens ?? 0;
+    const outputTokens = result.usage?.outputTokens ?? 0;
+    const totalTokens = result.usage?.totalTokens ?? inputTokens + outputTokens;
+    const isPlainObj =
+      Boolean(result.output) &&
+      typeof result.output === "object" &&
+      !Array.isArray(result.output);
+
+    return {
+      text: result.text ?? "",
+      ...(request.outputSchema && isPlainObj
+        ? { object: result.output as Record<string, unknown> }
+        : {}),
+      usage: {
+        inputTokens,
+        outputTokens,
+        totalTokens,
+      },
     };
   }
 
@@ -579,6 +678,7 @@ export class ModelService {
 function toProviderItem(record: ModelProviderRecord): ModelProviderItem {
   return {
     id: record.id,
+    code: record.code,
     name: record.name,
     protocol: record.protocol,
     baseUrl: record.baseUrl,
@@ -590,6 +690,18 @@ function toProviderItem(record: ModelProviderRecord): ModelProviderItem {
     createdAt: record.createdAt.toISOString(),
     updatedAt: record.updatedAt.toISOString(),
   };
+}
+
+function normalizeProviderCode(raw: string): string {
+  const code = (raw ?? "").trim().toLowerCase();
+  if (!MODEL_PROVIDER_CODE_PATTERN.test(code)) {
+    throw new AppError(
+      400,
+      "INVALID_MODEL_PROVIDER_CODE",
+      "供应商编码需为 2-64 位小写字母、数字或连字符，且以字母或数字开头",
+    );
+  }
+  return code;
 }
 
 function normalizeProviderName(raw: string): string {

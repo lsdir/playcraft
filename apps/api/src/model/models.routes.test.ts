@@ -162,6 +162,7 @@ describe("model management (crypto, validation, routes, isolation)", () => {
         url: "/api/admin/model-providers",
         headers: { cookie: adminCookie },
         payload: {
+          code: "openai-main",
           name: "OpenAI Main",
           protocol: "openai",
           baseUrl: "https://api.openai.com/v1/",
@@ -286,11 +287,26 @@ describe("model management (crypto, validation, routes, isolation)", () => {
       });
       expect(optionsRes.statusCode).toBe(200);
       expect(optionsRes.json().groups).toHaveLength(1);
+      expect(optionsRes.json().groups[0].providerCode).toBe("openai-main");
       expect(
         optionsRes
           .json()
           .groups[0].models.map((m: { modelId: string }) => m.modelId),
       ).toEqual(["gpt-4o"]);
+
+      // Duplicate provider code within the same tenant is rejected with 409.
+      const dupCodeRes = await app.inject({
+        method: "POST",
+        url: "/api/admin/model-providers",
+        headers: { cookie: adminCookie },
+        payload: {
+          code: "openai-main",
+          name: "OpenAI Duplicate",
+          protocol: "openai",
+          baseUrl: "https://api.openai.com/v1",
+        },
+      });
+      expect(dupCodeRes.statusCode).toBe(409);
 
       // 6. Strict tenant isolation: another tenant cannot see or invoke default tenant's providers.
       const createTenantRes = await app.inject({
@@ -329,6 +345,7 @@ describe("model management (crypto, validation, routes, isolation)", () => {
         url: "/api/admin/model-providers",
         headers: { cookie: adminCookie },
         payload: {
+          code: "acme-autosync",
           name: "Acme AutoSync",
           protocol: "openai",
           baseUrl: "https://api.openai.com/v1",

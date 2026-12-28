@@ -74,6 +74,21 @@ export const PLAYBOOK_CONTEXT_CONTRACT = `interface PlaybookContext {
   playbook(alias: string): {
     call(input?: Record<string, unknown>): Promise<unknown>;
   };
+  // 调用已绑定租户 chat 模型的受控入口（ref 为 "modelId@providerCode"）
+  model(ref: string): {
+    chat(request: {
+      prompt?: string;
+      system?: string;
+      messages?: ReadonlyArray<{ role: "system" | "user" | "assistant"; content: string }>;
+      temperature?: number;
+      maxTokens?: number;
+      outputSchema?: Record<string, unknown>;
+    }): Promise<{
+      text: string;
+      object?: Record<string, unknown>;
+      usage: { inputTokens: number; outputTokens: number; totalTokens: number };
+    }>;
+  };
 }`;
 
 export async function buildStreamMetadata(

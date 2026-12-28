@@ -10,8 +10,11 @@ import {
   type PlaybookExecutionRequest,
   type PlaybookExecutionResult,
   type PlaybookExecutorInfo,
+  type PlaybookModelChatRequest,
+  type PlaybookModelChatResponse,
   type ResolvedPlaybookConnector,
   type ResolvedPlaybookDependency,
+  type ResolvedPlaybookModel,
 } from "@pc/shared";
 import { executeHttpConnector } from "./connector-executor.ts";
 
@@ -165,6 +168,10 @@ export async function executePlaybookIsolated(
       for (const p of request.resolvedPlaybooks ?? []) {
         playbookMap.set(p.alias, p);
       }
+      const modelMap = new Map<string, ResolvedPlaybookModel>();
+      for (const m of request.resolvedModels ?? []) {
+        modelMap.set(m.alias, m);
+      }
 
       const child = spawn(
         process.execPath,
@@ -183,15 +190,19 @@ export async function executePlaybookIsolated(
         },
       );
 
+      const callbackAbortController = new AbortController();
+
       const finish = (res: PlaybookExecutionResult) => {
         if (finished) return;
         finished = true;
         clearTimeout(timer);
+        callbackAbortController.abort();
         abortSignal?.removeEventListener("abort", onAbort);
         resolve(res);
       };
 
       const killChild = () => {
+        callbackAbortController.abort();
         try {
           child.kill("SIGKILL");
         } catch {
@@ -217,56 +228,55 @@ export async function executePlaybookIsolated(
           body?: unknown;
           error?: string;
         },
-        type: "connector_result" | "playbook_result" = "connector_result",
+        type:
+          | "connector_result"
+          | "playbook_result"
+          | "model_result" = "connector_result",
       ) => {
         if (finished || child.stdin.destroyed || !child.stdin.writable) return;
         child.stdin.write(`${JSON.stringify({ type, ...payload })}\n`);
       };
 
-      const handlePlaybookRpc = async (
-        id: string,
-        alias: string,
-        input: Record<string, unknown>,
-      ) => {
-        const replyPlaybook = (payload: {
+      const postControlPlaneCallback = async <
+        T extends {
+          ok?: boolean;
+          error?: { code?: string; message?: string };
+        },
+      >(opts: {
+        id: string;
+        type: "model_result" | "playbook_result";
+        url: string | undefined;
+        urlField: string;
+        unconfiguredError: string;
+        label: string;
+        alias: string;
+        payload: Record<string, unknown>;
+        defaultErrorMessage: string;
+        extractSuccess: (
+          resJson: T,
+        ) => { ok: true; body: unknown; detail?: string } | { ok: false };
+      }) => {
+        const reply = (payload: {
           ok: boolean;
           body?: unknown;
           error?: string;
-        }) => sendRpcResponse({ id, ...payload }, "playbook_result");
+        }) => sendRpcResponse({ id: opts.id, ...payload }, opts.type);
 
-        playbookCallCount += 1;
-        if (playbookCallCount > MAX_PLAYBOOK_CALLS) {
-          replyPlaybook({
-            ok: false,
-            error: `Exceeded max playbook calls per invocation (${MAX_PLAYBOOK_CALLS})`,
-          });
-          return;
-        }
-        if (!playbookMap.has(alias)) {
-          replyPlaybook({
-            ok: false,
-            error: `Playbook "${alias}" is not bound to this playbook`,
-          });
-          return;
-        }
-        if (!request.callbackUrl || !request.callbackToken) {
-          replyPlaybook({
-            ok: false,
-            error: "Playbook callback channel is not configured",
-          });
+        if (!opts.url || !request.callbackToken) {
+          reply({ ok: false, error: opts.unconfiguredError });
           return;
         }
 
         const callStartedAt = Date.now();
         try {
-          const parsedCallbackUrl = new URL(request.callbackUrl);
+          const parsedCallbackUrl = new URL(opts.url);
           if (
             parsedCallbackUrl.protocol !== "http:" &&
             parsedCallbackUrl.protocol !== "https:"
           ) {
-            replyPlaybook({
+            reply({
               ok: false,
-              error: "Invalid callbackUrl protocol",
+              error: `Invalid ${opts.urlField} protocol`,
             });
             return;
           }
@@ -277,51 +287,149 @@ export async function executePlaybookIsolated(
               "content-type": "application/json",
               authorization: `Bearer ${request.callbackToken}`,
             },
-            body: JSON.stringify({ alias, input }),
-            signal: abortSignal,
+            body: JSON.stringify(opts.payload),
+            signal: callbackAbortController.signal,
           });
-          const resJson = (await response.json()) as Partial<
-            PlaybookExecutionResult & {
-              error?: { code?: string; message?: string };
-            }
-          >;
+          const resJson = (await response.json()) as T;
           const callDuration = Date.now() - callStartedAt;
-          if (!response.ok || !resJson.ok) {
+          const outcome =
+            response.ok && resJson.ok
+              ? opts.extractSuccess(resJson)
+              : { ok: false as const };
+          if (!outcome.ok) {
             const errCode = resJson.error?.code ?? `HTTP_${response.status}`;
-            const errMsg = resJson.error?.message ?? "子剧本调用失败";
+            const errMsg = resJson.error?.message ?? opts.defaultErrorMessage;
             connectorLogs.push({
               timestamp: new Date().toISOString(),
               level: "error",
-              message: `调用子剧本 ${alias} 失败：${errCode}（${callDuration}ms）`,
+              message: `调用${opts.label} ${opts.alias} 失败：${errCode}（${callDuration}ms）`,
             });
-            replyPlaybook({ ok: false, error: `${errCode}: ${errMsg}` });
+            reply({ ok: false, error: `${errCode}: ${errMsg}` });
             return;
           }
+          const suffix = outcome.detail
+            ? `${outcome.detail}, ${callDuration}ms`
+            : `${callDuration}ms`;
           connectorLogs.push({
             timestamp: new Date().toISOString(),
             level: "info",
-            message: `调用子剧本 ${alias} 成功（${callDuration}ms）`,
+            message: `调用${opts.label} ${opts.alias} 成功（${suffix}）`,
           });
-          replyPlaybook({ ok: true, body: resJson.output ?? {} });
+          reply({ ok: true, body: outcome.body });
         } catch (err) {
           const callDuration = Date.now() - callStartedAt;
           const errMsg = err instanceof Error ? err.message : String(err);
           connectorLogs.push({
             timestamp: new Date().toISOString(),
             level: "error",
-            message: `调用子剧本 ${alias} 失败：${errMsg}（${callDuration}ms）`,
+            message: `调用${opts.label} ${opts.alias} 失败：${errMsg}（${callDuration}ms）`,
           });
-          replyPlaybook({ ok: false, error: errMsg });
+          reply({ ok: false, error: errMsg });
         }
+      };
+
+      const handleModelRpc = async (
+        id: string,
+        alias: string,
+        chatRequest: PlaybookModelChatRequest,
+      ) => {
+        if (!modelMap.has(alias)) {
+          sendRpcResponse(
+            {
+              id,
+              ok: false,
+              error: `Model "${alias}" is not bound to this playbook`,
+            },
+            "model_result",
+          );
+          return;
+        }
+        await postControlPlaneCallback<{
+          ok?: boolean;
+          data?: PlaybookModelChatResponse;
+          durationMs?: number;
+          error?: { code?: string; message?: string };
+        }>({
+          id,
+          type: "model_result",
+          url: request.llmCallbackUrl,
+          urlField: "llmCallbackUrl",
+          unconfiguredError: "Model callback channel is not configured",
+          label: "模型",
+          alias,
+          payload: { alias, request: chatRequest },
+          defaultErrorMessage: "模型调用失败",
+          extractSuccess: (resJson) => {
+            if (!resJson.data) return { ok: false };
+            const usage = resJson.data.usage;
+            return {
+              ok: true,
+              body: resJson.data,
+              detail: `in: ${usage.inputTokens}, out: ${usage.outputTokens}`,
+            };
+          },
+        });
+      };
+
+      const handlePlaybookRpc = async (
+        id: string,
+        alias: string,
+        input: Record<string, unknown>,
+      ) => {
+        playbookCallCount += 1;
+        if (playbookCallCount > MAX_PLAYBOOK_CALLS) {
+          sendRpcResponse(
+            {
+              id,
+              ok: false,
+              error: `Exceeded max playbook calls per invocation (${MAX_PLAYBOOK_CALLS})`,
+            },
+            "playbook_result",
+          );
+          return;
+        }
+        if (!playbookMap.has(alias)) {
+          sendRpcResponse(
+            {
+              id,
+              ok: false,
+              error: `Playbook "${alias}" is not bound to this playbook`,
+            },
+            "playbook_result",
+          );
+          return;
+        }
+        await postControlPlaneCallback<
+          Partial<
+            PlaybookExecutionResult & {
+              error?: { code?: string; message?: string };
+            }
+          >
+        >({
+          id,
+          type: "playbook_result",
+          url: request.callbackUrl,
+          urlField: "callbackUrl",
+          unconfiguredError: "Playbook callback channel is not configured",
+          label: "子剧本",
+          alias,
+          payload: { alias, input },
+          defaultErrorMessage: "子剧本调用失败",
+          extractSuccess: (resJson) => ({
+            ok: true,
+            body: resJson.output ?? {},
+          }),
+        });
       };
 
       const handleRpcLine = async (jsonText: string) => {
         let req: {
-          kind?: "connector" | "playbook";
+          kind?: "connector" | "playbook" | "model";
           id?: string;
           alias?: string;
           params?: Record<string, unknown>;
           input?: Record<string, unknown>;
+          request?: PlaybookModelChatRequest;
         };
         try {
           req = JSON.parse(jsonText) as typeof req;
@@ -329,6 +437,17 @@ export async function executePlaybookIsolated(
           return;
         }
         if (!req.id || !req.alias) return;
+
+        if (req.kind === "model") {
+          const safeReq =
+            req.request &&
+            typeof req.request === "object" &&
+            !Array.isArray(req.request)
+              ? req.request
+              : {};
+          await handleModelRpc(req.id, req.alias, safeReq);
+          return;
+        }
 
         if (req.kind === "playbook") {
           const safeInput =

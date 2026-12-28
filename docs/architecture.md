@@ -63,9 +63,13 @@ Development and verification tooling:
   `executor.ts` / `worker.ts` inside Node.js 24 LTS. Playbook workers access
   external HTTP resources exclusively through `ctx.connector(alias).call(params)`
   over stdio RPC routed to `connector-executor.ts` (Origin-locked,
-  `redirect: "manual"`, SSRF-guarded, context-aware placeholder escaping). The
-  control plane also retains the **`dockerode`** dependency for Docker Engine
-  API container orchestration.
+  `redirect: "manual"`, SSRF-guarded, context-aware placeholder escaping), and
+  invoke bound child playbooks (`ctx.playbook(alias).call(input)`) or tenant
+  chat models (`ctx.model("<modelId>@<providerCode>").chat(...)`) over the
+  same stdio RPC via stateless HMAC-authenticated control-plane callbacks
+  (`POST /api/internal/playbooks/invoke` and `POST /api/internal/playbooks/llm`)
+  so no API keys enter the worker sandbox. The control plane also retains the
+  **`dockerode`** dependency for Docker Engine API container orchestration.
 
 ### Web console (`apps/web`)
 
@@ -122,5 +126,6 @@ Development and verification tooling:
 - **Isolation & execution**: Invocations are dispatched from the control plane
   to `apps/runtime` (`POST /invoke` and `POST /connector-test`), which executes
   code via an isolated worker with global network APIs disabled and forwards
-  only bound `ctx.connector(alias).call(params)` requests through the runtime
-  parent process without connecting directly to PostgreSQL or object storage.
+  only bound `ctx.connector(alias).call(params)`, `ctx.playbook(alias).call(input)`,
+  and `ctx.model(ref).chat(...)` requests through the runtime parent process
+  without connecting directly to PostgreSQL or object storage.

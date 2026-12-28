@@ -18,7 +18,9 @@ import type {
   PlaybookDependencyBinding,
   PlaybookDetail,
   PlaybookItem,
+  PlaybookModelBinding,
 } from "@pc/shared";
+import { formatPlaybookModelAlias } from "@pc/shared";
 import { generateText, stepCountIs, tool } from "ai";
 import { z } from "zod";
 import type { ConnectorService } from "../connector/service.ts";
@@ -263,6 +265,44 @@ export class AgentBuildService {
     });
   }
 
+  #buildSearchModelsTool(tenantId: string) {
+    return tool({
+      description:
+        "检索当前租户下已启用的 chat 模型列表，返回 ref（modelId@providerCode）、模型名、供应商编码与供应商名。",
+      inputSchema: z.object({
+        keyword: z.string().optional().describe("可选的搜索关键词"),
+      }),
+      execute: async ({ keyword }) => {
+        const groups = await this.#modelService.listModelOptions(tenantId, {
+          modelType: "chat",
+        });
+        const kw = keyword?.trim().toLowerCase() ?? "";
+        const models = groups
+          .flatMap((group) =>
+            group.models.map((m) => ({
+              alias: formatPlaybookModelAlias(m.modelId, group.providerCode),
+              providerId: group.providerId,
+              providerCode: group.providerCode,
+              providerName: group.providerName,
+              modelId: m.modelId,
+              modelName: m.name,
+            })),
+          )
+          .filter(
+            (m) =>
+              !kw ||
+              m.alias.toLowerCase().includes(kw) ||
+              m.modelName.toLowerCase().includes(kw) ||
+              m.modelId.toLowerCase().includes(kw) ||
+              m.providerName.toLowerCase().includes(kw) ||
+              m.providerCode.toLowerCase().includes(kw),
+          )
+          .slice(0, 30);
+        return { total: models.length, models };
+      },
+    });
+  }
+
   async #clarify(
     tenantId: string,
     targetType: AgentBuildTargetType,
@@ -292,7 +332,7 @@ export class AgentBuildService {
 ${domainFocus}
 ${
   targetType === "playbook"
-    ? "你可以按需调用 search_connectors 查询当前租户是否已有可用的连接器，以及调用 search_playbooks 查询是否已有可复用的已发布子剧本，避免询问多余的问题。"
+    ? "你可以按需调用 search_connectors 查询当前租户是否已有可用的连接器，调用 search_playbooks 查询是否已有可复用的已发布子剧本，以及调用 search_models 查询可用的 chat 模型，避免询问多余的问题。"
     : ""
 }
 
@@ -336,6 +376,7 @@ ${formatClarificationsText(history)}`;
                   connectorAccessFilter,
                 ),
                 search_playbooks: this.#buildSearchPlaybooksTool(tenantId),
+                search_models: this.#buildSearchModelsTool(tenantId),
               },
               stopWhen: stepCountIs(5),
             }
@@ -734,15 +775,17 @@ ${formatClarificationsText(history)}`;
         meta.connectorAccessFilter,
       );
       const searchPlaybooksTool = this.#buildSearchPlaybooksTool(job.tenantId);
+      const searchModelsTool = this.#buildSearchModelsTool(job.tenantId);
       const sopGen = await generateText({
         model: languageModel,
         abortSignal: signal,
         system: `你是 Playcraft 的剧本流程说明（SOP）编写专家。
 核心原则：
 1. 先查后写，优先复用：
-   - 剧本运行在受控沙箱中（入口为 \`export async function execute(input, ctx)\`），不能自由发起网络请求，也不能在运行时动态搜索连接器或剧本目录。
+   - 剧本运行在受控沙箱中（入口为 \`export async function execute(input, ctx)\`），不能自由发起网络请求，也不能在运行时动态搜索连接器、剧本或模型目录。
    - 若需求可能涉及外部系统、接口或健康检查，必须先调用 \`search_connectors\` 查询已启用的连接器。
    - 若需求可能复用平台已有能力，必须先调用 \`search_playbooks\` 查询已发布的子剧本。
+   - 若需求需要语义分类、摘要、抽取等 LLM 推理能力，调用 \`search_models\` 查询已启用的 chat 模型，并在 SOP 中写明调用方式 \`ctx.model("<modelId>@<providerCode>").chat(...)\`。
    - 若已有连接器或子剧本能直接满足需求，SOP 的输入与输出应直接对齐它，明确写明调用方式（\`ctx.connector("<编码>").call(params)\` 或 \`ctx.playbook("<编码>").call(input)\`），不要重复造轮子。
 2. 最小够用与边界三分法：
    - 不要写平台已兜底的内容：超时控制、网络重试、耗时统计（duration_ms）、时间戳（timestamp）、敏感信息脱敏（redacted）、连接器查找与权限校验。
@@ -753,6 +796,7 @@ ${formatClarificationsText(history)}`;
         tools: {
           search_connectors: searchConnectorsTool,
           search_playbooks: searchPlaybooksTool,
+          search_models: searchModelsTool,
         },
         stopWhen: stepCountIs(5),
       });
@@ -777,8 +821,48 @@ ${formatClarificationsText(history)}`;
       await flush("running");
       let draftConnectors: PlaybookConnectorBinding[] = [];
       let draftPlaybooks: PlaybookDependencyBinding[] = [];
+      let draftModels: PlaybookModelBinding[] = [];
       const connectorSchemasNote: string[] = [];
       const playbookSchemasNote: string[] = [];
+      const setModelsTool = tool({
+        description:
+          "设置当前剧本草稿依赖的 chat 模型列表（整组替换）。ref 格式为 modelId@providerCode。",
+        inputSchema: z.object({
+          modelRefs: z.array(z.string().min(1)),
+        }),
+        execute: async ({ modelRefs }) => {
+          const groups = await this.#modelService.listModelOptions(
+            job.tenantId,
+            { modelType: "chat" },
+          );
+          const available = new Map<string, PlaybookModelBinding>();
+          for (const g of groups) {
+            for (const m of g.models) {
+              const alias = formatPlaybookModelAlias(m.modelId, g.providerCode);
+              available.set(alias, {
+                alias,
+                providerId: g.providerId,
+                modelId: m.modelId,
+                providerCode: g.providerCode,
+                providerName: g.providerName,
+                modelName: m.name,
+              });
+            }
+          }
+          const valid: PlaybookModelBinding[] = [];
+          const seen = new Set<string>();
+          for (const ref of modelRefs) {
+            const trimmed = ref.trim();
+            if (!trimmed || seen.has(trimmed)) continue;
+            const match = available.get(trimmed);
+            if (!match) continue;
+            seen.add(trimmed);
+            valid.push(match);
+          }
+          draftModels = valid;
+          return { updated: true, count: draftModels.length };
+        },
+      });
       const setPlaybooksTool = tool({
         description:
           "设置当前剧本草稿依赖的子剧本列表（整组替换，发布时才会正式锁版）。alias 通常使用子剧本 code。",
@@ -861,13 +945,15 @@ ${formatClarificationsText(history)}`;
         model: languageModel,
         abortSignal: signal,
         system:
-          "请检查以下剧本流程说明是否需要调用外部连接器或已有已发布子剧本。如果需要连接器，先调用 search_connectors 再调用 set_connectors；如果需要子剧本，先调用 search_playbooks 再调用 set_playbooks；如果都不需要，直接回复「无需依赖」。",
+          "请检查以下剧本流程说明是否需要调用外部连接器、已有已发布子剧本或租户 chat 模型。如果需要连接器，先调用 search_connectors 再调用 set_connectors；如果需要子剧本，先调用 search_playbooks 再调用 set_playbooks；如果需要模型推理，先调用 search_models 再调用 set_models；如果都不需要，直接回复「无需依赖」。",
         prompt: `剧本名称：${meta.name}\n流程说明：\n${sop}`,
         tools: {
           search_connectors: searchConnectorsTool,
           set_connectors: setConnectorsTool,
           search_playbooks: searchPlaybooksTool,
           set_playbooks: setPlaybooksTool,
+          search_models: searchModelsTool,
+          set_models: setModelsTool,
         },
         stopWhen: stepCountIs(5),
       });
@@ -883,6 +969,13 @@ ${formatClarificationsText(history)}`;
           "spec",
           "ok",
           `已设置子剧本依赖：${draftPlaybooks.map((b) => b.playbookCode).join("、")}`,
+        );
+      }
+      if (draftModels.length > 0) {
+        addEvent(
+          "spec",
+          "ok",
+          `已设置模型依赖：${draftModels.map((b) => b.alias).join("、")}`,
         );
       }
 
@@ -940,6 +1033,7 @@ ${formatClarificationsText(history)}`;
           testCases,
           connectors: draftConnectors,
           playbooks: draftPlaybooks,
+          models: draftModels,
           generateModel: modelRef,
         },
       );
@@ -972,10 +1066,20 @@ ${formatClarificationsText(history)}`;
           }`,
         );
       }
+      if (draftModels.length > 0) {
+        boundParts.push(
+          `已配置的模型依赖（必须通过 ctx.model(ref).chat({ prompt, system?, outputSchema? }) 调用）：\n${draftModels
+            .map(
+              (m) =>
+                `- ref="${m.alias}" (${m.modelName ?? m.modelId}，供应商：${m.providerName ?? m.providerCode ?? ""})`,
+            )
+            .join("\n")}`,
+        );
+      }
       const boundSummary =
         boundParts.length > 0
           ? boundParts.join("\n\n")
-          : "当前剧本未依赖任何外部连接器或子剧本。";
+          : "当前剧本未依赖任何外部连接器、子剧本或模型。";
       const codeGen = await generateText({
         model: languageModel,
         system: `你是 Playcraft 的 TypeScript 剧本代码生成专家。
