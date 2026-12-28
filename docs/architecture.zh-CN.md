@@ -17,13 +17,14 @@ apps/
   runtime/      隔离执行剧本/函数的运行时服务（Node.js HTTP 服务 + worker）
 packages/
   shared/       前后端共享的 TypeScript 类型与契约
+e2e/            Playwright 端到端测试、本地 Mock 上游服务与辅助脚本
 ```
 
 工程与质量工具：
 
 - **包管理**：`pnpm`
 - **类型检查**：`tsc --noEmit`
-- **测试**：`Vitest`
+- **测试**：`Vitest`（单元与路由集成测试）、`Playwright`（`@playwright/test`，Chromium 浏览器 E2E 测试）
 - **代码规范与格式化**：`Biome`
 
 ## 技术栈

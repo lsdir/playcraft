@@ -6,6 +6,8 @@ dist/
 apps/docs/.vitepress/cache/
 apps/docs/.vitepress/dist/
 coverage/
+playwright-report/
+test-results/
 *.tsbuildinfo
 .env
 .env.local
