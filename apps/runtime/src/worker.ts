@@ -5,6 +5,8 @@ import type {
   PlaybookExecutionContext,
   PlaybookExecutionLog,
   PlaybookLogLevel,
+  PlaybookModelChatRequest,
+  PlaybookModelChatResponse,
 } from "@pc/shared";
 
 const RESULT_PREFIX = "__PC_RUNTIME_RESULT__:";
@@ -20,7 +22,7 @@ interface WorkerPayload {
 }
 
 interface ParentMessage {
-  type: "init" | "connector_result" | "playbook_result";
+  type: "init" | "connector_result" | "playbook_result" | "model_result";
   payload?: WorkerPayload;
   id?: string;
   ok?: boolean;
@@ -127,7 +129,9 @@ async function main(): Promise<void> {
       return;
     }
     if (
-      (msg.type === "connector_result" || msg.type === "playbook_result") &&
+      (msg.type === "connector_result" ||
+        msg.type === "playbook_result" ||
+        msg.type === "model_result") &&
       msg.id
     ) {
       const pending = pendingRpc.get(msg.id);
@@ -139,7 +143,9 @@ async function main(): Promise<void> {
         const fallback =
           msg.type === "playbook_result"
             ? "Playbook call failed"
-            : "Connector call failed";
+            : msg.type === "model_result"
+              ? "Model call failed"
+              : "Connector call failed";
         pending.reject(new Error(msg.error ?? fallback));
       }
     }
@@ -182,6 +188,26 @@ async function main(): Promise<void> {
       pendingRpc.set(id, { resolve, reject });
       rawStdoutWrite(
         `\n${RPC_PREFIX}${JSON.stringify({ kind: "playbook", id, alias: normalizedAlias, input })}\n`,
+      );
+    });
+  };
+
+  const callModelChat = (
+    ref: string,
+    request: PlaybookModelChatRequest,
+  ): Promise<PlaybookModelChatResponse> => {
+    const normalizedRef = String(ref ?? "").trim();
+    if (!normalizedRef) {
+      return Promise.reject(new Error("Model reference must not be empty"));
+    }
+    const id = `rpc-${++rpcSeq}`;
+    return new Promise((resolve, reject) => {
+      pendingRpc.set(id, {
+        resolve: resolve as (val: unknown) => void,
+        reject,
+      });
+      rawStdoutWrite(
+        `\n${RPC_PREFIX}${JSON.stringify({ kind: "model", id, alias: normalizedRef, request })}\n`,
       );
     });
   };
@@ -257,6 +283,9 @@ async function main(): Promise<void> {
     }),
     playbook: (alias: string) => ({
       call: (input?: Record<string, unknown>) => callPlaybook(alias, input),
+    }),
+    model: (ref: string) => ({
+      chat: (request: PlaybookModelChatRequest) => callModelChat(ref, request),
     }),
   };
 

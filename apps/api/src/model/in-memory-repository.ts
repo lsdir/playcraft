@@ -58,6 +58,33 @@ export class InMemoryModelProviderRepository
     return cloneRecord(record);
   }
 
+  async findByIds(
+    tenantId: string,
+    ids: readonly string[],
+  ): Promise<ModelProviderRecord[]> {
+    const uniqueIds = new Set(ids.filter(Boolean));
+    const matched: ModelProviderRecord[] = [];
+    for (const id of uniqueIds) {
+      const record = this.#records.get(id);
+      if (record && record.tenantId === tenantId) {
+        matched.push(cloneRecord(record));
+      }
+    }
+    return matched;
+  }
+
+  async findByCode(
+    tenantId: string,
+    code: string,
+  ): Promise<ModelProviderRecord | null> {
+    for (const record of this.#records.values()) {
+      if (record.tenantId === tenantId && record.code === code) {
+        return cloneRecord(record);
+      }
+    }
+    return null;
+  }
+
   async findByName(
     tenantId: string,
     name: string,
@@ -77,6 +104,7 @@ export class InMemoryModelProviderRepository
     const record: ModelProviderRecord = {
       id: randomUUID(),
       tenantId: input.tenantId,
+      code: input.code,
       name: input.name,
       protocol: input.protocol,
       baseUrl: input.baseUrl,

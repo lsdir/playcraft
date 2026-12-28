@@ -61,13 +61,11 @@ import {
   fetchPlaybookDetail,
   generateTestCasesWithAiRemote,
   loadLastUsedAiModel,
-  loadLastUsedExecuteModel,
   publishPlaybook,
   restoreVersionToDraft,
   rollbackPlaybookVersion,
   runAdmissionGenerationRemote,
   saveLastUsedAiModel,
-  saveLastUsedExecuteModel,
   streamCodeWithAiRemote,
   streamSchemaWithAiRemote,
   streamSopWithAiRemote,
@@ -82,6 +80,7 @@ import {
   type CodeFloatingSelection,
 } from "../components/CodeEditorCard.tsx";
 import { ConnectorBindingsCard } from "../components/ConnectorBindingsCard.tsx";
+import { ModelBindingsCard } from "../components/ModelBindingsCard.tsx";
 import { ModelSelector } from "../components/ModelSelector.tsx";
 import {
   PlaybookAiSidebar,
@@ -245,9 +244,6 @@ export function PlaybookEditorPage() {
   const [code, setCode] = useState("");
   const [inputSchemaText, setInputSchemaText] = useState("{}");
   const [outputSchemaText, setOutputSchemaText] = useState("{}");
-  const [executeModel, setExecuteModel] = useState<ModelRef | undefined>(
-    undefined,
-  );
 
   const [verificationResult, setVerificationResult] =
     useState<CodeVerificationResult | null>(null);
@@ -451,6 +447,9 @@ export function PlaybookEditorPage() {
   const [playbookBindings, setPlaybookBindings] = useState<
     NonNullable<PlaybookDetail["playbooks"]>
   >([]);
+  const [modelBindings, setModelBindings] = useState<
+    NonNullable<PlaybookDetail["models"]>
+  >([]);
   const [settingsForm] = Form.useForm<SettingsFormValues>();
   const [versionsOpen, setVersionsOpen] = useState(false);
 
@@ -538,11 +537,6 @@ export function PlaybookEditorPage() {
     }
   };
 
-  const handleExecuteModelChange = (next: ModelRef | undefined) => {
-    setExecuteModel(next);
-    saveLastUsedExecuteModel(activeTenantCode, next);
-  };
-
   const hydratedPlaybookIdRef = useRef<string | null>(null);
 
   useEffect(() => {
@@ -554,11 +548,10 @@ export function PlaybookEditorPage() {
     setTestCases(fn.testCases);
     setConnectorBindings(fn.connectors ?? []);
     setPlaybookBindings(fn.playbooks ?? []);
+    setModelBindings(fn.models ?? []);
     setCode(fn.draftCode);
     setInputSchemaText(JSON.stringify(fn.draftInputSchema, null, 2));
     setOutputSchemaText(JSON.stringify(fn.draftOutputSchema, null, 2));
-    const lastExecModel = loadLastUsedExecuteModel(activeTenantCode);
-    setExecuteModel(lastExecModel ?? fn.executeModel ?? undefined);
     setVerificationResult(null);
     setVerifiedCodeSnapshot(null);
     setGateSteps(null);
@@ -657,7 +650,7 @@ export function PlaybookEditorPage() {
     setOutputSchemaText(JSON.stringify(updated.draftOutputSchema, null, 2));
     setConnectorBindings(updated.connectors ?? []);
     setPlaybookBindings(updated.playbooks ?? []);
-    setExecuteModel(updated.executeModel ?? undefined);
+    setModelBindings(updated.models ?? []);
   };
 
   const hasUnsavedChanges = useMemo(() => {
@@ -682,12 +675,7 @@ export function PlaybookEditorPage() {
     ) {
       return true;
     }
-    const savedExec = fn.executeModel ?? null;
-    const currentExec = executeModel ?? null;
-    if (
-      (savedExec?.providerId ?? null) !== (currentExec?.providerId ?? null) ||
-      (savedExec?.modelId ?? null) !== (currentExec?.modelId ?? null)
-    ) {
+    if (JSON.stringify(modelBindings) !== JSON.stringify(fn.models ?? [])) {
       return true;
     }
     return false;
@@ -700,7 +688,7 @@ export function PlaybookEditorPage() {
     testCases,
     connectorBindings,
     playbookBindings,
-    executeModel,
+    modelBindings,
   ]);
 
   const resolveCurrentSchemas = (): {
@@ -741,11 +729,11 @@ export function PlaybookEditorPage() {
         testCases,
         connectors: connectorBindings,
         playbooks: playbookBindings,
+        models: modelBindings,
         draftCode: code,
         draftInputSchema: inputSchema,
         draftOutputSchema: outputSchema,
         generateModel: aiChatModel ?? null,
-        executeModel: executeModel ?? null,
       });
       return { updated, silent: Boolean(opts?.silent) };
     },
@@ -1242,6 +1230,7 @@ export function PlaybookEditorPage() {
                   outputSchema?: Record<string, unknown>;
                   connectors?: NonNullable<PlaybookDetail["connectors"]>;
                   playbooks?: NonNullable<PlaybookDetail["playbooks"]>;
+                  models?: NonNullable<PlaybookDetail["models"]>;
                   testCases?: PlaybookTestCase[];
                 };
                 if (parsed.inputSchema) {
@@ -1259,6 +1248,9 @@ export function PlaybookEditorPage() {
                 }
                 if (parsed.playbooks) {
                   setPlaybookBindings(parsed.playbooks);
+                }
+                if (parsed.models) {
+                  setModelBindings(parsed.models);
                 }
                 if (parsed.testCases) {
                   setTestCases(parsed.testCases);
@@ -1529,7 +1521,7 @@ export function PlaybookEditorPage() {
         draftOutputSchema: schemas.outputSchema,
         connectors: connectorBindings,
         playbooks: playbookBindings,
-        executeModel: executeModel ?? null,
+        models: modelBindings,
       });
       return publishPlaybook(id, { changelog });
     },
@@ -3012,6 +3004,15 @@ export function PlaybookEditorPage() {
                     invalidateDownstreamFrom(1);
                   }}
                 />
+                <ModelBindingsCard
+                  playbookId={fn.id}
+                  bindings={modelBindings}
+                  canWrite={canWrite}
+                  onChangeBindings={(next) => {
+                    setModelBindings(next);
+                    invalidateDownstreamFrom(1);
+                  }}
+                />
                 <TestSuiteCard
                   testCases={testCases}
                   inputSchemaText={inputSchemaText}
@@ -3110,8 +3111,6 @@ export function PlaybookEditorPage() {
               )}
               pendingDiff={pendingCodeDiff}
               floatingAction={codeFloatingAction}
-              executeModel={executeModel}
-              onExecuteModelChange={handleExecuteModelChange}
               onChangeCode={setCode}
               onEditorMount={handleCodeEditorMount}
               onAddSelectionToChat={handleAddCodeSelectionToChat}

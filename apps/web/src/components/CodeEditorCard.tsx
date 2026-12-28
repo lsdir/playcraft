@@ -11,11 +11,7 @@ import {
   PlayCircleOutlined,
 } from "@ant-design/icons";
 import Editor, { type OnMount } from "@monaco-editor/react";
-import type {
-  AdmissionGateStep,
-  ModelRef,
-  PlaybookReference,
-} from "@pc/shared";
+import type { AdmissionGateStep, PlaybookReference } from "@pc/shared";
 import {
   Button,
   Card,
@@ -45,7 +41,6 @@ import {
   registerPlaycraftMonacoThemes,
 } from "../utils/monacoTheme.ts";
 import { AiSparkleIcon } from "./AiSparkleIcon.tsx";
-import { ModelSelector } from "./ModelSelector.tsx";
 import { SopDiffReview } from "./SopDiffReview.tsx";
 
 const { Text } = Typography;
@@ -104,8 +99,6 @@ export interface CodeEditorCardProps {
   verificationStale: boolean;
   pendingDiff: { original: string; modified: string } | null;
   floatingAction: CodeFloatingSelection | null;
-  executeModel?: ModelRef;
-  onExecuteModelChange?: (next: ModelRef | undefined) => void;
   onChangeCode: (next: string) => void;
   onEditorMount: OnMount;
   onAddSelectionToChat: () => void;
@@ -136,8 +129,6 @@ export function CodeEditorCard({
   verificationStale,
   pendingDiff,
   floatingAction,
-  executeModel,
-  onExecuteModelChange,
   onChangeCode,
   onEditorMount,
   onAddSelectionToChat,
@@ -357,16 +348,6 @@ export function CodeEditorCard({
           </Space>
         ) : (
           <Space size={6}>
-            {canWrite && onExecuteModelChange && (
-              <ModelSelector
-                modelType="chat"
-                value={executeModel}
-                onChange={onExecuteModelChange}
-                placeholder={t("playbooks.settings.inheritDefault")}
-                style={{ width: 180 }}
-                size="small"
-              />
-            )}
             {canWrite && (
               <Tooltip title={t("playbooks.verify.tooltip")}>
                 <Button

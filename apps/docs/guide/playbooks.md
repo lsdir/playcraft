@@ -25,13 +25,15 @@
 剧本编辑器分为三个步骤，右侧均提供可折叠的 **AI 助手** 协助调整：
 
 1. **流程说明（SOP）**：用自然语言描述剧本的目标、步骤与关键业务边界。
-2. **规格定义（Spec）**：上下铺开三张卡片——**参数定义**（输入/输出 Schema）、**依赖连接器**（多选添加并锁版）和 **测试用例**（可为空，按确定性场景编写）。右侧 AI 助手可协同更新这三块内容。
+2. **规格定义（Spec）**：上下铺开五张卡片——**参数定义**（输入/输出 Schema）、**依赖连接器**（多选添加并锁版）、**子剧本依赖**（多选引用已发布子剧本并锁版）、**模型依赖**（多选当前租户已启用的对话模型）和 **测试用例**（可为空，按确定性场景编写）。右侧 AI 助手可协同更新这些配置，并支持在输入框中键入 `@` 行内引用连接器、子剧本与模型。
 3. **执行代码（Code）**：在线编写或由 AI 生成 TypeScript 入口函数 `export async function execute(input, ctx)`。
 
-## 调用连接器与安全边界
+## 受控调用与安全边界
 
 - 剧本在隔离运行时中执行，**禁止直接发起 `fetch` / `http` / `WebSocket` 等网络请求**（保存时静态检查与运行时均会拦截）。
-- 如需访问外部接口，请在「规格定义」中选用已授权的连接器，并在代码中通过 `await ctx.connector("<alias>").call(params)` 受控调用。详见 [连接器管理](/guide/connectors)。
+- **调用连接器**：在「规格定义」中选用已授权的连接器，并在代码中通过 `await ctx.connector("<alias>").call(params)` 受控调用。详见 [连接器管理](/guide/connectors)。
+- **调用子剧本**：在「规格定义」中绑定已发布子剧本（锁版），并在代码中通过 `await ctx.playbook("<alias>").call(input)` 调用。
+- **调用模型**：在 [模型管理](/guide/models) 中为供应商配置不可变编码（如 `deepseek`、`openrouter`），在剧本「规格定义 → 模型依赖」中选中对话模型后，即可在代码中通过 `await ctx.model("<modelId>@<providerCode>").chat({ prompt, system?, messages?, temperature?, maxTokens?, outputSchema? })` 调用，统一返回 `{ text, object?, usage }`（传入 `outputSchema` 时 `object` 为校验后的结构化对象）。模型密钥不会进入沙箱，执行日志仅记录模型标识、Token 用量与耗时摘要。
 
 ## 调试、版本与发布
 

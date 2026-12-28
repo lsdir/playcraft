@@ -68,7 +68,6 @@ const TENANT_DEFAULT_MODELS_KEY = "pc:tenant:default-models";
 
 export interface TenantDefaultModels {
   generateModel: ModelRef | null;
-  executeModel: ModelRef | null;
 }
 
 export function loadTenantDefaultModels(): TenantDefaultModels {
@@ -78,13 +77,12 @@ export function loadTenantDefaultModels(): TenantDefaultModels {
       const parsed = JSON.parse(raw) as Partial<TenantDefaultModels>;
       return {
         generateModel: parsed.generateModel ?? null,
-        executeModel: parsed.executeModel ?? null,
       };
     }
   } catch {
     // Ignore storage errors
   }
-  return { generateModel: null, executeModel: null };
+  return { generateModel: null };
 }
 
 export function saveTenantDefaultModels(next: TenantDefaultModels): void {
@@ -122,42 +120,6 @@ export function saveLastUsedAiModel(
 ): void {
   try {
     const key = lastAiModelKey(tenantCode);
-    if (model?.providerId && model?.modelId) {
-      window.localStorage.setItem(key, JSON.stringify(model));
-    } else {
-      window.localStorage.removeItem(key);
-    }
-  } catch {
-    // Ignore storage errors
-  }
-}
-
-function lastExecuteModelKey(tenantCode?: string): string {
-  return `pc:playbook:last-execute-model:${tenantCode?.trim() || "default"}`;
-}
-
-export function loadLastUsedExecuteModel(
-  tenantCode?: string,
-): ModelRef | undefined {
-  try {
-    const raw = window.localStorage.getItem(lastExecuteModelKey(tenantCode));
-    if (!raw) return undefined;
-    const parsed = JSON.parse(raw) as Partial<ModelRef>;
-    if (parsed.providerId && parsed.modelId) {
-      return { providerId: parsed.providerId, modelId: parsed.modelId };
-    }
-  } catch {
-    // Ignore storage errors
-  }
-  return undefined;
-}
-
-export function saveLastUsedExecuteModel(
-  tenantCode: string | undefined,
-  model: ModelRef | undefined,
-): void {
-  try {
-    const key = lastExecuteModelKey(tenantCode);
     if (model?.providerId && model?.modelId) {
       window.localStorage.setItem(key, JSON.stringify(model));
     } else {

@@ -117,6 +117,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       if (options.playbookCallbackSecret) {
         registerInternalPlaybookRoutes(app, {
           playbookService: options.playbookService,
+          modelService: options.modelService,
           callbackSecret: options.playbookCallbackSecret,
         });
       }

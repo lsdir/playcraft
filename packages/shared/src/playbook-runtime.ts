@@ -33,7 +33,9 @@ export type PlaybookExecutionErrorCode =
   | "ABORTED"
   | "RUNNER_UNAVAILABLE"
   | "INVALID_OUTPUT"
-  | "PLAYBOOK_MAX_DEPTH_EXCEEDED";
+  | "PLAYBOOK_MAX_DEPTH_EXCEEDED"
+  | "MODEL_UNAVAILABLE"
+  | "MODEL_CALL_FAILED";
 
 export interface PlaybookExecutionError {
   readonly code: PlaybookExecutionErrorCode;
@@ -64,6 +66,42 @@ export interface PlaybookCallHandle {
   call(input?: Record<string, unknown>): Promise<unknown>;
 }
 
+export interface ResolvedPlaybookModel {
+  readonly alias: string;
+  readonly providerId: string;
+  readonly modelId: string;
+}
+
+export interface PlaybookModelMessage {
+  readonly role: "system" | "user" | "assistant";
+  readonly content: string;
+}
+
+export interface PlaybookModelChatRequest {
+  readonly prompt?: string;
+  readonly system?: string;
+  readonly messages?: readonly PlaybookModelMessage[];
+  readonly temperature?: number;
+  readonly maxTokens?: number;
+  readonly outputSchema?: Record<string, unknown>;
+}
+
+export interface PlaybookModelUsage {
+  readonly inputTokens: number;
+  readonly outputTokens: number;
+  readonly totalTokens: number;
+}
+
+export interface PlaybookModelChatResponse {
+  readonly text: string;
+  readonly object?: Record<string, unknown>;
+  readonly usage: PlaybookModelUsage;
+}
+
+export interface PlaybookModelHandle {
+  chat(request: PlaybookModelChatRequest): Promise<PlaybookModelChatResponse>;
+}
+
 /**
  * Standard execution request passed from the control plane (`apps/api`)
  * to any runtime backend (`subprocess`, `docker`, `k8s`, etc.).
@@ -83,11 +121,15 @@ export interface PlaybookExecutionRequest {
   readonly resolvedConnectors?: readonly ResolvedPlaybookConnector[];
   /** Resolved child playbook dependencies bound to this playbook version. */
   readonly resolvedPlaybooks?: readonly ResolvedPlaybookDependency[];
+  /** Resolved tenant model bindings authorized for this playbook version. */
+  readonly resolvedModels?: readonly ResolvedPlaybookModel[];
   /** Current nesting depth (0 for top-level invocations). */
   readonly callDepth?: number;
   /** Internal control-plane callback URL for child playbook invocations. */
   readonly callbackUrl?: string;
-  /** Stateless HMAC token authorizing child playbook callbacks for this invocation. */
+  /** Internal control-plane callback URL for tenant model invocations. */
+  readonly llmCallbackUrl?: string;
+  /** Stateless HMAC token authorizing internal callbacks for this invocation. */
   readonly callbackToken?: string;
 }
 
@@ -130,4 +172,5 @@ export interface PlaybookExecutionContext {
   log(level: PlaybookLogLevel, message: string, data?: unknown): void;
   connector(alias: string): PlaybookConnectorHandle;
   playbook(alias: string): PlaybookCallHandle;
+  model(ref: string): PlaybookModelHandle;
 }

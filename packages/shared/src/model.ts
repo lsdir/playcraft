@@ -6,6 +6,8 @@ export type ModelProtocol = (typeof MODEL_PROTOCOLS)[number];
 export const MODEL_TYPES = ["chat", "embedding"] as const;
 export type ModelType = (typeof MODEL_TYPES)[number];
 
+export const MODEL_PROVIDER_CODE_PATTERN = /^[a-z0-9][a-z0-9-]{1,63}$/;
+
 export interface ModelProviderPreset {
   readonly key: string;
   readonly name: string;
@@ -104,6 +106,7 @@ export interface ModelDefinition {
 
 export interface ModelProviderItem {
   id: string;
+  code: string;
   name: string;
   protocol: ModelProtocol;
   baseUrl: string;
@@ -123,6 +126,7 @@ export interface ListModelProvidersQuery extends PageQuery {
 }
 
 export interface CreateModelProviderRequest {
+  code: string;
   name: string;
   protocol: ModelProtocol;
   baseUrl: string;
@@ -168,6 +172,7 @@ export interface TestModelResponse {
 
 export interface ModelOptionItem {
   providerId: string;
+  providerCode: string;
   providerName: string;
   protocol: ModelProtocol;
   modelId: string;
@@ -177,6 +182,7 @@ export interface ModelOptionItem {
 
 export interface ModelOptionGroup {
   providerId: string;
+  providerCode: string;
   providerName: string;
   protocol: ModelProtocol;
   models: ModelOptionItem[];

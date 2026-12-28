@@ -3,7 +3,7 @@ import type {
   ModelProtocol,
   PaginatedResult,
 } from "@pc/shared";
-import { type SQL, and, asc, count, eq, ilike } from "drizzle-orm";
+import { type SQL, and, asc, count, eq, ilike, inArray } from "drizzle-orm";
 import type { Database } from "../db/client.ts";
 import { escapeLike } from "../db/query.ts";
 import { modelProviders } from "../db/schema.ts";
@@ -20,6 +20,7 @@ export interface ModelProviderListFilter {
 export interface ModelProviderRecord {
   id: string;
   tenantId: string;
+  code: string;
   name: string;
   protocol: ModelProtocol;
   baseUrl: string;
@@ -34,6 +35,7 @@ export interface ModelProviderRecord {
 
 export interface CreateModelProviderRecordInput {
   readonly tenantId: string;
+  readonly code: string;
   readonly name: string;
   readonly protocol: ModelProtocol;
   readonly baseUrl: string;
@@ -61,6 +63,14 @@ export interface ModelProviderRepository {
     filter: ModelProviderListFilter,
   ): Promise<PaginatedResult<ModelProviderRecord>>;
   findById(tenantId: string, id: string): Promise<ModelProviderRecord | null>;
+  findByIds(
+    tenantId: string,
+    ids: readonly string[],
+  ): Promise<ModelProviderRecord[]>;
+  findByCode(
+    tenantId: string,
+    code: string,
+  ): Promise<ModelProviderRecord | null>;
   findByName(
     tenantId: string,
     name: string,
@@ -144,6 +154,40 @@ export class PgModelProviderRepository implements ModelProviderRepository {
     return rows[0] ?? null;
   }
 
+  async findByIds(
+    tenantId: string,
+    ids: readonly string[],
+  ): Promise<ModelProviderRecord[]> {
+    const uniqueIds = Array.from(new Set(ids.filter(Boolean)));
+    if (uniqueIds.length === 0) return [];
+    return this.#db
+      .select()
+      .from(modelProviders)
+      .where(
+        and(
+          eq(modelProviders.tenantId, tenantId),
+          inArray(modelProviders.id, uniqueIds),
+        ),
+      );
+  }
+
+  async findByCode(
+    tenantId: string,
+    code: string,
+  ): Promise<ModelProviderRecord | null> {
+    const rows = await this.#db
+      .select()
+      .from(modelProviders)
+      .where(
+        and(
+          eq(modelProviders.tenantId, tenantId),
+          eq(modelProviders.code, code),
+        ),
+      )
+      .limit(1);
+    return rows[0] ?? null;
+  }
+
   async findByName(
     tenantId: string,
     name: string,
@@ -168,6 +212,7 @@ export class PgModelProviderRepository implements ModelProviderRepository {
       .insert(modelProviders)
       .values({
         tenantId: input.tenantId,
+        code: input.code,
         name: input.name,
         protocol: input.protocol,
         baseUrl: input.baseUrl,

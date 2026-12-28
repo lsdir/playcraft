@@ -52,9 +52,13 @@ packages/
   服务（`GET /health`、`POST /invoke`、`POST /connector-test`，支持可选
   `x-runtime-token` 校验），在 Node.js 24 LTS 中通过 `executor.ts` /
   `worker.ts` 隔离执行调用。剧本 Worker 仅能通过 stdio RPC 调用
-  `ctx.connector(alias).call(params)`，由父进程 `connector-executor.ts` 受控发起
-  出站 HTTP 请求（Origin 锁定、`redirect: "manual"`、SSRF 拦截、上下文感知占位符
-  转义）。控制面同时保留 **`dockerode`** 依赖用于 Docker Engine API 容器编排。
+  `ctx.connector(alias).call(params)`（由父进程 `connector-executor.ts` 受控发起
+  出站 HTTP 请求，Origin 锁定、`redirect: "manual"`、SSRF 拦截、上下文感知占位符
+  转义），或通过带无状态 HMAC 短期令牌的内部回调调用已绑定的子剧本
+  （`ctx.playbook(alias).call(input)` → `POST /api/internal/playbooks/invoke`）
+  与租户对话模型（`ctx.model("<modelId>@<providerCode>").chat(...)` →
+  `POST /api/internal/playbooks/llm`），确保模型密钥不进入沙箱。控制面同时保留
+  **`dockerode`** 依赖用于 Docker Engine API 容器编排。
 
 ### Web 控制台（`apps/web`）
 
@@ -106,4 +110,5 @@ packages/
   AI 辅助编写剧本的 SSE 流式接口）。
 - **隔离与执行**：调用由控制面转发至 `apps/runtime`（`POST /invoke` 与
   `POST /connector-test`），在禁用全局网络 API 的隔离 worker 中执行，仅放行已
-  绑定的 `ctx.connector(alias).call(params)` 调用，不直连 PostgreSQL 或对象存储。
+  绑定的 `ctx.connector(alias).call(params)`、`ctx.playbook(alias).call(input)`
+  与 `ctx.model(ref).chat(...)` 调用，不直连 PostgreSQL 或对象存储。

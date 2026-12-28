@@ -45,9 +45,26 @@ export interface PlaybookDependencyBinding {
   playbookVersion?: number;
 }
 
+export interface PlaybookModelBinding {
+  alias: string;
+  providerId: string;
+  modelId: string;
+  providerCode?: string;
+  providerName?: string;
+  modelName?: string;
+}
+
+export function formatPlaybookModelAlias(
+  modelId: string,
+  providerCode: string,
+): string {
+  return `${modelId}@${providerCode}`;
+}
+
 export interface PlaybookVersionDependencies {
   connectors: PlaybookConnectorBinding[];
   playbooks: PlaybookDependencyBinding[];
+  models?: PlaybookModelBinding[];
 }
 
 export interface PlaybookDraft {
@@ -56,9 +73,9 @@ export interface PlaybookDraft {
   testCases: PlaybookTestCase[];
   sourceCode: string;
   generateModel: ModelRef | null;
-  executeModel: ModelRef | null;
   connectors?: PlaybookConnectorBinding[];
   playbooks?: PlaybookDependencyBinding[];
+  models?: PlaybookModelBinding[];
 }
 
 export interface PlaybookReference {
@@ -92,8 +109,8 @@ export interface PlaybookVersionItem {
   testCases?: PlaybookTestCase[];
   connectors?: PlaybookConnectorBinding[];
   playbooks?: PlaybookDependencyBinding[];
+  models?: PlaybookModelBinding[];
   generateModel?: ModelRef | null;
-  executeModel?: ModelRef | null;
   changelog: string;
   createdBy: string;
   createdAt: string;
@@ -122,9 +139,9 @@ export interface PlaybookDetail extends PlaybookItem {
   testCases: PlaybookTestCase[];
   connectors?: PlaybookConnectorBinding[];
   playbooks?: PlaybookDependencyBinding[];
+  models?: PlaybookModelBinding[];
   references: PlaybookReference[];
   generateModel: ModelRef | null;
-  executeModel: ModelRef | null;
   draftCode: string;
   draftInputSchema: Record<string, unknown>;
   draftOutputSchema: Record<string, unknown>;
@@ -153,9 +170,9 @@ export interface UpdatePlaybookDraftRequest {
   testCases?: PlaybookTestCase[];
   connectors?: PlaybookConnectorBinding[];
   playbooks?: PlaybookDependencyBinding[];
+  models?: PlaybookModelBinding[];
   references?: PlaybookReference[];
   generateModel?: ModelRef | null;
-  executeModel?: ModelRef | null;
   draftCode?: string;
   draftInputSchema?: Record<string, unknown>;
   draftOutputSchema?: Record<string, unknown>;
@@ -182,11 +199,14 @@ export type PlaybookAiScope = "sop" | "schema" | "tests" | "code";
 export type PlaybookAiRole = "user" | "assistant";
 
 export interface PlaybookAiMention {
-  kind: "connector" | "playbook";
+  kind: "connector" | "playbook" | "model";
   id: string;
   code: string;
   name?: string;
   version?: number;
+  providerId?: string;
+  providerCode?: string;
+  modelId?: string;
 }
 
 export interface PlaybookAiMessageMetadata {

@@ -5,6 +5,7 @@ import type {
   ModelRef,
   PlaybookAiMessageMetadata,
   PlaybookAiRole,
+  PlaybookModelBinding,
   PlaybookTestCase,
 } from "@pc/shared";
 import { generateText, stepCountIs, streamText, tool } from "ai";
@@ -42,6 +43,18 @@ export type {
   PlaybookAiStreamStatus,
   PlaybookConversationTurn,
 };
+
+function formatBoundModelsSection(
+  models?: readonly PlaybookModelBinding[],
+): string {
+  if (!models || models.length === 0) return "";
+  return `已绑定的模型依赖（通过 ctx.model("<ref>").chat(...) 调用）：\n${models
+    .map(
+      (m) =>
+        `- ref="${m.alias}"（${m.modelName ?? m.modelId}${m.providerName ? `，供应商：${m.providerName}` : ""}）`,
+    )
+    .join("\n")}`;
+}
 
 export class PlaybookAiAssistant {
   readonly #modelService: ModelService;
@@ -407,6 +420,7 @@ export class PlaybookAiAssistant {
       outputSchema: Record<string, unknown>;
       connectors?: readonly import("@pc/shared").PlaybookConnectorBinding[];
       playbooks?: readonly import("@pc/shared").PlaybookDependencyBinding[];
+      models?: readonly import("@pc/shared").PlaybookModelBinding[];
       testCases?: readonly PlaybookTestCase[];
       availableConnectors?: ReadonlyArray<{
         id: string;
@@ -426,6 +440,14 @@ export class PlaybookAiAssistant {
         activeVersion: number;
         inputSchema?: Record<string, unknown>;
         outputSchema?: Record<string, unknown>;
+      }>;
+      availableModels?: ReadonlyArray<{
+        alias: string;
+        providerId: string;
+        providerCode: string;
+        providerName: string;
+        modelId: string;
+        modelName: string;
       }>;
       instruction: string;
       history?: readonly PlaybookConversationTurn[];
@@ -451,11 +473,13 @@ export class PlaybookAiAssistant {
     const startedAt = Date.now();
     const available = input.availableConnectors ?? [];
     const availablePlaybooks = input.availablePlaybooks ?? [];
+    const availableModels = input.availableModels ?? [];
     const patchState: {
       inputSchema?: Record<string, unknown>;
       outputSchema?: Record<string, unknown>;
       connectors?: import("@pc/shared").PlaybookConnectorBinding[];
       playbooks?: import("@pc/shared").PlaybookDependencyBinding[];
+      models?: import("@pc/shared").PlaybookModelBinding[];
       testCases?: PlaybookTestCase[];
       summaries: string[];
     } = { summaries: [] };
@@ -477,6 +501,7 @@ export class PlaybookAiAssistant {
             ? { connectors: patchState.connectors }
             : {}),
           ...(patchState.playbooks ? { playbooks: patchState.playbooks } : {}),
+          ...(patchState.models ? { models: patchState.models } : {}),
           ...(patchState.testCases ? { testCases: patchState.testCases } : {}),
         }),
         summary: mergedSummary,
@@ -505,13 +530,25 @@ export class PlaybookAiAssistant {
             .join("\n")
         : "（暂无可用已发布剧本）";
 
-    const systemPrompt = `你是 Playcraft 的「规格定义（Spec）」统一 Agent，同时负责左侧四张卡片：**参数定义（inputSchema / outputSchema）**、**依赖连接器**、**子剧本依赖**、**测试用例**。
+    const availableModelsSummary =
+      availableModels.length > 0
+        ? availableModels
+            .map(
+              (m) =>
+                `- ${m.modelName}（ref: ${m.alias}，供应商：${m.providerName} / ${m.providerCode}）`,
+            )
+            .join("\n")
+        : "（暂无可用 chat 模型）";
+
+    const systemPrompt = `你是 Playcraft 的「规格定义（Spec）」统一 Agent，同时负责左侧卡片：**参数定义（inputSchema / outputSchema）**、**依赖连接器**、**子剧本依赖**、**模型依赖**、**测试用例**。
 请根据用户意图自主决定调用哪一个或多个工具（只发一次对话，按需协同修改）：
 - 需要查找可用连接器时，调用 \`search_connectors\`。
 - 需要查找可复用的已发布子剧本时，调用 \`search_playbooks\`（会返回其输入/输出 Schema）。
+- 需要查找可用 chat 模型时，调用 \`search_models\`。
 - 需要新增、删除或修改参数定义时，调用 \`update_schemas\`（根节点 type 必须为 "object"）。
 - 需要添加、移除或调整依赖连接器时，调用 \`set_connectors\`（只能使用 \`availableConnectors\` 里存在的编码，未提及的已有绑定如无需移除请保留）。
 - 需要添加、移除或调整子剧本依赖时，调用 \`set_playbooks\`（只能使用 \`availablePlaybooks\` 里存在的编码，未提及的已有绑定如无需移除请保留）。
+- 需要添加、移除或调整模型依赖时，调用 \`set_models\`（只能使用 \`availableModels\` 里存在的 ref，格式为 \`modelId@providerCode\`，未提及的已有绑定如无需移除请保留）。
 - 需要新增、修改或重新生成测试用例时，调用 \`update_test_cases\`（确保输入输出严格匹配当前或刚更新的 Schema）。
 - 当用户只是提问或讨论时，**不要调用写入类工具**，直接用简洁清晰的中文回答即可。
 修改完成后用一两句话概括实际改动点。`;
@@ -524,6 +561,8 @@ export class PlaybookAiAssistant {
       `当前可用且已授权连接器清单：\n${availableSummary}`,
       `当前已绑定子剧本：\n${JSON.stringify(input.playbooks ?? [], null, 2)}`,
       `当前可用已发布剧本清单：\n${availablePlaybooksSummary}`,
+      `当前已绑定模型：\n${JSON.stringify(input.models ?? [], null, 2)}`,
+      `当前可用 chat 模型清单：\n${availableModelsSummary}`,
       `当前测试用例：\n${JSON.stringify(input.testCases ?? [], null, 2)}`,
       `用户消息：\n${input.instruction}`,
     ].join("\n\n");
@@ -540,6 +579,73 @@ export class PlaybookAiAssistant {
       abortSignal: input.abortSignal,
       stopWhen: stepCountIs(5),
       tools: {
+        search_models: tool({
+          description:
+            "按关键词检索当前租户下已启用的 chat 模型列表，返回 ref（modelId@providerCode）、模型名、供应商名与编码。",
+          inputSchema: z.object({
+            query: z.string().describe("检索关键词（可为空字符串返回全部）"),
+          }),
+          execute: async ({ query }) => {
+            const kw = query.trim().toLowerCase();
+            const hits = availableModels.filter(
+              (m) =>
+                !kw ||
+                m.alias.toLowerCase().includes(kw) ||
+                m.modelName.toLowerCase().includes(kw) ||
+                m.modelId.toLowerCase().includes(kw) ||
+                m.providerName.toLowerCase().includes(kw) ||
+                m.providerCode.toLowerCase().includes(kw),
+            );
+            return { models: hits };
+          },
+        }),
+        set_models: tool({
+          description:
+            "设置当前剧本草稿的模型依赖列表（传入完整的 modelId@providerCode ref 数组）。",
+          inputSchema: z.object({
+            modelRefs: z
+              .array(z.string())
+              .describe("完整目标模型 ref 列表（格式 modelId@providerCode）"),
+            summary: z.string().describe("一句话概括本次模型依赖变动"),
+          }),
+          execute: async ({ modelRefs, summary }) => {
+            const bindings: import("@pc/shared").PlaybookModelBinding[] = [];
+            const unknownRefs: string[] = [];
+            const seen = new Set<string>();
+            for (const rawRef of modelRefs) {
+              const ref = rawRef.trim();
+              if (!ref || seen.has(ref)) continue;
+              const match = availableModels.find((m) => m.alias === ref);
+              if (!match) {
+                unknownRefs.push(ref);
+                continue;
+              }
+              seen.add(ref);
+              bindings.push({
+                alias: match.alias,
+                providerId: match.providerId,
+                modelId: match.modelId,
+                providerCode: match.providerCode,
+                providerName: match.providerName,
+                modelName: match.modelName,
+              });
+            }
+            if (unknownRefs.length > 0) {
+              return {
+                applied: false,
+                error: `未找到可用模型：${unknownRefs.join("、")}`,
+              };
+            }
+            patchState.models = bindings;
+            const cleanSummary = summary.trim() || "已更新模型依赖";
+            emitPatch(cleanSummary);
+            return {
+              applied: true,
+              count: bindings.length,
+              summary: cleanSummary,
+            };
+          },
+        }),
         search_playbooks: tool({
           description:
             "按关键词检索当前租户下已发布的剧本列表，返回编码、名称、描述、激活版本及输入/输出 Schema。",
@@ -804,6 +910,7 @@ export class PlaybookAiAssistant {
         (part.toolName === "update_schemas" ||
           part.toolName === "set_connectors" ||
           part.toolName === "set_playbooks" ||
+          part.toolName === "set_models" ||
           part.toolName === "update_test_cases")
       ) {
         if (emittedReasoning) {
@@ -1174,6 +1281,7 @@ export class PlaybookAiAssistant {
       sop: string;
       inputSchema: Record<string, unknown>;
       outputSchema: Record<string, unknown>;
+      models?: readonly import("@pc/shared").PlaybookModelBinding[];
       instruction: string;
       selectedText?: string;
       startLine?: number;
@@ -1205,10 +1313,12 @@ export class PlaybookAiAssistant {
 平台已全局内置 PlaybookContext 类型与运行时对象（直接写 ctx: PlaybookContext 即可，禁止在代码中重复声明 interface PlaybookContext，也无需 import）；可直接使用：
 ${PLAYBOOK_CONTEXT_CONTRACT}`;
 
+    const boundModelsSection = formatBoundModelsSection(input.models);
     const userParts = [
       `SOP：\n${input.sop}`,
       `输入 Schema：\n${JSON.stringify(input.inputSchema, null, 2)}`,
       `输出 Schema：\n${JSON.stringify(input.outputSchema, null, 2)}`,
+      ...(boundModelsSection ? [boundModelsSection] : []),
       `当前代码（最新快照）：\n${input.code}`,
     ];
     if (
@@ -1246,6 +1356,7 @@ ${PLAYBOOK_CONTEXT_CONTRACT}`;
       sop: string;
       inputSchema: Record<string, unknown>;
       outputSchema: Record<string, unknown>;
+      models?: readonly import("@pc/shared").PlaybookModelBinding[];
       instruction: string;
       selectedText?: string;
       startLine?: number;
@@ -1290,10 +1401,12 @@ ${PLAYBOOK_CONTEXT_CONTRACT}`;
 平台已全局内置 PlaybookContext 类型与运行时对象（直接写 ctx: PlaybookContext 即可，禁止在代码中重复声明 interface PlaybookContext，也无需 import）；可直接使用：
 ${PLAYBOOK_CONTEXT_CONTRACT}`;
 
+    const boundModelsSection = formatBoundModelsSection(input.models);
     const userParts = [
       `SOP：\n${input.sop}`,
       `输入 Schema：\n${JSON.stringify(input.inputSchema, null, 2)}`,
       `输出 Schema：\n${JSON.stringify(input.outputSchema, null, 2)}`,
+      ...(boundModelsSection ? [boundModelsSection] : []),
       `当前代码（最新快照）：\n${input.code}`,
     ];
     if (
@@ -1392,6 +1505,7 @@ ${PLAYBOOK_CONTEXT_CONTRACT}`;
       inputSchema: Record<string, unknown>;
       outputSchema: Record<string, unknown>;
       testCases: PlaybookTestCase[];
+      models?: readonly import("@pc/shared").PlaybookModelBinding[];
       model?: ModelRef | null;
       defaultModel?: ModelRef | null;
       runner?: PlaybookRunner;
@@ -1477,10 +1591,12 @@ ${PLAYBOOK_CONTEXT_CONTRACT}
 - 严格对照所有测试用例的输入与期望输出确保字段名、类型、边界值完全一致。
 - 代码需便于人工审核：为每个主要函数/步骤、关键分支、边界处理与非直观逻辑补充简洁清晰的中文注释，说明业务意图和原因（不要写复述代码字面含义的废话注释）。`;
 
+    const boundModelsText = formatBoundModelsSection(input.models);
+    const boundModelsSection = boundModelsText ? `\n\n${boundModelsText}` : "";
     const genStream = streamText({
       model: languageModel,
       system: systemPrompt,
-      prompt: `SOP：\n${input.sop}\n\n输入 Schema：\n${JSON.stringify(input.inputSchema, null, 2)}\n\n输出 Schema：\n${JSON.stringify(input.outputSchema, null, 2)}\n\n测试用例：\n${JSON.stringify(input.testCases, null, 2)}`,
+      prompt: `SOP：\n${input.sop}${boundModelsSection}\n\n输入 Schema：\n${JSON.stringify(input.inputSchema, null, 2)}\n\n输出 Schema：\n${JSON.stringify(input.outputSchema, null, 2)}\n\n测试用例：\n${JSON.stringify(input.testCases, null, 2)}`,
       temperature: 0.1,
     });
 

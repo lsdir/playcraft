@@ -226,12 +226,14 @@ export class InMemoryPlaybookRepository implements PlaybookRepository {
           testCases: active ? structuredClone(active.testCases) : [],
           sourceCode: active?.sourceCode ?? "",
           generateModel: active?.generateModel ?? null,
-          executeModel: active?.executeModel ?? null,
           connectors: active?.dependencies?.connectors
             ? structuredClone(active.dependencies.connectors)
             : [],
           playbooks: active?.dependencies?.playbooks
             ? structuredClone(active.dependencies.playbooks)
+            : [],
+          models: active?.dependencies?.models
+            ? structuredClone(active.dependencies.models)
             : [],
         };
 
@@ -255,9 +257,13 @@ export class InMemoryPlaybookRepository implements PlaybookRepository {
           playbookId: b.playbookId,
           playbookVersionId: b.playbookVersionId,
         })),
+        models: (snapshot.models ?? []).map((b) => ({
+          alias: b.alias,
+          providerId: b.providerId,
+          modelId: b.modelId,
+        })),
       },
       generateModel: snapshot.generateModel,
-      executeModel: snapshot.executeModel,
       changelog: input.changelog.trim() || `发布 v${nextVersion}`,
       createdBy: input.createdBy,
       createdAt: now,
@@ -333,12 +339,14 @@ export class InMemoryPlaybookRepository implements PlaybookRepository {
             testCases: structuredClone(target.testCases),
             sourceCode: target.sourceCode,
             generateModel: target.generateModel,
-            executeModel: target.executeModel,
             connectors: target.dependencies?.connectors
               ? structuredClone(target.dependencies.connectors)
               : [],
             playbooks: target.dependencies?.playbooks
               ? structuredClone(target.dependencies.playbooks)
+              : [],
+            models: target.dependencies?.models
+              ? structuredClone(target.dependencies.models)
               : [],
           };
 

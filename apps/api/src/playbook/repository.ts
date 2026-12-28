@@ -45,7 +45,11 @@ function decodeVersionRow(
     testCases: row.testCases
       ? (JSON.parse(row.testCases) as PlaybookTestCase[])
       : [],
-    dependencies: row.dependencies ?? { connectors: [], playbooks: [] },
+    dependencies: row.dependencies ?? {
+      connectors: [],
+      playbooks: [],
+      models: [],
+    },
   };
 }
 
@@ -68,7 +72,6 @@ export interface PlaybookVersionRecord {
   sourceCode: string;
   dependencies: PlaybookVersionDependencies;
   generateModel: ModelRef | null;
-  executeModel: ModelRef | null;
   changelog: string;
   createdBy: string;
   createdAt: Date;
@@ -507,9 +510,9 @@ export class PgPlaybookRepository implements PlaybookRepository {
         testCases: parsedActiveTests,
         sourceCode: active?.sourceCode ?? "",
         generateModel: active?.generateModel ?? null,
-        executeModel: active?.executeModel ?? null,
         connectors: active?.dependencies?.connectors ?? [],
         playbooks: active?.dependencies?.playbooks ?? [],
+        models: active?.dependencies?.models ?? [],
       };
 
       const [maxRow] = await tx
@@ -543,9 +546,13 @@ export class PgPlaybookRepository implements PlaybookRepository {
               playbookId: b.playbookId,
               playbookVersionId: b.playbookVersionId,
             })),
+            models: (snapshot.models ?? []).map((b) => ({
+              alias: b.alias,
+              providerId: b.providerId,
+              modelId: b.modelId,
+            })),
           },
           generateModel: snapshot.generateModel,
-          executeModel: snapshot.executeModel,
           changelog,
           createdBy: input.createdBy,
         })
@@ -669,9 +676,9 @@ export class PgPlaybookRepository implements PlaybookRepository {
                 : [],
               sourceCode: target.sourceCode,
               generateModel: target.generateModel,
-              executeModel: target.executeModel,
               connectors: target.dependencies?.connectors ?? [],
               playbooks: target.dependencies?.playbooks ?? [],
+              models: target.dependencies?.models ?? [],
             };
 
       const [updated] = await tx

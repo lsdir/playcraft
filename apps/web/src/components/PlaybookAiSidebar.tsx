@@ -8,12 +8,14 @@ import {
   FunctionOutlined,
   MenuUnfoldOutlined,
   SearchOutlined,
+  ThunderboltOutlined,
   UserOutlined,
 } from "@ant-design/icons";
-import type {
-  ModelRef,
-  PlaybookAiMention,
-  PlaybookAiMessageMetadata,
+import {
+  type ModelRef,
+  type PlaybookAiMention,
+  type PlaybookAiMessageMetadata,
+  formatPlaybookModelAlias,
 } from "@pc/shared";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -158,6 +160,7 @@ export function PlaybookAiSidebar({
   } | null>(null);
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const mentionItemRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   const userCommandHistory = useMemo(
     () =>
@@ -181,9 +184,7 @@ export function PlaybookAiSidebar({
   const isMac =
     typeof navigator !== "undefined" &&
     /mac/i.test(navigator.platform || navigator.userAgent);
-  const sendShortcutLabel = isMac
-    ? "Enter，⌘ + Enter 换行"
-    : "Enter，Ctrl + Enter 换行";
+  const newlineShortcutLabel = isMac ? "⌘ + Enter" : "Ctrl + Enter";
 
   const userInitial = useMemo(() => {
     const label = (user?.username || "").trim();
@@ -279,6 +280,14 @@ export function PlaybookAiSidebar({
     }
   }, [messages.length, loading]);
 
+  // Keep the keyboard-selected @ mention item visible inside the scrollable popup
+  useEffect(() => {
+    if (!mentionPickerOpen) return;
+    mentionItemRefs.current[mentionActiveIdx]?.scrollIntoView({
+      block: "nearest",
+    });
+  }, [mentionPickerOpen, mentionActiveIdx]);
+
   const mentionConnectorsQuery = useQuery({
     queryKey: ["ai-mention-connectors"],
     queryFn: () =>
@@ -300,6 +309,13 @@ export function PlaybookAiSidebar({
         page: 1,
         pageSize: 100,
       }),
+    enabled: mentionPickerOpen,
+    staleTime: 30_000,
+  });
+
+  const mentionModelsQuery = useQuery({
+    queryKey: ["ai-mention-models"],
+    queryFn: () => fetchModelOptions({ modelType: "chat" }),
     enabled: mentionPickerOpen,
     staleTime: 30_000,
   });
@@ -327,6 +343,20 @@ export function PlaybookAiSidebar({
       ),
     [mentionPlaybooksQuery.data, mentionKw],
   );
+  const mentionModels = useMemo(
+    () =>
+      (mentionModelsQuery.data ?? [])
+        .flatMap((g) => g.models)
+        .filter(
+          (m) =>
+            !mentionKw ||
+            m.name.toLowerCase().includes(mentionKw) ||
+            m.modelId.toLowerCase().includes(mentionKw) ||
+            m.providerName.toLowerCase().includes(mentionKw) ||
+            m.providerCode.toLowerCase().includes(mentionKw),
+        ),
+    [mentionModelsQuery.data, mentionKw],
+  );
 
   const flatMentionOptions = useMemo<PlaybookAiMention[]>(
     () => [
@@ -344,8 +374,17 @@ export function PlaybookAiSidebar({
         name: p.name,
         version: p.publishedVersionNumber ?? undefined,
       })),
+      ...mentionModels.map((m) => ({
+        kind: "model" as const,
+        id: formatPlaybookModelAlias(m.modelId, m.providerCode),
+        code: formatPlaybookModelAlias(m.modelId, m.providerCode),
+        name: m.name,
+        providerId: m.providerId,
+        providerCode: m.providerCode,
+        modelId: m.modelId,
+      })),
     ],
-    [mentionConnectors, mentionPlaybooks],
+    [mentionConnectors, mentionPlaybooks, mentionModels],
   );
 
   const insertMentionItem = (item: PlaybookAiMention) => {
@@ -840,7 +879,7 @@ export function PlaybookAiSidebar({
                 right: 0,
                 bottom: "calc(100% + 6px)",
                 zIndex: 20,
-                maxHeight: 260,
+                maxHeight: 360,
                 overflowY: "auto",
                 padding: 6,
                 borderRadius: token.borderRadiusLG,
@@ -880,6 +919,9 @@ export function PlaybookAiSidebar({
                         return (
                           <button
                             key={c.id}
+                            ref={(el) => {
+                              mentionItemRefs.current[idx] = el;
+                            }}
                             type="button"
                             onMouseDown={(e) => e.preventDefault()}
                             onMouseEnter={() => setMentionActiveIdx(idx)}
@@ -951,6 +993,9 @@ export function PlaybookAiSidebar({
                         return (
                           <button
                             key={p.id}
+                            ref={(el) => {
+                              mentionItemRefs.current[flatIdx] = el;
+                            }}
                             type="button"
                             onMouseDown={(e) => e.preventDefault()}
                             onMouseEnter={() => setMentionActiveIdx(flatIdx)}
@@ -998,6 +1043,97 @@ export function PlaybookAiSidebar({
                       })}
                     </div>
                   )}
+                  {mentionModels.length > 0 && (
+                    <div
+                      style={{
+                        marginTop:
+                          mentionConnectors.length > 0 ||
+                          mentionPlaybooks.length > 0
+                            ? 4
+                            : 0,
+                      }}
+                    >
+                      <div
+                        style={{
+                          padding: "4px 8px 2px",
+                          fontSize: 11,
+                          color: token.colorTextQuaternary,
+                        }}
+                      >
+                        {t("playbooks.ai.mentionModels")}
+                      </div>
+                      {mentionModels.map((m, idx) => {
+                        const ref = formatPlaybookModelAlias(
+                          m.modelId,
+                          m.providerCode,
+                        );
+                        const flatIdx =
+                          mentionConnectors.length +
+                          mentionPlaybooks.length +
+                          idx;
+                        const active = flatIdx === mentionActiveIdx;
+                        const item: PlaybookAiMention = {
+                          kind: "model",
+                          id: ref,
+                          code: ref,
+                          name: m.name,
+                          providerId: m.providerId,
+                          providerCode: m.providerCode,
+                          modelId: m.modelId,
+                        };
+                        return (
+                          <button
+                            key={ref}
+                            ref={(el) => {
+                              mentionItemRefs.current[flatIdx] = el;
+                            }}
+                            type="button"
+                            onMouseDown={(e) => e.preventDefault()}
+                            onMouseEnter={() => setMentionActiveIdx(flatIdx)}
+                            onClick={() => insertMentionItem(item)}
+                            style={{
+                              width: "100%",
+                              display: "flex",
+                              alignItems: "center",
+                              justifyContent: "space-between",
+                              gap: 8,
+                              border: "none",
+                              cursor: "pointer",
+                              padding: "6px 8px",
+                              borderRadius: token.borderRadiusSM,
+                              background: active
+                                ? token.colorPrimaryBg
+                                : "transparent",
+                              color: active
+                                ? token.colorPrimary
+                                : token.colorText,
+                              fontSize: 12.5,
+                              textAlign: "left",
+                            }}
+                          >
+                            <Space size={6} style={{ minWidth: 0 }}>
+                              <ThunderboltOutlined />
+                              <span
+                                style={{
+                                  overflow: "hidden",
+                                  textOverflow: "ellipsis",
+                                  whiteSpace: "nowrap",
+                                }}
+                              >
+                                {m.name}
+                              </span>
+                              <Text type="secondary" style={{ fontSize: 11 }}>
+                                {m.modelId}
+                              </Text>
+                            </Space>
+                            <Tag style={{ marginInlineEnd: 0 }}>
+                              {m.providerCode}
+                            </Tag>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </>
               )}
             </div>
@@ -1010,7 +1146,7 @@ export function PlaybookAiSidebar({
             disabled={!canWrite || loading}
             commandHistory={userCommandHistory}
             placeholder={t("playbooks.sop.aiComposerPlaceholder", {
-              shortcut: sendShortcutLabel,
+              newlineShortcut: newlineShortcutLabel,
             })}
             onFocusChange={setComposerFocused}
             onContentChange={setHasInput}
@@ -1044,29 +1180,6 @@ export function PlaybookAiSidebar({
             }}
           >
             <Space size={2} style={{ minWidth: 0 }}>
-              <Tooltip title={t("playbooks.ai.mentionTooltip")}>
-                <Button
-                  type="text"
-                  size="small"
-                  disabled={!canWrite || loading}
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => {
-                    setMentionPickerOpen((prev) => !prev);
-                    setMentionQuery("");
-                    setMentionActiveIdx(0);
-                  }}
-                  style={{
-                    paddingInline: 6,
-                    height: 26,
-                    fontWeight: 600,
-                    color: mentionPickerOpen
-                      ? token.colorPrimary
-                      : token.colorTextSecondary,
-                  }}
-                >
-                  @
-                </Button>
-              </Tooltip>
               <Popover
                 trigger="click"
                 placement="topLeft"

@@ -274,6 +274,7 @@ export const modelProviders = pgTable(
     tenantId: uuid("tenant_id")
       .notNull()
       .references(() => tenants.id, { onDelete: "cascade" }),
+    code: varchar("code", { length: 64 }).notNull(),
     name: varchar("name", { length: 128 }).notNull(),
     protocol: varchar("protocol", { length: 32 })
       .$type<ModelProtocol>()
@@ -297,6 +298,10 @@ export const modelProviders = pgTable(
     uniqueIndex("model_providers_tenant_id_name_unique").on(
       table.tenantId,
       table.name,
+    ),
+    uniqueIndex("model_providers_tenant_id_code_unique").on(
+      table.tenantId,
+      table.code,
     ),
     index("model_providers_tenant_id_idx").on(table.tenantId),
   ],
@@ -364,9 +369,8 @@ export const playbookVersions = pgTable(
     dependencies: jsonb("dependencies")
       .$type<PlaybookVersionDependencies>()
       .notNull()
-      .default({ connectors: [], playbooks: [] }),
+      .default({ connectors: [], playbooks: [], models: [] }),
     generateModel: jsonb("generate_model").$type<ModelRef | null>(),
-    executeModel: jsonb("execute_model").$type<ModelRef | null>(),
     changelog: text("changelog").notNull().default(""),
     createdBy: varchar("created_by", { length: 64 }).notNull().default(""),
     createdAt: timestamp("created_at", { withTimezone: true })

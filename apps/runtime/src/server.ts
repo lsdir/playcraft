@@ -121,6 +121,9 @@ export function createRuntimeServer(
           ...(Array.isArray(candidate.resolvedPlaybooks)
             ? { resolvedPlaybooks: candidate.resolvedPlaybooks }
             : {}),
+          ...(Array.isArray(candidate.resolvedModels)
+            ? { resolvedModels: candidate.resolvedModels }
+            : {}),
           ...(typeof candidate.traceId === "string"
             ? { traceId: candidate.traceId }
             : {}),
@@ -132,6 +135,9 @@ export function createRuntimeServer(
             : {}),
           ...(typeof candidate.callbackUrl === "string"
             ? { callbackUrl: candidate.callbackUrl }
+            : {}),
+          ...(typeof candidate.llmCallbackUrl === "string"
+            ? { llmCallbackUrl: candidate.llmCallbackUrl }
             : {}),
           ...(typeof candidate.callbackToken === "string"
             ? { callbackToken: candidate.callbackToken }

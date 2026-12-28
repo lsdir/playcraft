@@ -1,5 +1,9 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import type { PlaybookDependencyBinding } from "@pc/shared";
+import type {
+  PlaybookDependencyBinding,
+  PlaybookModelBinding,
+} from "@pc/shared";
+import { AppError } from "../errors.ts";
 
 export interface PlaybookCallbackClaims {
   readonly tenantId: string;
@@ -11,10 +15,16 @@ export interface PlaybookCallbackClaims {
     PlaybookDependencyBinding,
     "alias" | "playbookId" | "playbookVersionId"
   >[];
+  readonly allowedModels?: readonly Pick<
+    PlaybookModelBinding,
+    "alias" | "providerId" | "modelId"
+  >[];
   readonly exp: number;
 }
 
 const DEFAULT_TOKEN_TTL_MS = 5 * 60 * 1000;
+// Stay comfortably under Node.js's default 16 KiB HTTP header limit.
+export const MAX_CALLBACK_TOKEN_LENGTH = 12_288;
 
 function sign(payloadB64: string, secret: string): string {
   return createHmac("sha256", secret).update(payloadB64).digest("base64url");
@@ -33,7 +43,15 @@ export function issuePlaybookCallbackToken(
     "base64url",
   );
   const sig = sign(payloadB64, secret);
-  return `${payloadB64}.${sig}`;
+  const token = `${payloadB64}.${sig}`;
+  if (token.length > MAX_CALLBACK_TOKEN_LENGTH) {
+    throw new AppError(
+      400,
+      "CALLBACK_TOKEN_TOO_LARGE",
+      "当前版本绑定的依赖过多，超出内部回调令牌大小限制",
+    );
+  }
+  return token;
 }
 
 export function verifyPlaybookCallbackToken(

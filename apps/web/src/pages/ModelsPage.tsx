@@ -18,6 +18,7 @@ import {
 } from "@ant-design/pro-components";
 import {
   MODEL_PROTOCOLS,
+  MODEL_PROVIDER_CODE_PATTERN,
   MODEL_PROVIDER_PRESETS,
   MODEL_TYPES,
   type ModelDefinition,
@@ -111,6 +112,7 @@ const PROTOCOL_TAG_COLOR: Record<ModelProtocol, string> = {
 };
 
 interface ProviderFormValues {
+  code: string;
   name: string;
   protocol: ModelProtocol;
   baseUrl: string;
@@ -154,13 +156,33 @@ function ProviderFormFields({
   t,
   protocolOptions,
   apiKeyItem,
+  isEdit = false,
 }: {
   t: Translator;
   protocolOptions: Array<{ value: ModelProtocol; label: string }>;
   apiKeyItem: ReactNode;
+  isEdit?: boolean;
 }) {
   return (
     <>
+      <Form.Item
+        label={t("models.provider.code")}
+        name="code"
+        rules={[
+          { required: true, message: t("models.provider.codeRequired") },
+          {
+            pattern: MODEL_PROVIDER_CODE_PATTERN,
+            message: t("models.provider.codePattern"),
+          },
+        ]}
+      >
+        <Input
+          autoComplete="off"
+          maxLength={64}
+          disabled={isEdit}
+          placeholder={t("models.provider.codePlaceholder")}
+        />
+      </Form.Item>
       <Form.Item
         label={t("models.provider.name")}
         name="name"
@@ -634,6 +656,7 @@ export function ModelsPage() {
     const preset = MODEL_PROVIDER_PRESETS[0];
     setSelectedPresetKey(preset?.key ?? "openai");
     createForm.setFieldsValue({
+      code: preset && preset.key !== "custom" ? preset.key : "",
       name: preset?.name ?? "",
       protocol: preset?.protocol ?? "openai",
       baseUrl: preset?.baseUrl ?? "",
@@ -648,6 +671,7 @@ export function ModelsPage() {
     const preset = MODEL_PROVIDER_PRESETS.find((p) => p.key === presetKey);
     if (!preset) return;
     createForm.setFieldsValue({
+      code: preset.key !== "custom" ? preset.key : "",
       name: preset.name,
       protocol: preset.protocol,
       baseUrl: preset.baseUrl,
@@ -807,6 +831,17 @@ export function ModelsPage() {
         ),
     },
     {
+      title: t("models.provider.code"),
+      dataIndex: "code",
+      search: false,
+      width: 150,
+      render: (_, record) => (
+        <Text code style={{ whiteSpace: "nowrap" }}>
+          {record.code}
+        </Text>
+      ),
+    },
+    {
       title: t("models.provider.protocol"),
       dataIndex: "protocol",
       valueType: "select",
@@ -910,6 +945,7 @@ export function ModelsPage() {
             onClick: () => {
               setEditingProvider(record);
               editForm.setFieldsValue({
+                code: record.code,
                 name: record.name,
                 protocol: record.protocol,
                 baseUrl: record.baseUrl,
@@ -1088,7 +1124,6 @@ export function ModelsPage() {
                     const current = loadTenantDefaultModels();
                     defaultsForm.setFieldsValue({
                       generateModel: current.generateModel ?? undefined,
-                      executeModel: current.executeModel ?? undefined,
                     });
                     setDefaultsOpen(true);
                   }}
@@ -1195,6 +1230,7 @@ export function ModelsPage() {
         >
           <ProviderFormFields
             t={t}
+            isEdit
             protocolOptions={protocolOptions}
             apiKeyItem={
               <Form.Item label={t("models.provider.apiKey")}>
@@ -1597,7 +1633,6 @@ export function ModelsPage() {
           onFinish={(values) => {
             saveTenantDefaultModels({
               generateModel: values.generateModel ?? null,
-              executeModel: values.executeModel ?? null,
             });
             setDefaultsOpen(false);
             message.success(t("models.defaults.saved"));
@@ -1606,12 +1641,6 @@ export function ModelsPage() {
           <Form.Item
             label={t("models.defaults.generateModel")}
             name="generateModel"
-          >
-            <ModelSelector modelType="chat" style={{ width: "100%" }} />
-          </Form.Item>
-          <Form.Item
-            label={t("models.defaults.executeModel")}
-            name="executeModel"
           >
             <ModelSelector modelType="chat" style={{ width: "100%" }} />
           </Form.Item>

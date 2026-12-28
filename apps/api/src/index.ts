@@ -119,6 +119,10 @@ const callbackUrl = (
   process.env.PLAYBOOK_CALLBACK_URL ??
   `http://127.0.0.1:${config.port}/api/internal/playbooks/invoke`
 ).trim();
+const llmCallbackUrl = (
+  process.env.PLAYBOOK_LLM_CALLBACK_URL ??
+  callbackUrl.replace(/\/invoke\/?$/, "/llm")
+).trim();
 const playbookService = new PlaybookService(
   playbookRepository,
   playbookAiAssistant,
@@ -128,7 +132,9 @@ const playbookService = new PlaybookService(
   {
     secret: callbackSecret,
     url: callbackUrl,
+    llmUrl: llmCallbackUrl,
   },
+  modelService,
 );
 const agentBuildJobRepository = new DrizzleAgentBuildJobRepository(db);
 const agentBuildService = new AgentBuildService({
