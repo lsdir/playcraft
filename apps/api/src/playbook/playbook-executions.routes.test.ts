@@ -291,7 +291,7 @@ describe("playbook async invocation & executions audit routes", () => {
     });
     expect(listRes.statusCode).toBe(403);
 
-    // Submitting and polling via playbook-scoped endpoint works with playbook:read
+    // Submitting and polling own execution via playbook-scoped endpoint works with playbook:read
     const invokeRes = await app.inject({
       method: "POST",
       url: `/api/playbooks/${pb.id}/invoke`,
@@ -307,6 +307,37 @@ describe("playbook async invocation & executions audit routes", () => {
       accepted.executionId,
     );
     expect(polled.status).toBe("succeeded");
+
+    // Another user's execution cannot be read or cancelled by a playbook:read-only user
+    const adminInvokeRes = await app.inject({
+      method: "POST",
+      url: `/api/playbooks/${pb.id}/invoke`,
+      headers: { cookie },
+      payload: { input: {} },
+    });
+    expect(adminInvokeRes.statusCode).toBe(202);
+    const adminExec = adminInvokeRes.json<PlaybookInvocationAccepted>();
+    const crossReadRes = await app.inject({
+      method: "GET",
+      url: `/api/playbooks/${pb.id}/executions/${adminExec.executionId}`,
+      headers: { cookie: userCookie },
+    });
+    expect(crossReadRes.statusCode).toBe(403);
+
+    const crossCancelRes = await app.inject({
+      method: "POST",
+      url: `/api/playbooks/${pb.id}/executions/${adminExec.executionId}/cancel`,
+      headers: { cookie: userCookie },
+    });
+    expect(crossCancelRes.statusCode).toBe(403);
+
+    // Global cancel route requires playbook:write
+    const globalCancelRes = await app.inject({
+      method: "POST",
+      url: `/api/playbook-executions/${adminExec.executionId}/cancel`,
+      headers: { cookie: userCookie },
+    });
+    expect(globalCancelRes.statusCode).toBe(403);
   });
 
   it("submits async 202 runs for published and draft playbooks, redacts payloads, and records startedAt/executor", async () => {

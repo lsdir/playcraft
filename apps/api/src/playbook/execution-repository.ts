@@ -267,7 +267,7 @@ export class DrizzlePlaybookExecutionRepository
         errorMessage: input.errorMessage,
         output: input.output,
         logs: input.logs,
-        executor: input.executor,
+        ...(input.executor !== null ? { executor: input.executor } : {}),
         durationMs: input.durationMs,
         ...(input.startedAt
           ? {
@@ -549,7 +549,9 @@ export class InMemoryPlaybookExecutionRepository
     existing.errorMessage = input.errorMessage;
     existing.output = input.output;
     existing.logs = input.logs;
-    existing.executor = input.executor;
+    if (input.executor !== null) {
+      existing.executor = input.executor;
+    }
     existing.durationMs = input.durationMs;
     if (!existing.startedAt && input.startedAt) {
       existing.startedAt = input.startedAt;

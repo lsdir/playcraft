@@ -261,13 +261,18 @@ export async function execute() {
     expect(pendingAfter.errorCode).toBe("ABORTED");
 
     // Cancel one running job directly through the Web Console UI (/ai/executions)
+    // via the list-taste "更多" dropdown + Modal.confirm confirmation dialog.
     await page.goto(`/ai/executions?playbookId=${cancelPb.id}`);
     const runningRow = page
       .locator("tr", { hasText: "E2E 长程取消测试" })
       .filter({ hasText: "执行中" })
       .first();
     await expect(runningRow).toBeVisible();
-    await runningRow.getByRole("button", { name: "取消" }).click();
+    await runningRow.getByRole("button", { name: "更多" }).click();
+    await page.getByRole("menuitem", { name: "取消" }).click();
+    const confirmModal = page.locator(".ant-modal-confirm");
+    await expect(confirmModal).toBeVisible();
+    await confirmModal.locator("button.ant-btn-primary").click();
 
     // Cancel the remaining running job via API so all slots drain cleanly
     for (const rId of runningIds) {

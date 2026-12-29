@@ -11,7 +11,11 @@ import type {
 
 export type PlaybookExecutionPool = "playbooks" | "interactive";
 
-export type PlaybookCancelOutcome = "removed" | "signaled" | "not_found";
+export type PlaybookCancelOutcome =
+  | "removed"
+  | "signaled"
+  | "already_completed"
+  | "not_found";
 
 export interface PlaybookSubmitOptions {
   readonly pool?: PlaybookExecutionPool;

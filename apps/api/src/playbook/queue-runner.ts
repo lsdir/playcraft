@@ -31,6 +31,8 @@ import type {
 
 const DEFAULT_EVENTS_CONCURRENCY = 8;
 const QUEUE_WAIT_GRACE_MS = 30_000;
+const CONTROL_COMMAND_TIMEOUT_MS = 5_000;
+const CONNECTOR_TEST_JOB_PREFIX = "conn-test-";
 
 export interface RuntimeQueueNamesConfig {
   readonly playbooks: string;
@@ -55,11 +57,15 @@ export interface BullMqPlaybookRunnerOptions {
 
 function createBullMqRedis(
   redisUrl: string,
+  role: "queue" | "worker",
   onError: (err: unknown) => void,
 ): Redis {
+  const isWorker = role === "worker";
   const conn = new Redis(redisUrl, {
-    maxRetriesPerRequest: null,
-    enableReadyCheck: false,
+    maxRetriesPerRequest: isWorker ? null : 1,
+    enableReadyCheck: !isWorker,
+    commandTimeout: isWorker ? undefined : CONTROL_COMMAND_TIMEOUT_MS,
+    connectTimeout: CONTROL_COMMAND_TIMEOUT_MS,
     retryStrategy(times) {
       return Math.min(times * 500, 10_000);
     },
@@ -175,18 +181,22 @@ export class BullMqPlaybookRunner
 
     this.#controlConn = createBullMqRedis(
       this.#redisUrl,
+      "queue",
       reportError("BullMQ runtime control Redis error"),
     );
     this.#eventsWorkerConn = createBullMqRedis(
       this.#redisUrl,
+      "worker",
       reportError("BullMQ runtime events worker Redis error"),
     );
     this.#playbooksEventsConn = createBullMqRedis(
       this.#redisUrl,
+      "worker",
       reportError("BullMQ playbooks QueueEvents Redis error"),
     );
     this.#interactiveEventsConn = createBullMqRedis(
       this.#redisUrl,
+      "worker",
       reportError("BullMQ interactive QueueEvents Redis error"),
     );
 
@@ -230,6 +240,7 @@ export class BullMqPlaybookRunner
       reportError("BullMQ interactive QueueEvents error"),
     );
     this.#interactiveQueueEvents.on("failed", ({ jobId, failedReason }) => {
+      if (jobId.startsWith(CONNECTOR_TEST_JOB_PREFIX)) return;
       void this.#handlers
         .onJobFailed?.(jobId, failedReason)
         .catch(reportError("Runtime interactive job failed handler error"));
@@ -288,8 +299,10 @@ export class BullMqPlaybookRunner
       {
         jobId: request.invocationId,
         attempts: 1,
-        removeOnComplete: true,
-        removeOnFail: { age: 300 },
+        // Retain completed marker briefly so cancel() distinguishes already-completed
+        // runs from missing jobs while pc-runtime-events finishes persisting.
+        removeOnComplete: { age: 30, count: 1_000 },
+        removeOnFail: { age: 300, count: 500 },
       },
     );
   }
@@ -340,32 +353,40 @@ export class BullMqPlaybookRunner
     );
     const waitTimeoutMs = rawTimeoutMs + QUEUE_WAIT_GRACE_MS;
 
-    return this.#awaitJobResult<PlaybookExecutionResult>(
-      job.waitUntilFinished(queueEvents, waitTimeoutMs),
-      {
-        signal: options?.signal,
-        onAbort: () => void this.cancel(request.invocationId).catch(() => {}),
-        onAbortedResult: () =>
-          buildFailureResult(
-            request,
-            Math.max(0, Date.now() - started),
-            "ABORTED",
-            "执行已取消",
-          ),
-        onErrorResult: (err) => {
-          const message = err instanceof Error ? err.message : String(err);
-          const isTimeout = /timed out/i.test(message);
-          return buildFailureResult(
-            request,
-            Math.max(0, Date.now() - started),
-            isTimeout ? "TIMEOUT" : "RUNNER_UNAVAILABLE",
-            isTimeout
-              ? "等待运行时执行超时，请检查 Runtime 容量或是否在线"
-              : message || "运行时队列调用失败",
-          );
+    try {
+      return await this.#awaitJobResult<PlaybookExecutionResult>(
+        job.waitUntilFinished(queueEvents, waitTimeoutMs),
+        {
+          signal: options?.signal,
+          onAbort: () => void this.cancel(request.invocationId).catch(() => {}),
+          onAbortedResult: () =>
+            buildFailureResult(
+              request,
+              Math.max(0, Date.now() - started),
+              "ABORTED",
+              "执行已取消",
+            ),
+          onErrorResult: (err) => {
+            const message = err instanceof Error ? err.message : String(err);
+            const isTimeout = /timed out/i.test(message);
+            if (isTimeout) {
+              void this.cancel(request.invocationId).catch(() => {});
+            }
+            return buildFailureResult(
+              request,
+              Math.max(0, Date.now() - started),
+              isTimeout ? "TIMEOUT" : "RUNNER_UNAVAILABLE",
+              isTimeout
+                ? "等待运行时执行超时，请检查 Runtime 容量或是否在线"
+                : "运行时队列调用失败",
+            );
+          },
         },
-      },
-    );
+      );
+    } finally {
+      // Best-effort removal so callback tokens / connector configs don't linger in Redis.
+      void job.remove().catch(() => {});
+    }
   }
 
   async runConnectorTest(
@@ -375,7 +396,7 @@ export class BullMqPlaybookRunner
   ): Promise<RuntimeConnectorTestResult> {
     const started = Date.now();
     const { interactiveQueue, interactiveQueueEvents } = this.#requireQueues();
-    const jobId = `conn-test-${randomUUID()}`;
+    const jobId = `${CONNECTOR_TEST_JOB_PREFIX}${randomUUID()}`;
     const waitTimeoutMs = Math.min(
       this.#maxTimeoutMs,
       Math.max(5_000, (config.timeoutMs || 15_000) + 15_000),
@@ -396,25 +417,38 @@ export class BullMqPlaybookRunner
       },
     );
 
-    return this.#awaitJobResult<RuntimeConnectorTestResult>(
-      job.waitUntilFinished(interactiveQueueEvents, waitTimeoutMs),
-      {
-        signal: options?.signal,
-        onAbort: () => void this.cancel(jobId).catch(() => {}),
-        onAbortedResult: () => ({
-          ok: false,
-          durationMs: Math.max(0, Date.now() - started),
-          originCheck: "passed",
-          message: "连接器测试已取消",
-        }),
-        onErrorResult: (err) => ({
-          ok: false,
-          durationMs: Math.max(0, Date.now() - started),
-          originCheck: "passed",
-          message: err instanceof Error ? err.message : String(err),
-        }),
-      },
-    );
+    try {
+      return await this.#awaitJobResult<RuntimeConnectorTestResult>(
+        job.waitUntilFinished(interactiveQueueEvents, waitTimeoutMs),
+        {
+          signal: options?.signal,
+          onAbort: () => void this.cancel(jobId).catch(() => {}),
+          onAbortedResult: () => ({
+            ok: false,
+            durationMs: Math.max(0, Date.now() - started),
+            originCheck: "passed",
+            message: "连接器测试已取消",
+          }),
+          onErrorResult: (err) => {
+            const message = err instanceof Error ? err.message : String(err);
+            if (/timed out/i.test(message)) {
+              void this.cancel(jobId).catch(() => {});
+            }
+            return {
+              ok: false,
+              durationMs: Math.max(0, Date.now() - started),
+              originCheck: "passed",
+              message: /timed out/i.test(message)
+                ? "连接器测试等待超时"
+                : "连接器测试队列调用失败",
+            };
+          },
+        },
+      );
+    } finally {
+      // Best-effort removal so connector auth headers don't linger in Redis.
+      void job.remove().catch(() => {});
+    }
   }
 
   async #awaitJobResult<T>(
@@ -492,6 +526,9 @@ export class BullMqPlaybookRunner
       if (!job) continue;
       foundJob = true;
       const state = await job.getState();
+      if (state === "completed" || state === "failed") {
+        return "already_completed";
+      }
       if (
         state === "waiting" ||
         state === "delayed" ||

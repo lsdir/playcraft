@@ -2183,9 +2183,16 @@ export class PlaybookService {
 
   async handleRuntimeJobFailed(
     invocationId: string,
-    reason: string,
+    _reason: string,
   ): Promise<void> {
     if (!this.#executionRepo) return;
+    if (
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+        invocationId,
+      )
+    ) {
+      return;
+    }
     const record = await this.#executionRepo.findStatusByIdGlobal(invocationId);
     if (!record || isPlaybookExecutionTerminal(record.status)) return;
 
@@ -2197,7 +2204,7 @@ export class PlaybookService {
       errorCode: isCancelling ? "ABORTED" : "RUNNER_UNAVAILABLE",
       errorMessage: isCancelling
         ? "执行已取消"
-        : (reason || "运行时节点异常中断，任务未能完成").slice(0, 2048),
+        : "运行时节点异常中断，任务未能完成",
       durationMs: null,
     });
   }
@@ -2265,16 +2272,13 @@ export class PlaybookService {
           pool,
         );
       }
-    } catch (error) {
+    } catch {
       await this.#finishEmptyExecution({
         id: invocationId,
         tenantId,
         status: "failed",
         errorCode: "RUNNER_UNAVAILABLE",
-        errorMessage:
-          error instanceof Error
-            ? `任务入队失败：${error.message}`.slice(0, 2048)
-            : "任务投递运行时队列失败",
+        errorMessage: "任务投递运行时队列失败",
         durationMs: 0,
       });
       throw new AppError(
@@ -2297,11 +2301,22 @@ export class PlaybookService {
     tenantId: string,
     playbookId: string,
     executionId: string,
+    access?: {
+      readonly actorUsername: string;
+      readonly canReadAll: boolean;
+    },
   ): Promise<PlaybookExecutionDetail> {
     const executionRepo = this.#requireExecutionRepo();
     const detail = await executionRepo.findById(tenantId, executionId);
     if (!detail || detail.playbookId !== playbookId) {
       throw new AppError(404, "EXECUTION_NOT_FOUND", "执行记录不存在");
+    }
+    if (
+      access &&
+      !access.canReadAll &&
+      detail.createdBy !== access.actorUsername
+    ) {
+      throw new AppError(403, "FORBIDDEN", "没有查看该执行记录的权限");
     }
     return detail;
   }
@@ -2309,7 +2324,11 @@ export class PlaybookService {
   async cancelExecution(
     tenantId: string,
     executionId: string,
-    options?: { readonly playbookId?: string },
+    options?: {
+      readonly playbookId?: string;
+      readonly actorUsername?: string;
+      readonly canCancelAll?: boolean;
+    },
   ): Promise<PlaybookExecutionDetail> {
     const executionRepo = this.#requireExecutionRepo();
     const existing = await executionRepo.findById(tenantId, executionId);
@@ -2318,6 +2337,12 @@ export class PlaybookService {
       (options?.playbookId && existing.playbookId !== options.playbookId)
     ) {
       throw new AppError(404, "EXECUTION_NOT_FOUND", "执行记录不存在");
+    }
+    if (
+      options?.canCancelAll === false &&
+      existing.createdBy !== (options.actorUsername ?? "")
+    ) {
+      throw new AppError(403, "FORBIDDEN", "没有取消该执行记录的权限");
     }
     if (isPlaybookExecutionTerminal(existing.status)) {
       return existing;
@@ -2328,7 +2353,9 @@ export class PlaybookService {
       const outcome = runner?.cancel
         ? await runner.cancel(executionId)
         : "removed";
-      if (outcome === "removed" || outcome === "not_found") {
+      if (outcome === "already_completed") {
+        // Job already finished on Runtime; let pc-runtime-events persist the true result.
+      } else if (outcome === "removed" || outcome === "not_found") {
         await this.#finishEmptyExecution({
           id: executionId,
           tenantId,

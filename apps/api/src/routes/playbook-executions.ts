@@ -106,7 +106,7 @@ export function registerPlaybookExecutionRoutes(
   app.post<{ Params: { id: string } }>(
     "/api/playbook-executions/:id/cancel",
     {
-      preHandler: guards.requirePermission("playbook_execution:read"),
+      preHandler: guards.requirePermission("playbook:write"),
       config: {
         audit: {
           action: "playbook.execution.cancel",

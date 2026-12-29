@@ -24,6 +24,7 @@ import {
   fetchPlaybookExecutionDetail,
   fetchPlaybookExecutions,
 } from "../api/playbookExecutions.ts";
+import { useAuth } from "../auth/AuthContext.tsx";
 import { useI18n } from "../preferences/I18nContext.tsx";
 import type { MessageKey } from "../preferences/messages.ts";
 
@@ -61,9 +62,11 @@ export function PlaybookExecutionDetailDrawer({
   onExecutionMutated,
 }: PlaybookExecutionDetailDrawerProps) {
   const { t } = useI18n();
-  const { message } = AntdApp.useApp();
+  const { hasPermission } = useAuth();
+  const { message, modal } = AntdApp.useApp();
   const { token } = theme.useToken();
   const queryClient = useQueryClient();
+  const canCancelPermission = hasPermission("playbook:write");
 
   const detailQuery = useQuery({
     queryKey: ["playbook-execution-detail", executionId],
@@ -412,6 +415,7 @@ export function PlaybookExecutionDetailDrawer({
   };
 
   const canCancel =
+    canCancelPermission &&
     detail !== undefined &&
     !isPlaybookExecutionTerminal(detail.status) &&
     detail.status !== "cancelling";
@@ -425,7 +429,13 @@ export function PlaybookExecutionDetailDrawer({
             danger
             size="small"
             loading={cancelMutation.isPending}
-            onClick={() => cancelMutation.mutate()}
+            onClick={() => {
+              modal.confirm({
+                title: t("executions.confirm.cancel"),
+                okButtonProps: { danger: true },
+                onOk: () => cancelMutation.mutateAsync(),
+              });
+            }}
           >
             {t("executions.action.cancel")}
           </Button>

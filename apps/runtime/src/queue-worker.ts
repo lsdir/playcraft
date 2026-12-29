@@ -28,11 +28,12 @@ import { EXECUTOR_INFO, executePlaybookIsolated } from "./executor.ts";
 const DEFAULT_LOCK_DURATION_MS = 60_000;
 const DEFAULT_STALLED_INTERVAL_MS = 30_000;
 const DEFAULT_SHUTDOWN_GRACE_MS = 30_000;
+const CONTROL_COMMAND_TIMEOUT_MS = 5_000;
 const EVENT_JOB_OPTS = {
   attempts: 3,
   backoff: { type: "exponential" as const, delay: 1_000 },
   removeOnComplete: true,
-  removeOnFail: 200,
+  removeOnFail: { age: 300, count: 50 },
 };
 
 export interface RuntimeQueueNamesConfig {
@@ -73,11 +74,15 @@ export interface RuntimeQueueWorkerOptions {
 
 function createBullMqRedisConnection(
   redisUrl: string,
+  role: "queue" | "worker",
   onError: (err: unknown) => void,
 ): Redis {
+  const isWorker = role === "worker";
   const conn = new Redis(redisUrl, {
-    maxRetriesPerRequest: null,
-    enableReadyCheck: false,
+    maxRetriesPerRequest: isWorker ? null : 1,
+    enableReadyCheck: !isWorker,
+    commandTimeout: isWorker ? undefined : CONTROL_COMMAND_TIMEOUT_MS,
+    connectTimeout: CONTROL_COMMAND_TIMEOUT_MS,
     retryStrategy(times) {
       return Math.min(times * 500, 10_000);
     },
@@ -202,18 +207,22 @@ export class RuntimeQueueWorker {
 
     this.#controlConn = createBullMqRedisConnection(
       this.#redisUrl,
+      "queue",
       logRedisError("control"),
     );
     this.#cancelSubConn = createBullMqRedisConnection(
       this.#redisUrl,
+      "worker",
       logRedisError("cancel-sub"),
     );
     this.#playbooksWorkerConn = createBullMqRedisConnection(
       this.#redisUrl,
+      "worker",
       logRedisError("playbooks-worker"),
     );
     this.#interactiveWorkerConn = createBullMqRedisConnection(
       this.#redisUrl,
+      "worker",
       logRedisError("interactive-worker"),
     );
 
@@ -276,10 +285,13 @@ export class RuntimeQueueWorker {
     });
   }
 
-  async #publishHeartbeat(): Promise<void> {
+  async #publishHeartbeat(overrideStatus?: "draining"): Promise<void> {
     if (!this.#controlConn) return;
     const key = `${this.#redisKeys.nodeHeartbeatPrefix}${this.capacity.nodeId}`;
-    const payload = JSON.stringify(this.capacity.snapshot());
+    const snap = this.capacity.snapshot();
+    const payload = JSON.stringify(
+      overrideStatus ? { ...snap, status: overrideStatus } : snap,
+    );
     await this.#controlConn.set(key, payload, "EX", this.#heartbeatTtlSeconds);
   }
 
@@ -362,7 +374,15 @@ export class RuntimeQueueWorker {
     job: Job<RuntimeTaskJobData, RuntimeTaskJobResult>,
     data: Extract<RuntimeTaskJobData, { kind: "connector_test" }>,
   ): Promise<RuntimeTaskJobResult> {
-    const slotId = `conn:${job.id ?? randomUUID()}`;
+    const slotId = job.id ?? `conn-test-${randomUUID()}`;
+    if (await this.#isCancelledBeforeStart(slotId)) {
+      return {
+        ok: false,
+        durationMs: 0,
+        originCheck: "passed",
+        message: "连接器测试已取消",
+      };
+    }
     const abortController = this.capacity.tryAcquire("interactive", slotId);
     if (!abortController) {
       return {
@@ -459,19 +479,20 @@ export class RuntimeQueueWorker {
     if (this.#closing) return;
     this.#closing = true;
 
-    this.capacity.beginDrain();
     if (this.#heartbeatTimer) {
       clearInterval(this.#heartbeatTimer);
       this.#heartbeatTimer = undefined;
     }
-    await this.#publishHeartbeat().catch(() => {});
 
-    let graceTimer: NodeJS.Timeout | undefined;
+    // Stop BullMQ workers from fetching new jobs first so any job already popped
+    // right before shutdown can still finish instead of failing tryAcquire().
     const workerClosePromise = Promise.allSettled([
       this.#playbooksWorker?.close(),
       this.#interactiveWorker?.close(),
     ]);
+    void this.#publishHeartbeat("draining").catch(() => {});
 
+    let graceTimer: NodeJS.Timeout | undefined;
     if (this.capacity.totalActiveCount > 0) {
       graceTimer = setTimeout(() => {
         this.#onLog?.("warn", "Shutdown grace elapsed; aborting active tasks", {
@@ -484,6 +505,7 @@ export class RuntimeQueueWorker {
 
     await workerClosePromise;
     if (graceTimer) clearTimeout(graceTimer);
+    this.capacity.beginDrain();
 
     if (this.#controlConn) {
       const key = `${this.#redisKeys.nodeHeartbeatPrefix}${this.capacity.nodeId}`;

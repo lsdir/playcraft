@@ -283,9 +283,11 @@ describe("pull-based async runner capacity, deadlock prevention, and 7-state mac
     expect(oooDetail?.status).toBe("succeeded");
     expect(oooDetail?.startedAt).not.toBeNull();
 
-    // 2. Crashed runtime fallback while running -> failed (RUNNER_UNAVAILABLE)
+    // 2. Crashed runtime fallback while running -> failed (RUNNER_UNAVAILABLE),
+    //    preserving the previously recorded executor info and ignoring non-UUID job IDs.
+    const crashExecId = "11111111-1111-4111-8111-111111111111";
     await executionRepo.create({
-      id: "exec-crash",
+      id: crashExecId,
       traceId: "tr-crash",
       tenantId: "t1",
       playbookId: pb.id,
@@ -295,24 +297,31 @@ describe("pull-based async runner capacity, deadlock prevention, and 7-state mac
       input: {},
       createdBy: "admin",
     });
-    await executionRepo.markPending("t1", "exec-crash");
+    await executionRepo.markPending("t1", crashExecId);
     await executionRepo.markRunning({
-      id: "exec-crash",
+      id: crashExecId,
       tenantId: "t1",
       executor: { hostname: "rt-dead" },
       startedAt: new Date(),
     });
     await service.handleRuntimeJobFailed(
-      "exec-crash",
+      "conn-test-not-a-uuid",
+      "connector failed",
+    );
+    await service.handleRuntimeJobFailed(
+      crashExecId,
       "job stalled more than allowable limit",
     );
-    const crashed = await executionRepo.findById("t1", "exec-crash");
+    const crashed = await executionRepo.findById("t1", crashExecId);
     expect(crashed?.status).toBe("failed");
     expect(crashed?.errorCode).toBe("RUNNER_UNAVAILABLE");
+    expect(crashed?.executor).toEqual({ hostname: "rt-dead" });
+    expect(crashed?.errorMessage).toBe("运行时节点异常中断，任务未能完成");
 
     // 3. Crashed runtime fallback while cancelling -> cancelled (ABORTED)
+    const cancellingCrashId = "22222222-2222-4222-8222-222222222222";
     await executionRepo.create({
-      id: "exec-cancelling-crash",
+      id: cancellingCrashId,
       traceId: "tr-cc",
       tenantId: "t1",
       playbookId: pb.id,
@@ -322,23 +331,21 @@ describe("pull-based async runner capacity, deadlock prevention, and 7-state mac
       input: {},
       createdBy: "admin",
     });
-    await executionRepo.markPending("t1", "exec-cancelling-crash");
+    await executionRepo.markPending("t1", cancellingCrashId);
     await executionRepo.markRunning({
-      id: "exec-cancelling-crash",
+      id: cancellingCrashId,
       tenantId: "t1",
       executor: { hostname: "rt-dead" },
       startedAt: new Date(),
     });
-    await executionRepo.markCancelling("t1", "exec-cancelling-crash");
-    await service.handleRuntimeJobFailed(
-      "exec-cancelling-crash",
-      "job stalled",
-    );
+    await executionRepo.markCancelling("t1", cancellingCrashId);
+    await service.handleRuntimeJobFailed(cancellingCrashId, "job stalled");
     const cancelledCrash = await executionRepo.findById(
       "t1",
-      "exec-cancelling-crash",
+      cancellingCrashId,
     );
     expect(cancelledCrash?.status).toBe("cancelled");
     expect(cancelledCrash?.errorCode).toBe("ABORTED");
+    expect(cancelledCrash?.executor).toEqual({ hostname: "rt-dead" });
   });
 });

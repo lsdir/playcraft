@@ -305,10 +305,20 @@ export function registerPlaybookRoutes(
     { preHandler: guards.requirePermission("playbook:read") },
     async (request) => {
       const tenantId = requireTenantId(request);
+      const user = request.authUser;
+      const canReadAll = Boolean(
+        user &&
+          (isSystemAdmin(user.username) ||
+            user.permissions.includes("playbook_execution:read")),
+      );
       return playbookService.getPlaybookExecution(
         tenantId,
         request.params.id,
         request.params.executionId,
+        {
+          actorUsername: user?.username ?? "",
+          canReadAll,
+        },
       );
     },
   );
@@ -330,10 +340,20 @@ export function registerPlaybookRoutes(
     },
     async (request) => {
       const tenantId = requireTenantId(request);
+      const user = request.authUser;
+      const canCancelAll = Boolean(
+        user &&
+          (isSystemAdmin(user.username) ||
+            user.permissions.includes("playbook:write")),
+      );
       return playbookService.cancelExecution(
         tenantId,
         request.params.executionId,
-        { playbookId: request.params.id },
+        {
+          playbookId: request.params.id,
+          actorUsername: user?.username ?? "",
+          canCancelAll,
+        },
       );
     },
   );

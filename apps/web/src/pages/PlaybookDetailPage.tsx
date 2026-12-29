@@ -167,11 +167,9 @@ export function PlaybookDetailPage() {
   }, [pb, activeVersion, navigate, activeTenantCode]);
 
   const activeExecId = activePlaygroundExecution?.id;
-  const activeExecStatus = activePlaygroundExecution?.status;
 
   useEffect(() => {
-    if (!pb || !activeExecId || !activeExecStatus) return;
-    if (isPlaybookExecutionTerminal(activeExecStatus)) return;
+    if (!pb || !activeExecId) return;
 
     let cancelled = false;
     const poll = async () => {
@@ -211,7 +209,7 @@ export function PlaybookDetailPage() {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [pb, activeExecId, activeExecStatus, message, t]);
+  }, [pb, activeExecId, message, t]);
 
   const toggleStatusMutation = useMutation({
     mutationFn: (status: "published" | "disabled") =>
@@ -278,7 +276,7 @@ export function PlaybookDetailPage() {
       if (isPlaybookExecutionTerminal(detail.status)) {
         const preview = executionDetailToPreviewResult(detail);
         setPlaygroundResult(preview);
-        setDebugOutputTab("logs");
+        setDebugOutputTab(preview.ok ? "output" : "logs");
         setActivePlaygroundExecution(null);
       } else {
         setActivePlaygroundExecution((prev) =>

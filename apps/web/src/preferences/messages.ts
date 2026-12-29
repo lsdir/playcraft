@@ -851,6 +851,7 @@ export const zhCNMessages = {
   "executions.msg.loadDetailFailed": "加载执行详情失败",
   "executions.msg.cancelSuccess": "已发起取消请求",
   "executions.msg.cancelFailed": "取消执行失败",
+  "executions.confirm.cancel": "确定要取消该剧本执行吗？",
 
   "err.UNAUTHENTICATED": "请先登录",
   "err.PASSWORD_CHANGE_REQUIRED": "请先修改初始密码",
@@ -2068,6 +2069,7 @@ export const enUSMessages: Record<MessageKey, string> = {
   "executions.msg.loadDetailFailed": "Failed to load execution detail",
   "executions.msg.cancelSuccess": "Cancellation requested",
   "executions.msg.cancelFailed": "Failed to cancel execution",
+  "executions.confirm.cancel": "Cancel this playbook execution?",
 
   "err.UNAUTHENTICATED": "Please sign in to continue",
   "err.PASSWORD_CHANGE_REQUIRED": "Please update your initial password first",

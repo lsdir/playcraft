@@ -1,3 +1,4 @@
+import { DownOutlined } from "@ant-design/icons";
 import {
   type ActionType,
   PageContainer,
@@ -13,7 +14,15 @@ import {
   type PlaybookExecutionStatus,
   isPlaybookExecutionTerminal,
 } from "@pc/shared";
-import { App as AntdApp, Button, Space, Tag, Typography } from "antd";
+import {
+  App as AntdApp,
+  Button,
+  Dropdown,
+  type MenuProps,
+  Space,
+  Tag,
+  Typography,
+} from "antd";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import { resolveApiErrorMessage } from "../api/errorMessage.ts";
@@ -21,6 +30,7 @@ import {
   cancelPlaybookExecution,
   fetchPlaybookExecutions,
 } from "../api/playbookExecutions.ts";
+import { useAuth } from "../auth/AuthContext.tsx";
 import { PlaybookExecutionDetailDrawer } from "../components/PlaybookExecutionDetailDrawer.tsx";
 import { useI18n } from "../preferences/I18nContext.tsx";
 import type { MessageKey } from "../preferences/messages.ts";
@@ -112,7 +122,9 @@ function buildDatePresetRange(preset: DatePresetKey): [string, string] {
 
 export function PlaybookExecutionsPage() {
   const { t } = useI18n();
-  const { message } = AntdApp.useApp();
+  const { hasPermission } = useAuth();
+  const { message, modal } = AntdApp.useApp();
+  const canCancel = hasPermission("playbook:write");
   const actionRef = useRef<ActionType | undefined>(undefined);
   const searchFormRef = useRef<ProFormInstance | undefined>(undefined);
   const [searchParams, setSearchParams] = useSearchParams();
@@ -365,10 +377,11 @@ export function PlaybookExecutionsPage() {
       title: t("executions.col.actions"),
       valueType: "option",
       fixed: "right",
-      width: 130,
-      render: (_, record) => (
-        <Space size={8}>
+      width: 140,
+      render: (_, record) => {
+        const viewButton = (
           <Button
+            key="view"
             type="link"
             size="small"
             style={{ paddingInline: 0 }}
@@ -376,20 +389,40 @@ export function PlaybookExecutionsPage() {
           >
             {t("executions.action.view")}
           </Button>
-          {!isPlaybookExecutionTerminal(record.status) &&
-            record.status !== "cancelling" && (
-              <Button
-                type="link"
-                size="small"
-                danger
-                style={{ paddingInline: 0 }}
-                onClick={() => void handleCancelExecution(record.id)}
-              >
-                {t("executions.action.cancel")}
-              </Button>
-            )}
-        </Space>
-      ),
+        );
+        const canCancelRow =
+          canCancel &&
+          !isPlaybookExecutionTerminal(record.status) &&
+          record.status !== "cancelling";
+        if (!canCancelRow) return [viewButton];
+
+        const moreItems: MenuProps["items"] = [
+          {
+            key: "cancel",
+            label: t("executions.action.cancel"),
+            danger: true,
+            onClick: () => {
+              modal.confirm({
+                title: t("executions.confirm.cancel"),
+                okButtonProps: { danger: true },
+                onOk: () => handleCancelExecution(record.id),
+              });
+            },
+          },
+        ];
+
+        return [
+          viewButton,
+          <Dropdown key="more" menu={{ items: moreItems }} trigger={["click"]}>
+            <Button type="link" size="small">
+              <Space size={4}>
+                <span>{t("common.more")}</span>
+                <DownOutlined />
+              </Space>
+            </Button>
+          </Dropdown>,
+        ];
+      },
     },
   ];
 
