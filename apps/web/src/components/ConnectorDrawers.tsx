@@ -607,6 +607,7 @@ function GrantsSection({
       <Table<GrantedRow>
         rowKey="subjectId"
         size="middle"
+        scroll={{ x: "max-content" }}
         pagination={false}
         dataSource={tableRows}
         locale={{

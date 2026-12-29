@@ -1043,7 +1043,7 @@ export function PlaybookEditorPage() {
           },
           {
             onStatus: (status) => setSopStreamingStatus(status),
-            onCompacted: () => message.info("上下文压缩结束"),
+            onCompacted: () => message.info(t("playbooks.ai.compacted")),
             onDelta: (delta) => {
               accumulated += delta;
               setAiMessages((prev) => {
@@ -1199,7 +1199,7 @@ export function PlaybookEditorPage() {
           },
           {
             onStatus: (status) => setSchemaStreamingStatus(status),
-            onCompacted: () => message.info("上下文压缩结束"),
+            onCompacted: () => message.info(t("playbooks.ai.compacted")),
             onDelta: (delta) => {
               accumulated += delta;
               setSchemaAiMessages((prev) => {
@@ -1256,7 +1256,7 @@ export function PlaybookEditorPage() {
                   setTestCases(parsed.testCases);
                 }
                 invalidateDownstreamFrom(1);
-                message.success(doc.summary || "已更新规格定义");
+                message.success(doc.summary || t("playbooks.ai.specUpdated"));
               } catch {
                 // Ignore malformed payload
               }
@@ -1334,7 +1334,7 @@ export function PlaybookEditorPage() {
           },
           {
             onStatus: (status) => setTestsStreamingStatus(status),
-            onCompacted: () => message.info("上下文压缩结束"),
+            onCompacted: () => message.info(t("playbooks.ai.compacted")),
             onDelta: (delta) => {
               accumulated += delta;
               setTestsAiMessages((prev) => {
@@ -1366,7 +1366,7 @@ export function PlaybookEditorPage() {
                 if (Array.isArray(parsed.testCases)) {
                   setTestCases(parsed.testCases);
                   invalidateDownstreamFrom(2);
-                  message.success("已更新测试用例");
+                  message.success(t("playbooks.ai.testsUpdated"));
                 }
               } catch {
                 // Ignore malformed payload
@@ -1957,7 +1957,7 @@ export function PlaybookEditorPage() {
           },
           {
             onStatus: (status) => setCodeStreamingStatus(status),
-            onCompacted: () => message.info("上下文压缩结束"),
+            onCompacted: () => message.info(t("playbooks.ai.compacted")),
             onDelta: (delta) => {
               accumulated += delta;
               setCodeAiMessages((prev) => {
@@ -1997,7 +1997,7 @@ export function PlaybookEditorPage() {
           const fallbackText =
             done.replyText ||
             (appliedDoc as { summary?: string } | null)?.summary ||
-            "已更新代码";
+            t("playbooks.ai.codeUpdated");
           setCodeAiMessages((prev) => [
             ...prev,
             {
@@ -2094,7 +2094,7 @@ export function PlaybookEditorPage() {
       const errors = verificationResult.staticCheck.issues.filter(
         (i) => i.severity === "error",
       );
-      detailLines.push("静态检查未通过：");
+      detailLines.push(t("playbooks.ai.fixStaticFailed"));
       for (const issue of errors) {
         detailLines.push(
           `- [${issue.rule}]${issue.line !== undefined ? ` L${issue.line}` : ""} ${issue.message}`,
@@ -2103,15 +2103,20 @@ export function PlaybookEditorPage() {
     }
     const failedCases = verificationResult.testResults.filter((r) => !r.passed);
     if (failedCases.length > 0) {
-      detailLines.push("以下测试用例未通过：");
+      detailLines.push(t("playbooks.ai.fixTestsFailed"));
       for (const tc of failedCases) {
         detailLines.push(
-          `- ${tc.name}：${tc.error ?? "输出不匹配"}（期望 ${JSON.stringify(tc.expectedOutput)}，实际 ${JSON.stringify(tc.actualOutput ?? null)}）`,
+          t("playbooks.ai.fixTestItem", {
+            name: tc.name,
+            error: tc.error ?? t("playbooks.ai.fixOutputMismatch"),
+            expected: JSON.stringify(tc.expectedOutput),
+            actual: JSON.stringify(tc.actualOutput ?? null),
+          }),
         );
       }
     }
 
-    const fixPrompt = ["请根据以下验证错误修复当前代码：", ...detailLines].join(
+    const fixPrompt = [t("playbooks.ai.fixPromptHeader"), ...detailLines].join(
       "\n",
     );
 
@@ -3057,11 +3062,11 @@ export function PlaybookEditorPage() {
                   pendingInsert={null}
                   width={aiSidebarWidth}
                   model={aiChatModel}
-                  welcomeText="我是规格定义助手，可以帮你从流程说明中梳理参数定义、核对依赖连接器与测试用例。"
+                  welcomeText={t("playbooks.ai.schemaWelcome")}
                   quickActions={[
-                    "根据流程说明匹配并添加需要的连接器",
-                    "检查当前参数定义是否覆盖了流程说明里的所有字段",
-                    "为关键字符串和数组补充更严谨的校验约束",
+                    t("playbooks.ai.schemaQuickMatch"),
+                    t("playbooks.ai.schemaQuickCoverage"),
+                    t("playbooks.ai.schemaQuickValidate"),
                   ]}
                   streamingStatus={schemaStreamingStatus}
                   onStop={() => schemaStreamAbortRef.current?.abort()}

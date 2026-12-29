@@ -318,7 +318,7 @@ export function ConnectorEditorPage() {
 
   if (loading || !detail || !config) {
     return (
-      <PageContainer title={false} breadcrumb={{ items: [] }}>
+      <PageContainer title={false}>
         <div
           style={{
             minHeight: 320,
@@ -598,21 +598,39 @@ export function ConnectorEditorPage() {
 
   return (
     <PageContainer
-      title={
-        <Space size={10} align="center">
-          <PlaybookIconAvatar
-            iconUrl={detail.iconUrl}
-            name={detail.name}
-            size={32}
-            fallbackIcon={<ApiOutlined />}
-          />
-          <span>{detail.name}</span>
-          {detail.activeVersion === null && (
-            <Tag color="warning">{t("connectors.status.draft")}</Tag>
+      title={detail.name}
+      subTitle={
+        <Text
+          style={{
+            color: token.colorTextTertiary,
+            fontSize: 13,
+          }}
+        >
+          {detail.code}
+        </Text>
+      }
+      tags={
+        <Space size={6}>
+          {detail.activeVersion !== null ? (
+            <Tag color="blue" style={{ marginInlineEnd: 0 }}>
+              v{detail.activeVersion}
+            </Tag>
+          ) : (
+            <Tag color="warning" style={{ marginInlineEnd: 0 }}>
+              {t("connectors.status.draft")}
+            </Tag>
           )}
+          {detail.activeVersion !== null &&
+            (detail.hasUnpublishedChanges || hasChangesToPublish) && (
+              <Tag color="warning" style={{ marginInlineEnd: 0 }}>
+                {t("connectors.tag.unpublished")}
+              </Tag>
+            )}
         </Space>
       }
-      breadcrumb={{ items: [] }}
+      onBack={() =>
+        navigate(withTenantQuery("/ai/connectors", activeTenantCode))
+      }
       extra={[
         <Button
           key="test"
@@ -671,26 +689,6 @@ export function ConnectorEditorPage() {
       ]}
     >
       <Space direction="vertical" size={16} style={{ width: "100%" }}>
-        <Card
-          title={t("connectors.section.basic")}
-          style={{ borderRadius: token.borderRadiusLG }}
-          styles={{
-            header: { minHeight: 48, padding: "0 20px", flexShrink: 0 },
-          }}
-        >
-          <Descriptions size="small" column={{ xs: 1, md: 3 }}>
-            <Descriptions.Item label={t("connectors.col.name")}>
-              {detail.name}
-            </Descriptions.Item>
-            <Descriptions.Item label={t("connectors.col.code")}>
-              <Text type="secondary">{detail.code}</Text>
-            </Descriptions.Item>
-            <Descriptions.Item label={t("connectors.field.description")}>
-              {detail.description || "-"}
-            </Descriptions.Item>
-          </Descriptions>
-        </Card>
-
         <div
           style={{
             display: "flex",

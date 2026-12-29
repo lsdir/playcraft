@@ -509,7 +509,7 @@ export function PlaybookAiSidebar({
         alignItems: "center",
         justifyContent: "center",
         background: token.colorPrimary,
-        color: "#ffffff",
+        color: token.colorTextLightSolid,
         fontSize: 12,
         fontWeight: 600,
         userSelect: "none",
@@ -727,12 +727,16 @@ export function PlaybookAiSidebar({
                       }}
                     >
                       <Tooltip
-                        title={copiedMsgId === msg.id ? "已复制" : "复制原文"}
+                        title={
+                          copiedMsgId === msg.id
+                            ? t("playbooks.ai.copied")
+                            : t("playbooks.ai.copyRaw")
+                        }
                       >
                         <Button
                           type="text"
                           size="small"
-                          aria-label="复制原文"
+                          aria-label={t("playbooks.ai.copyRaw")}
                           icon={
                             copiedMsgId === msg.id ? (
                               <CheckOutlined
@@ -763,28 +767,41 @@ export function PlaybookAiSidebar({
                           title={
                             <div style={{ fontSize: 12, lineHeight: 1.6 }}>
                               {msg.metadata.modelId && (
-                                <div>模型：{msg.metadata.modelId}</div>
+                                <div>
+                                  {t("playbooks.ai.metaModel", {
+                                    value: msg.metadata.modelId,
+                                  })}
+                                </div>
                               )}
                               {typeof msg.metadata.inputTokens === "number" && (
                                 <div>
-                                  输入 Token：{msg.metadata.inputTokens}
+                                  {t("playbooks.ai.metaInputTokens", {
+                                    value: msg.metadata.inputTokens,
+                                  })}
                                 </div>
                               )}
                               {typeof msg.metadata.outputTokens ===
                                 "number" && (
                                 <div>
-                                  输出 Token：{msg.metadata.outputTokens}
+                                  {t("playbooks.ai.metaOutputTokens", {
+                                    value: msg.metadata.outputTokens,
+                                  })}
                                 </div>
                               )}
                               {typeof msg.metadata.totalTokens === "number" && (
                                 <div>
-                                  总计 Token：{msg.metadata.totalTokens}
+                                  {t("playbooks.ai.metaTotalTokens", {
+                                    value: msg.metadata.totalTokens,
+                                  })}
                                 </div>
                               )}
                               {typeof msg.metadata.durationMs === "number" && (
                                 <div>
-                                  耗时：
-                                  {formatDurationMs(msg.metadata.durationMs)}
+                                  {t("playbooks.ai.metaDuration", {
+                                    value: formatDurationMs(
+                                      msg.metadata.durationMs,
+                                    ),
+                                  })}
                                 </div>
                               )}
                             </div>
@@ -840,9 +857,9 @@ export function PlaybookAiSidebar({
                 <Spin size="small" />
                 <Text type="secondary" style={{ fontSize: 12 }}>
                   {streamingStatus === "compacting"
-                    ? "上下文压缩中…"
+                    ? t("playbooks.ai.statusCompacting")
                     : streamingStatus === "updating_doc"
-                      ? "正在生成文档变更…"
+                      ? t("playbooks.ai.statusUpdatingDoc")
                       : t("playbooks.sop.aiThinking")}
                 </Text>
               </div>
@@ -1348,11 +1365,11 @@ export function PlaybookAiSidebar({
               </Popover>
             </Space>
             {loading && onStop ? (
-              <Tooltip title="停止生成 (Esc)">
+              <Tooltip title={t("playbooks.ai.stopTooltip")}>
                 <Button
                   type="text"
                   size="small"
-                  aria-label="停止生成"
+                  aria-label={t("playbooks.ai.stop")}
                   onClick={onStop}
                   style={{
                     width: 24,

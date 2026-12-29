@@ -702,8 +702,8 @@ export function PlaybookDetailPage() {
                       fontSize: 11.5,
                       lineHeight: 1.65,
                       fontFamily: CODE_FONT_FAMILY,
-                      background: isDark ? "#141619" : "#F8FAFC",
-                      color: isDark ? "#E5E7EB" : "#1E293B",
+                      background: token.colorFillAlter,
+                      color: token.colorText,
                       overflowX: "auto",
                       whiteSpace: "pre-wrap",
                       wordBreak: "break-all",
@@ -1140,7 +1140,7 @@ export function PlaybookDetailPage() {
                 size="small"
                 value={debugInputMode}
                 options={[
-                  { label: "表单", value: "form" },
+                  { label: t("playbooks.detail.inputModeForm"), value: "form" },
                   { label: "JSON", value: "json" },
                 ]}
                 onChange={(val) => setDebugInputMode(val as "form" | "json")}

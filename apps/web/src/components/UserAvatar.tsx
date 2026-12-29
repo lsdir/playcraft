@@ -1,5 +1,5 @@
 import { EyeOutlined } from "@ant-design/icons";
-import { Avatar, type AvatarProps, Image, Tooltip } from "antd";
+import { Avatar, type AvatarProps, Image, Tooltip, theme } from "antd";
 import { useState } from "react";
 
 const AVATAR_PALETTE = [
@@ -48,6 +48,7 @@ export function UserAvatar({
   previewable = false,
   previewLabel,
 }: UserAvatarProps) {
+  const { token } = theme.useToken();
   const [previewOpen, setPreviewOpen] = useState(false);
   const [hovered, setHovered] = useState(false);
 
@@ -60,7 +61,7 @@ export function UserAvatar({
         gap={4}
         style={{
           backgroundColor: getAvatarColor(name),
-          color: "#ffffff",
+          color: token.colorTextLightSolid,
           verticalAlign: "middle",
           flexShrink: 0,
           userSelect: "none",
@@ -116,8 +117,8 @@ export function UserAvatar({
             display: "flex",
             alignItems: "center",
             justifyContent: "center",
-            backgroundColor: "rgba(0, 0, 0, 0.45)",
-            color: "#ffffff",
+            backgroundColor: token.colorBgMask,
+            color: token.colorTextLightSolid,
             fontSize: Math.max(16, Math.round(size * 0.24)),
             opacity: hovered ? 1 : 0,
             transition: "opacity 0.2s ease",

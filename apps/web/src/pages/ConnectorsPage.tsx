@@ -335,10 +335,17 @@ export function ConnectorsPage() {
   ];
 
   return (
-    <PageContainer title={false} breadcrumb={{ items: [] }}>
+    <PageContainer title={false}>
       <Card
         loading={cardLoading}
-        styles={{ body: { padding: 0 } }}
+        styles={{
+          body: {
+            padding: 20,
+            display: "flex",
+            flexDirection: "column",
+            gap: 20,
+          },
+        }}
         style={{
           background: token.colorBgContainer,
           borderRadius: token.borderRadiusLG,
@@ -351,7 +358,7 @@ export function ConnectorsPage() {
             alignItems: "center",
             justifyContent: "space-between",
             gap: 12,
-            padding: "14px 20px",
+            paddingBottom: 16,
             borderBottom: `1px solid ${token.colorBorderSecondary}`,
             flexWrap: "wrap",
           }}
@@ -674,7 +681,6 @@ export function ConnectorsPage() {
 
         <div
           style={{
-            padding: 24,
             display: "grid",
             gridTemplateColumns: `repeat(${cardColumns}, minmax(0, 1fr))`,
             gap: 16,
@@ -878,7 +884,7 @@ export function ConnectorsPage() {
                       )}
                   </Space>
                   <Text type="secondary" style={{ fontSize: 12 }}>
-                    {record.updatedAt.slice(0, 10)}
+                    {new Date(record.updatedAt).toLocaleString()}
                   </Text>
                 </div>
               </Card>
@@ -888,7 +894,7 @@ export function ConnectorsPage() {
 
         <div
           style={{
-            padding: "12px 24px",
+            paddingTop: 16,
             borderTop: `1px solid ${token.colorBorderSecondary}`,
             display: "flex",
             justifyContent: "flex-end",

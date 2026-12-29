@@ -169,18 +169,17 @@ function stepToRecord(entry: ClarifyStepEntry): ClarifyRoundRecord {
 function appendExtraInfo(
   records: ClarifyRoundRecord[],
   extraText: string,
+  extraLabel: string,
 ): ClarifyRoundRecord[] {
   const trimmed = extraText.trim();
   if (!trimmed) return records;
   const extraRound: ClarifyRoundRecord = {
     round: records.length + 1,
-    questions: [
-      { id: EXTRA_QUESTION_ID, question: "补充其他信息", type: "text" },
-    ],
+    questions: [{ id: EXTRA_QUESTION_ID, question: extraLabel, type: "text" }],
     answers: [
       {
         questionId: EXTRA_QUESTION_ID,
-        question: "补充其他信息",
+        question: extraLabel,
         text: trimmed,
         skipped: false,
       },
@@ -257,7 +256,11 @@ export function AgentBuildModal({
   ) => {
     setAiLoading(true);
     try {
-      const finalClarifications = appendExtraInfo(clarifications, extraText);
+      const finalClarifications = appendExtraInfo(
+        clarifications,
+        extraText,
+        t("agentBuild.modal.extraLabel"),
+      );
       const payload = {
         name: values.name.trim(),
         code: values.code.trim(),
@@ -310,7 +313,11 @@ export function AgentBuildModal({
         name: values.name.trim(),
         code: values.code.trim(),
         description: values.description?.trim() || "",
-        history: appendExtraInfo(historyRecords, extraText),
+        history: appendExtraInfo(
+          historyRecords,
+          extraText,
+          t("agentBuild.modal.extraLabel"),
+        ),
         round: nextRound,
       });
       if (res.ready || res.questions.length === 0) {
@@ -353,7 +360,11 @@ export function AgentBuildModal({
     try {
       const records =
         currentStep.questions.length > 0 ? [stepToRecord(currentStep)] : [];
-      const finalClarifications = appendExtraInfo(records, extraText);
+      const finalClarifications = appendExtraInfo(
+        records,
+        extraText,
+        t("agentBuild.modal.extraLabel"),
+      );
       const next = await retryAgentBuildJob(retryJob.id, {
         clarifications: finalClarifications,
       });

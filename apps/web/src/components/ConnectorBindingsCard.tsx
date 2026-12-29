@@ -133,7 +133,9 @@ export function ConnectorBindingsCard({
         const next = [...bindings, ...toAdd];
         await updatePlaybookDraft(playbookId, { connectors: next });
         onChangeBindings(next);
-        message.success(`已添加 ${toAdd.length} 个连接器`);
+        message.success(
+          t("connectors.bindings.msgAdded", { count: toAdd.length }),
+        );
       }
       setPendingIds(new Set());
       setSearchText("");
@@ -146,7 +148,7 @@ export function ConnectorBindingsCard({
   const handleRemove = async (connectorId: string) => {
     const next = bindings.filter((b) => b.connectorId !== connectorId);
     await persistBindings(next);
-    message.success("已移除连接器");
+    message.success(t("connectors.bindings.msgRemoved"));
   };
 
   const handleUpgrade = async (
@@ -154,7 +156,7 @@ export function ConnectorBindingsCard({
     latestConn: ConnectorItem,
   ) => {
     if (!latestConn.activeVersionId || latestConn.activeVersion === null) {
-      message.error("未找到目标连接器的激活版本");
+      message.error(t("connectors.bindings.noActiveVersion"));
       return;
     }
     setSaving(true);
@@ -172,7 +174,11 @@ export function ConnectorBindingsCard({
       );
       await updatePlaybookDraft(playbookId, { connectors: next });
       onChangeBindings(next);
-      message.success(`已升级草稿绑定至 v${latestConn.activeVersion}`);
+      message.success(
+        t("connectors.bindings.msgUpgraded", {
+          version: latestConn.activeVersion,
+        }),
+      );
     } finally {
       setSaving(false);
     }
@@ -208,10 +214,10 @@ export function ConnectorBindingsCard({
           latest.activeVersion !== null &&
           record.connectorVersion !== undefined &&
           latest.activeVersion > record.connectorVersion;
-        if (hasUpgrade && latest) {
+        if (hasUpgrade && latest && latest.activeVersion !== null) {
           return (
             <Space size={6}>
-              <Tooltip title="有新的版本">
+              <Tooltip title={t("connectors.bindings.newVersionTooltip")}>
                 <Tag color="warning" style={{ marginInlineEnd: 0 }}>
                   v{record.connectorVersion} → v{latest.activeVersion}
                 </Tag>
@@ -224,7 +230,9 @@ export function ConnectorBindingsCard({
                   style={{ paddingInline: 0 }}
                   onClick={() => void handleUpgrade(record, latest)}
                 >
-                  升级到 v{latest.activeVersion}
+                  {t("connectors.bindings.upgradeTo", {
+                    version: latest.activeVersion,
+                  })}
                 </Button>
               )}
             </Space>
@@ -283,13 +291,13 @@ export function ConnectorBindingsCard({
         {loadingList ? (
           <div style={{ padding: "16px 0", textAlign: "center" }}>
             <Text type="secondary" style={{ fontSize: 12 }}>
-              加载中...
+              {t("connectors.bindings.loading")}
             </Text>
           </div>
         ) : filteredCandidates.length === 0 ? (
           <Empty
             image={Empty.PRESENTED_IMAGE_SIMPLE}
-            description="无可用连接器"
+            description={t("connectors.bindings.empty")}
             style={{ marginBlock: 12 }}
           />
         ) : (
@@ -352,7 +360,7 @@ export function ConnectorBindingsCard({
         }}
       >
         <Text type="secondary" style={{ fontSize: 12 }}>
-          已选 {pendingIds.size} 项
+          {t("connectors.bindings.selectedCount", { count: pendingIds.size })}
         </Text>
         <Space size={6}>
           <Button
@@ -372,7 +380,7 @@ export function ConnectorBindingsCard({
             disabled={pendingIds.size === 0}
             onClick={() => void handleConfirmAdd()}
           >
-            添加
+            {t("connectors.bindings.add")}
           </Button>
         </Space>
       </div>
@@ -454,7 +462,7 @@ export function ConnectorBindingsCard({
               }}
             >
               <PlusOutlined style={{ fontSize: 12 }} />
-              <span>添加连接器</span>
+              <span>{t("connectors.bindings.addConnector")}</span>
             </button>
           </Popover>
         )}

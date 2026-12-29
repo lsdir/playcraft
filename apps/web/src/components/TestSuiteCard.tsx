@@ -490,6 +490,7 @@ export function TestSuiteCard({
           {
             title: t("playbooks.col.actions"),
             key: "actions",
+            fixed: "right" as const,
             width: 88,
             render: (_: unknown, record: PlaybookTestCase) => (
               <Space
@@ -617,6 +618,7 @@ export function TestSuiteCard({
           rowKey="id"
           size="middle"
           tableLayout="fixed"
+          scroll={{ x: "max-content" }}
           pagination={false}
           dataSource={testCases}
           columns={columns}

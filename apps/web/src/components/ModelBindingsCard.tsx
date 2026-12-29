@@ -185,7 +185,10 @@ export function ModelBindingsCard({
       title: t("playbooks.models.colModelId"),
       dataIndex: "modelId",
       render: (_val, record) => (
-        <Text code style={{ fontSize: 12.5 }}>
+        <Text
+          type="secondary"
+          style={{ fontSize: 13, fontFamily: "monospace" }}
+        >
           {record.alias}
         </Text>
       ),

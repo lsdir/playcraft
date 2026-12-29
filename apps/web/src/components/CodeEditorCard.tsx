@@ -527,10 +527,7 @@ export function CodeEditorCard({
                   style={{
                     position: "absolute",
                     inset: 0,
-                    background:
-                      mode === "dark"
-                        ? "rgba(20, 22, 25, 0.55)"
-                        : "rgba(255, 255, 255, 0.65)",
+                    background: `color-mix(in srgb, ${token.colorBgContainer} 65%, transparent)`,
                     backdropFilter: "blur(1px)",
                     display: "flex",
                     alignItems: "center",

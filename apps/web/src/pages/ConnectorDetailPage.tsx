@@ -146,7 +146,7 @@ export function ConnectorDetailPage() {
 
   if (loading || !detail) {
     return (
-      <PageContainer title={false} breadcrumb={{ items: [] }}>
+      <PageContainer title={false}>
         <div
           style={{
             minHeight: 320,
@@ -242,15 +242,12 @@ export function ConnectorDetailPage() {
   );
 
   return (
-    <PageContainer title={false} breadcrumb={{ items: [] }}>
+    <PageContainer title={false}>
       <Space direction="vertical" size={16} style={{ width: "100%" }}>
         {/* Identity Header */}
         <Card
-          title={t("connectors.section.basic")}
           style={{ borderRadius: token.borderRadiusLG }}
-          styles={{
-            header: { minHeight: 48, padding: "0 20px", flexShrink: 0 },
-          }}
+          styles={{ body: { padding: "20px 24px" } }}
         >
           <div
             style={{
@@ -265,23 +262,23 @@ export function ConnectorDetailPage() {
               style={{
                 display: "flex",
                 alignItems: "flex-start",
-                gap: 14,
+                gap: 16,
                 minWidth: 0,
               }}
             >
               <PlaybookIconAvatar
                 iconUrl={detail.iconUrl}
                 name={detail.name}
-                size={44}
+                size={52}
                 fallbackIcon={<ApiOutlined />}
               />
               <Space direction="vertical" size={6} style={{ minWidth: 0 }}>
                 <Space size={8} wrap align="center">
-                  <Title level={4} style={{ margin: 0 }}>
+                  <Title level={4} style={{ margin: 0, lineHeight: 1.3 }}>
                     {detail.name}
                   </Title>
                   <Tag style={{ marginInlineEnd: 0 }}>HTTP</Tag>
-                  <Tag color="processing" style={{ marginInlineEnd: 0 }}>
+                  <Tag color="blue" style={{ marginInlineEnd: 0 }}>
                     v{version.version}
                   </Tag>
                   <Tag
@@ -299,32 +296,56 @@ export function ConnectorDetailPage() {
                   )}
                 </Space>
 
-                <Space size={4}>
-                  <Text type="secondary" style={{ fontSize: 13 }}>
-                    {detail.code}
-                  </Text>
-                  <Button
-                    type="text"
-                    size="small"
-                    icon={<CopyOutlined />}
-                    onClick={() => void copyText(detail.code, "code")}
-                  />
-                </Space>
+                <div>
+                  <span
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 6,
+                      fontSize: 12,
+                      fontFamily: CODE_FONT_FAMILY,
+                      color: token.colorTextSecondary,
+                      background: token.colorFillAlter,
+                      border: `1px solid ${token.colorBorderSecondary}`,
+                      borderRadius: 4,
+                      padding: "1px 4px 1px 7px",
+                    }}
+                  >
+                    <span>{detail.code}</span>
+                    <Button
+                      type="text"
+                      size="small"
+                      aria-label={detail.code}
+                      icon={<CopyOutlined style={{ fontSize: 11.5 }} />}
+                      onClick={() => void copyText(detail.code, "code")}
+                      style={{
+                        width: 20,
+                        height: 20,
+                        minWidth: 20,
+                        padding: 0,
+                        color: token.colorTextTertiary,
+                      }}
+                    />
+                  </span>
+                </div>
 
                 {detail.description && (
-                  <Text type="secondary" style={{ fontSize: 13 }}>
+                  <Text
+                    type="secondary"
+                    style={{ fontSize: 13.5, maxWidth: 760 }}
+                  >
                     {detail.description}
                   </Text>
                 )}
 
-                <Space size={24} wrap style={{ paddingTop: 2 }}>
+                <Space size={16} wrap style={{ paddingTop: 4 }}>
                   <Text type="secondary" style={{ fontSize: 12 }}>
-                    {t("connectors.meta.created")}: {detail.createdBy} ·{" "}
-                    {detail.createdAt.slice(0, 16).replace("T", " ")}
+                    {t("connectors.meta.created")}：{detail.createdBy} ·{" "}
+                    {new Date(detail.createdAt).toLocaleString()}
                   </Text>
                   <Text type="secondary" style={{ fontSize: 12 }}>
-                    {t("connectors.meta.updated")}: {detail.updatedBy} ·{" "}
-                    {detail.updatedAt.slice(0, 16).replace("T", " ")}
+                    {t("connectors.meta.updated")}：{detail.updatedBy} ·{" "}
+                    {new Date(detail.updatedAt).toLocaleString()}
                   </Text>
                 </Space>
               </Space>

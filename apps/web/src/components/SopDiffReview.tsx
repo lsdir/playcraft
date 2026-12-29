@@ -48,12 +48,8 @@ export function SopDiffReview({
 
   const isDark = mode === "dark";
   const surface = isDark ? EDITOR_SURFACE.dark : EDITOR_SURFACE.light;
-  const removedBg = isDark
-    ? "rgba(255, 77, 79, 0.16)"
-    : "rgba(255, 77, 79, 0.08)";
-  const addedBg = isDark
-    ? "rgba(82, 196, 26, 0.16)"
-    : "rgba(82, 196, 26, 0.10)";
+  const removedBg = token.colorErrorBg;
+  const addedBg = token.colorSuccessBg;
 
   let hunkIndex = 0;
 
@@ -225,9 +221,7 @@ export function SopDiffReview({
                     wordBreak: "break-word",
                     color: token.colorTextSecondary,
                     textDecoration: "line-through",
-                    textDecorationColor: isDark
-                      ? "rgba(255, 120, 117, 0.45)"
-                      : "rgba(255, 77, 79, 0.35)",
+                    textDecorationColor: token.colorErrorBorder,
                   }}
                 >
                   {line || " "}

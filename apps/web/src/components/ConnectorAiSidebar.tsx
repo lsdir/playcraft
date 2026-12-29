@@ -19,6 +19,7 @@ import {
 } from "antd";
 import { useRef, useState } from "react";
 import { useI18n } from "../preferences/I18nContext.tsx";
+import type { MessageKey } from "../preferences/messages.ts";
 import {
   type ConnectorParamDef,
   type HttpConnectorConfig,
@@ -62,24 +63,39 @@ const DEFAULT_HEADERS = [
   { key: "Content-Type", value: "application/json", enabled: true },
 ];
 
-function guessParamDescription(name: string): string {
+type TranslateFn = (
+  key: MessageKey,
+  params?: Record<string, string | number>,
+) => string;
+
+function guessParamDescription(name: string, t: TranslateFn): string {
   const lower = name.toLowerCase();
-  if (lower.includes("token") || lower.includes("key")) return "访问凭据";
-  if (lower.includes("owner") || lower.includes("org")) return "组织或用户名";
-  if (lower.includes("repo")) return "仓库名称";
-  if (lower.includes("channel")) return "目标频道";
-  if (lower.includes("title")) return "标题";
-  if (lower.includes("text") || lower.includes("msg") || lower.includes("body"))
-    return "正文内容";
-  if (lower.includes("hook")) return "Webhook 标识";
-  if (lower.includes("id")) return "资源 ID";
-  return `${name} 参数`;
+  if (lower.includes("token") || lower.includes("key")) {
+    return t("connectors.ai.paramToken");
+  }
+  if (lower.includes("owner") || lower.includes("org")) {
+    return t("connectors.ai.paramOwner");
+  }
+  if (lower.includes("repo")) return t("connectors.ai.paramRepo");
+  if (lower.includes("channel")) return t("connectors.ai.paramChannel");
+  if (lower.includes("title")) return t("connectors.ai.paramTitle");
+  if (
+    lower.includes("text") ||
+    lower.includes("msg") ||
+    lower.includes("body")
+  ) {
+    return t("connectors.ai.paramBody");
+  }
+  if (lower.includes("hook")) return t("connectors.ai.paramHook");
+  if (lower.includes("id")) return t("connectors.ai.paramId");
+  return t("connectors.ai.paramDefault", { name });
 }
 
 function buildMockReply(
   prompt: string,
   currentConfig: HttpConnectorConfig,
   currentParams: ConnectorParamDef[],
+  t: TranslateFn,
 ): { content: string; proposal?: ConnectorProposal } {
   const trimmed = prompt.trim();
   const lower = trimmed.toLowerCase();
@@ -95,19 +111,21 @@ function buildMockReply(
       const nextParams = syncParamsWithConfig(parsed, currentParams).map(
         (p) => ({
           ...p,
-          description: p.description || guessParamDescription(p.name),
+          description: p.description || guessParamDescription(p.name, t),
         }),
       );
       return {
-        content:
-          "已解析你粘贴的 cURL，并同步提取了占位符参数。确认无误后可一键应用。",
+        content: t("connectors.ai.curlParsed"),
         proposal: {
           id: `prop-${Date.now()}`,
           summary: `${parsed.method} ${parsed.url}`,
           changes: [
-            `方法与地址更新为 ${parsed.method}`,
-            `识别 ${parsed.headers.length} 个请求头、${parsed.query.length} 个查询参数`,
-            `同步 ${nextParams.length} 个占位符参数`,
+            t("connectors.ai.curlMethodChange", { method: parsed.method }),
+            t("connectors.ai.curlHeadersQuery", {
+              headers: parsed.headers.length,
+              query: parsed.query.length,
+            }),
+            t("connectors.ai.curlParamsSync", { count: nextParams.length }),
           ],
           config: parsed,
           params: nextParams,
@@ -118,13 +136,11 @@ function buildMockReply(
       const code = err instanceof Error ? err.message : "";
       if (code === "FILE_ARG_NOT_ALLOWED") {
         return {
-          content:
-            "检测到本地文件参数（如 `@file`），出于安全限制无法解析，请改为内联内容或占位符后重试。",
+          content: t("connectors.ai.curlFileBlocked"),
         };
       }
       return {
-        content:
-          "这段 cURL 暂未能完整解析，请检查引号是否闭合以及 URL 是否以 `http://` 或 `https://` 开头。",
+        content: t("connectors.ai.curlParseFailed"),
       };
     }
   }
@@ -145,7 +161,9 @@ function buildMockReply(
         )
       ) {
         nextConfig.headers.push({ ...def });
-        changes.push(`新增请求头 ${def.key}: ${def.value}`);
+        changes.push(
+          t("connectors.ai.headerAdded", { key: def.key, value: def.value }),
+        );
       }
     }
     if (
@@ -157,25 +175,24 @@ function buildMockReply(
         value: "Bearer {{token}}",
         enabled: true,
       });
-      changes.push("新增 Authorization: Bearer {{token}}");
+      changes.push(t("connectors.ai.headerAuthAdded"));
     }
     if (changes.length === 0) {
       return {
-        content:
-          "当前配置已包含常用的 Accept、Content-Type 与鉴权请求头，无需重复添加。",
+        content: t("connectors.ai.headersAlreadyExist"),
       };
     }
     const nextParams = syncParamsWithConfig(nextConfig, currentParams).map(
       (p) => ({
         ...p,
-        description: p.description || guessParamDescription(p.name),
+        description: p.description || guessParamDescription(p.name, t),
       }),
     );
     return {
-      content: "已为你补全常用请求头与对应占位符，请确认是否应用。",
+      content: t("connectors.ai.headersReply"),
       proposal: {
         id: `prop-${Date.now()}`,
-        summary: `补全 ${changes.length} 个请求头`,
+        summary: t("connectors.ai.headersSummary", { count: changes.length }),
         changes,
         config: nextConfig,
         params: nextParams,
@@ -186,6 +203,8 @@ function buildMockReply(
 
   // 3. Extract and fill parameter descriptions
   if (
+    lower.includes("param") ||
+    lower.includes("description") ||
     lower.includes("参数") ||
     lower.includes("说明") ||
     lower.includes("占位符")
@@ -193,16 +212,17 @@ function buildMockReply(
     const nextParams = syncParamsWithConfig(currentConfig, currentParams).map(
       (p) => ({
         ...p,
-        description: p.description || guessParamDescription(p.name),
+        description: p.description || guessParamDescription(p.name, t),
       }),
     );
     return {
-      content: "已扫描请求配置中的占位符并补全缺失的参数说明。",
+      content: t("connectors.ai.paramsReply"),
       proposal: {
         id: `prop-${Date.now()}`,
-        summary: `更新 ${nextParams.length} 个参数定义`,
+        summary: t("connectors.ai.paramsSummary", { count: nextParams.length }),
         changes: nextParams.map(
-          (p) => `${p.name}：${p.description || "无说明"}`,
+          (p) =>
+            `${p.name}: ${p.description || t("connectors.ai.paramsNoDesc")}`,
         ),
         config: structuredClone(currentConfig),
         params: nextParams,
@@ -226,16 +246,16 @@ function buildMockReply(
     };
     const nextParams = syncParamsWithConfig(cfg, []).map((p) => ({
       ...p,
-      description: guessParamDescription(p.name),
+      description: guessParamDescription(p.name, t),
     }));
     return {
-      content: "已起草飞书群机器人 Webhook 配置草案，应用后可继续微调。",
+      content: t("connectors.ai.feishuReply"),
       proposal: {
         id: `prop-${Date.now()}`,
-        summary: "飞书群机器人 Webhook",
+        summary: t("connectors.ai.feishuSummary"),
         changes: [
           "POST https://open.feishu.cn/open-apis/bot/v2/hook/{{hook_id}}",
-          "提取参数：hook_id、text",
+          t("connectors.ai.feishuParams"),
         ],
         config: cfg,
         params: nextParams,
@@ -259,16 +279,16 @@ function buildMockReply(
     };
     const nextParams = syncParamsWithConfig(cfg, []).map((p) => ({
       ...p,
-      description: guessParamDescription(p.name),
+      description: guessParamDescription(p.name, t),
     }));
     return {
-      content: "已起草 Slack 发消息接口配置草案，应用后可测试连通性。",
+      content: t("connectors.ai.slackReply"),
       proposal: {
         id: `prop-${Date.now()}`,
-        summary: "Slack 消息接口",
+        summary: t("connectors.ai.slackSummary"),
         changes: [
           "POST https://slack.com/api/chat.postMessage",
-          "提取参数：bot_token、channel、text",
+          t("connectors.ai.slackParams"),
         ],
         config: cfg,
         params: nextParams,
@@ -278,8 +298,7 @@ function buildMockReply(
   }
 
   return {
-    content:
-      "当前为前端原型演示。你可以直接粘贴一段 cURL 命令，或让我「补全请求头」、「提取参数说明」、「生成飞书/Slack Webhook 配置」，我会给出可确认的变更预览。",
+    content: t("connectors.ai.fallbackReply"),
   };
 }
 
@@ -297,6 +316,12 @@ export function ConnectorAiSidebar({
   const [thinking, setThinking] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const scrollRef = useRef<HTMLDivElement>(null);
+
+  const newlineShortcut =
+    typeof navigator !== "undefined" &&
+    /mac/i.test(navigator.platform || navigator.userAgent)
+      ? "⌘ + Enter"
+      : "Ctrl + Enter";
 
   const scrollToBottom = () => {
     setTimeout(() => {
@@ -322,7 +347,7 @@ export function ConnectorAiSidebar({
     scrollToBottom();
 
     setTimeout(() => {
-      const reply = buildMockReply(prompt, currentConfig, currentParams);
+      const reply = buildMockReply(prompt, currentConfig, currentParams, t);
       setMessages((prev) => [
         ...prev,
         {
@@ -468,13 +493,13 @@ export function ConnectorAiSidebar({
                 style={{
                   width: 28,
                   height: 28,
-                  borderRadius:
-                    msg.role === "assistant" ? token.borderRadius : "50%",
+                  borderRadius: 8,
                   background:
                     msg.role === "assistant"
                       ? token.colorFillAlter
-                      : token.colorPrimaryBg,
-                  color: msg.role === "user" ? token.colorPrimary : undefined,
+                      : token.colorPrimary,
+                  color:
+                    msg.role === "user" ? token.colorTextLightSolid : undefined,
                   display: "flex",
                   alignItems: "center",
                   justifyContent: "center",
@@ -622,13 +647,16 @@ export function ConnectorAiSidebar({
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => {
-            if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+            if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+              if (e.ctrlKey || e.metaKey || e.shiftKey) {
+                return;
+              }
               e.preventDefault();
               sendPrompt(input);
             }
           }}
           autoSize={{ minRows: 2, maxRows: 6 }}
-          placeholder={t("connectors.ai.placeholder")}
+          placeholder={t("connectors.ai.placeholder", { newlineShortcut })}
         />
         <div
           style={{

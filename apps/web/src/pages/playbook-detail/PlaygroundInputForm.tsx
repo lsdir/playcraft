@@ -7,6 +7,7 @@ import {
   Switch,
   Typography,
 } from "antd";
+import { useI18n } from "../../preferences/I18nContext.tsx";
 
 const { Text } = Typography;
 
@@ -44,6 +45,7 @@ export function PlaygroundInputForm({
   value,
   onChange,
 }: PlaygroundInputFormProps) {
+  const { t } = useI18n();
   const props = getSchemaProperties(schema);
   const required = getRequiredSet(schema);
   const entries = Object.entries(props);
@@ -51,9 +53,7 @@ export function PlaygroundInputForm({
   if (entries.length === 0) {
     return (
       <div style={{ padding: 20 }}>
-        <Text type="secondary">
-          当前剧本尚未定义输入字段，可切换到 JSON 模式手动输入。
-        </Text>
+        <Text type="secondary">{t("playbooks.detail.noInputFields")}</Text>
       </div>
     );
   }
