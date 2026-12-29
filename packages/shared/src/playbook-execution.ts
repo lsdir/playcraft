@@ -2,12 +2,40 @@ import type { PageQuery } from "./admin.js";
 import type { PlaybookExecutionLog } from "./playbook-runtime.js";
 
 export const PLAYBOOK_EXECUTION_STATUSES = [
+  "created",
+  "pending",
   "running",
+  "cancelling",
   "succeeded",
   "failed",
+  "cancelled",
 ] as const;
 export type PlaybookExecutionStatus =
   (typeof PLAYBOOK_EXECUTION_STATUSES)[number];
+
+export const PLAYBOOK_EXECUTION_TERMINAL_STATUSES = [
+  "succeeded",
+  "failed",
+  "cancelled",
+] as const;
+export type PlaybookExecutionTerminalStatus =
+  (typeof PLAYBOOK_EXECUTION_TERMINAL_STATUSES)[number];
+
+export function isPlaybookExecutionTerminal(
+  status: PlaybookExecutionStatus,
+): status is PlaybookExecutionTerminalStatus {
+  return (
+    status === "succeeded" || status === "failed" || status === "cancelled"
+  );
+}
+
+export interface PlaybookInvocationAccepted {
+  readonly executionId: string;
+  readonly invocationId: string;
+  readonly traceId: string;
+  readonly status: PlaybookExecutionStatus;
+  readonly createdAt: string;
+}
 
 export const PLAYBOOK_EXECUTION_SOURCES = [
   "test_run",
@@ -50,6 +78,7 @@ export interface PlaybookExecutionItem {
   durationMs: number | null;
   createdBy: string;
   createdAt: string;
+  startedAt: string | null;
   finishedAt: string | null;
 }
 

@@ -250,7 +250,7 @@ export function registerPlaybookRoutes(
     async () => playbookService.runtimeHealth(),
   );
 
-  // Stage C: execute a playbook via configured PlaybookRunner (subprocess | http)
+  // Async playbook invocation: persists `created`, enqueues (`pending`), returns 202
   app.post<{
     Params: { id: string };
     Body: {
@@ -276,7 +276,7 @@ export function registerPlaybookRoutes(
       const rawTraceHeader = request.headers["x-trace-id"];
       const incomingTraceId =
         typeof rawTraceHeader === "string" ? rawTraceHeader : undefined;
-      const result = await playbookService.invokePlaybook(
+      const accepted = await playbookService.submitPlaybookInvocation(
         tenantId,
         request.params.id,
         {
@@ -290,10 +290,51 @@ export function registerPlaybookRoutes(
           source: "test_run",
         },
       );
-      if (result.traceId) {
-        reply.header("x-trace-id", result.traceId);
+      if (accepted.traceId) {
+        reply.header("x-trace-id", accepted.traceId);
       }
-      return result;
+      return reply.status(202).send(accepted);
+    },
+  );
+
+  // Query status and result of a specific playbook execution
+  app.get<{
+    Params: { id: string; executionId: string };
+  }>(
+    "/api/playbooks/:id/executions/:executionId",
+    { preHandler: guards.requirePermission("playbook:read") },
+    async (request) => {
+      const tenantId = requireTenantId(request);
+      return playbookService.getPlaybookExecution(
+        tenantId,
+        request.params.id,
+        request.params.executionId,
+      );
+    },
+  );
+
+  // Cancel a pending or in-flight playbook execution
+  app.post<{
+    Params: { id: string; executionId: string };
+  }>(
+    "/api/playbooks/:id/executions/:executionId/cancel",
+    {
+      preHandler: guards.requirePermission("playbook:read"),
+      config: {
+        audit: {
+          action: "playbook.execution.cancel",
+          saveRequest: false,
+          saveResponse: false,
+        },
+      },
+    },
+    async (request) => {
+      const tenantId = requireTenantId(request);
+      return playbookService.cancelExecution(
+        tenantId,
+        request.params.executionId,
+        { playbookId: request.params.id },
+      );
     },
   );
 

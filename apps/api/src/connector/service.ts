@@ -11,8 +11,10 @@ import type {
   PlaybookConnectorBinding,
   PlaybookIcon,
   ResolvedPlaybookConnector,
+  RuntimeConnectorTestResult,
 } from "@pc/shared";
 import { AppError } from "../errors.ts";
+import type { ConnectorRuntimeExecutor } from "../playbook/runner.ts";
 import type {
   ConnectorGrantRecord,
   ConnectorRecord,
@@ -29,20 +31,7 @@ import {
   validateHttpConnectorConfig,
 } from "./validation.ts";
 
-export interface ConnectorRuntimeOptions {
-  readonly baseUrl: string;
-  readonly authToken?: string;
-}
-
-export interface ConnectorTestResponse {
-  ok: boolean;
-  status?: number;
-  durationMs: number;
-  originCheck: "passed" | "blocked";
-  message?: string;
-  contentType?: string;
-  body?: unknown;
-}
+export type ConnectorTestResponse = RuntimeConnectorTestResult;
 
 const DEFAULT_HTTP_DRAFT: ConnectorDraft = {
   config: {
@@ -112,15 +101,14 @@ function toGrantItem(row: ConnectorGrantRecord): ConnectorGrantItem {
 
 export class ConnectorService {
   readonly #repo: ConnectorRepository;
-  readonly #runtimeBaseUrl: string;
-  readonly #runtimeAuthToken: string;
+  readonly #runtimeExecutor?: ConnectorRuntimeExecutor;
 
-  constructor(repo: ConnectorRepository, runtime?: ConnectorRuntimeOptions) {
+  constructor(
+    repo: ConnectorRepository,
+    runtimeExecutor?: ConnectorRuntimeExecutor,
+  ) {
     this.#repo = repo;
-    this.#runtimeBaseUrl = (
-      runtime?.baseUrl ?? "http://127.0.0.1:4100"
-    ).replace(/\/+$/, "");
-    this.#runtimeAuthToken = (runtime?.authToken ?? "").trim();
+    this.#runtimeExecutor = runtimeExecutor;
   }
 
   async listConnectors(
@@ -427,34 +415,17 @@ export class ConnectorService {
         ? (body.params as Record<string, unknown>)
         : {};
 
-    const headers: Record<string, string> = {
-      "Content-Type": "application/json",
-    };
-    if (this.#runtimeAuthToken) {
-      headers["x-runtime-token"] = this.#runtimeAuthToken;
-    }
-
     const startedAt = Date.now();
+    if (!this.#runtimeExecutor) {
+      return {
+        ok: false,
+        durationMs: 0,
+        originCheck: "passed",
+        message: "运行时队列调度器尚未配置",
+      };
+    }
     try {
-      const response = await fetch(`${this.#runtimeBaseUrl}/connector-test`, {
-        method: "POST",
-        headers,
-        body: JSON.stringify({ config, params }),
-        signal: AbortSignal.timeout(
-          Math.min(130_000, config.timeoutMs + 5_000),
-        ),
-      });
-      if (!response.ok) {
-        const text = await response.text();
-        return {
-          ok: false,
-          status: response.status,
-          durationMs: Date.now() - startedAt,
-          originCheck: "passed",
-          message: text || `Runtime returned HTTP ${response.status}`,
-        };
-      }
-      return (await response.json()) as ConnectorTestResponse;
+      return await this.#runtimeExecutor.runConnectorTest(config, params);
     } catch (err) {
       return {
         ok: false,

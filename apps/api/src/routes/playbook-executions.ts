@@ -16,9 +16,11 @@ import {
 } from "../db/query.ts";
 import { AppError } from "../errors.ts";
 import type { PlaybookExecutionRepository } from "../playbook/execution-repository.ts";
+import type { PlaybookService } from "../playbook/service.ts";
 
 export interface PlaybookExecutionRoutesOptions {
   readonly playbookExecutionRepository: PlaybookExecutionRepository;
+  readonly playbookService?: PlaybookService;
   readonly guards: AuthGuards;
 }
 
@@ -39,7 +41,7 @@ export function registerPlaybookExecutionRoutes(
   app: FastifyInstance,
   options: PlaybookExecutionRoutesOptions,
 ): void {
-  const { playbookExecutionRepository, guards } = options;
+  const { playbookExecutionRepository, playbookService, guards } = options;
 
   app.get<{ Querystring: ListPlaybookExecutionsQuerystring }>(
     "/api/playbook-executions",
@@ -98,6 +100,31 @@ export function registerPlaybookExecutionRoutes(
         throw new AppError(404, "EXECUTION_NOT_FOUND", "执行记录不存在");
       }
       return detail;
+    },
+  );
+
+  app.post<{ Params: { id: string } }>(
+    "/api/playbook-executions/:id/cancel",
+    {
+      preHandler: guards.requirePermission("playbook_execution:read"),
+      config: {
+        audit: {
+          action: "playbook.execution.cancel",
+          saveRequest: false,
+          saveResponse: false,
+        },
+      },
+    },
+    async (request): Promise<PlaybookExecutionDetail> => {
+      if (!playbookService) {
+        throw new AppError(
+          503,
+          "RUNTIME_UNAVAILABLE",
+          "剧本运行时服务尚未配置",
+        );
+      }
+      const tenantId = requireTenantId(request);
+      return playbookService.cancelExecution(tenantId, request.params.id);
     },
   );
 }

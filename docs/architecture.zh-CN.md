@@ -12,9 +12,9 @@
 
 ```text
 apps/
-  api/          控制面服务（REST/HTTP 接口、内部回调、容器调度）
+  api/          控制面服务（REST/HTTP 接口、内部回调、异步队列调度）
   web/          Web 控制台（纯静态 SPA）
-  runtime/      隔离执行剧本/函数的运行时服务（Node.js HTTP 服务 + worker）
+  runtime/      隔离执行剧本/函数的运行时 Worker（BullMQ 主动拉取 + 健康探针）
 packages/
   shared/       前后端共享的 TypeScript 类型与契约
 e2e/            Playwright 端到端测试、本地 Mock 上游服务与辅助脚本
@@ -49,13 +49,20 @@ e2e/            Playwright 端到端测试、本地 Mock 上游服务与辅助�
 - **静态检查**：**TypeScript Compiler API**（发布前校验语法、允许的 `import` 与
   `no-direct-network` 规则，阻断直接调用 `fetch` / `WebSocket` /
   `XMLHttpRequest` / `EventSource` / `process.getBuiltinModule`）
-- **执行运行时（`apps/api` → `apps/runtime`）**：`apps/runtime` 提供 HTTP 执行
-  服务（`GET /health`、`POST /invoke`、`POST /connector-test`，支持可选
-  `x-runtime-token` 校验），在 Node.js 24 LTS 中通过 `executor.ts` /
-  `worker.ts` 隔离执行调用。剧本 Worker 仅能通过 stdio RPC 调用
-  `ctx.connector(alias).call(params)`（由父进程 `connector-executor.ts` 受控发起
-  出站 HTTP 请求，Origin 锁定、`redirect: "manual"`、SSRF 拦截、上下文感知占位符
-  转义），或通过带无状态 HMAC 短期令牌的内部回调调用已绑定的子剧本
+- **执行运行时（`apps/api` ⇄ Redis/BullMQ ⇄ `apps/runtime`）**：`apps/api`
+  以异步方式受理剧本执行（`POST /api/playbooks/:id/invoke` 返回 `202 Accepted`
+  与 `executionId`，维护 7 状态生命周期：`created → pending → running →
+  cancelling → succeeded | failed | cancelled`），通过 Redis/BullMQ 双下行队列
+  解耦调度（`pc-runtime-playbooks` 承载顶层剧本与草稿校验，
+  `pc-runtime-interactive` 承载嵌套子剧本调用与连接器测试以防止父等子容量死锁）。
+  `apps/runtime` 按可配置的本地并发容量上限（默认 `20`）主动拉取任务，槽位打满时
+  停止继续拉取与创建子进程，通过 Redis Pub/Sub 响应实时取消指令，定期上报节点容量
+  心跳至 Redis，并通过持久化事件队列 `pc-runtime-events` 回传 `started` / `finished`
+  事件供控制面幂等落库。在隔离的 Node.js 24 LTS 子进程（`executor.ts` /
+  `worker.ts`）内，用户代码不接触 Redis、PostgreSQL 或对象存储，仅能通过 stdio RPC
+  调用 `ctx.connector(alias).call(params)`（由父进程 `connector-executor.ts` 受控
+  发起出站 HTTP 请求，Origin 锁定、`redirect: "manual"`、SSRF 拦截、上下文感知
+  占位符转义），或通过带动态 TTL 无状态 HMAC 令牌的内部回调调用已绑定的子剧本
   （`ctx.playbook(alias).call(input)` → `POST /api/internal/playbooks/invoke`）
   与租户对话模型（`ctx.model("<modelId>@<providerCode>").chat(...)` →
   `POST /api/internal/playbooks/llm`），确保模型密钥不进入沙箱。控制面同时保留
@@ -74,9 +81,10 @@ e2e/            Playwright 端到端测试、本地 Mock 上游服务与辅助�
 
 - 运行在 **Node.js 24 LTS** 上，采用原生支持的可擦除 TypeScript 子集，每次执行
   无需编译步骤。
-- 通过 HTTP 服务（`src/server.ts`）暴露 `GET /health`、`POST /invoke` 与
-  `POST /connector-test` 接口，由 `src/executor.ts` 与 `src/worker.ts` 负责隔离
-  执行，受控出站 HTTP 请求由 `src/connector-executor.ts` 统一处理。
+- 通过 `src/queue-worker.ts` 从 Redis/BullMQ 主动拉取任务，配合 `src/capacity.ts`
+  管理本地并发容量与满载背压，由 `src/executor.ts` 与 `src/worker.ts` 负责隔离
+  子进程执行，受控出站 HTTP 请求由 `src/connector-executor.ts` 统一处理；
+  `src/server.ts` 仅暴露轻量 `GET /health` 探活与本地容量接口。
 - 禁止在运行时安装第三方包；允许使用的第三方包由平台统一决定，并提前打入运行
   时镜像中。
 
@@ -84,32 +92,36 @@ e2e/            Playwright 端到端测试、本地 Mock 上游服务与辅助�
 
 ```text
   调用方 / Web 控制台
-          │  REST/HTTP API
+          │  REST/HTTP API（202 异步提交 + 轮询/取消）
           ▼
   ┌────────────────────────────┐       SQL + LISTEN/NOTIFY       ┌────────────┐
   │ 控制面（Fastify）           │ ◀─────────────────────────────▶ │ PostgreSQL │
-  └───────┬───────────┬────────┘                                 └────────────┘
-          │           │  Redis / BullMQ                          ┌────────────┐
-          │           └────────────────────────────────────────▶ │   Redis    │
-          │ HTTP /invoke (x-runtime-token)                       └────────────┘
-          ▼
-  ┌────────────────────────────┐
-  │ 执行运行时                  │
-  │ (server.ts + worker.ts)    │
-  └────────────────────────────┘
+  └───────▲───────────┬────────┘                                 └────────────┘
+          │           │  Redis / BullMQ（任务队列、结果事件、取消广播、节点心跳）
+          │           ▼
+          │     ┌────────────┐
+          │     │   Redis    │
+          │     └─────▲──────┘
+          │           │  主动拉取（受 maxConcurrency 严格背压）
+          │     ┌─────┴────────────────────────┐
+          │     │ 执行运行时                    │
+          └─────┤ (queue-worker + worker.ts)   │
+  HMAC 回调     └──────────────────────────────┘
+  (/api/internal/playbooks/invoke & /llm)
 ```
 
 - **数据存储**：PostgreSQL 作为租户、用户、模型、定时任务、剧本、连接器、
   `agent_build_jobs`、版本、授权与执行记录的唯一真相源，并通过 `LISTEN/NOTIFY`
   完成通知协作。`playbooks` 与 `connectors` 均通过主表 `active_version_id` 指向
   当前激活版本（不可变版本表不设 `is_active`）。Redis 承载分布式限流、BullMQ
-  定时任务调度与共享短态。
+  定时任务调度、API-Runtime 异步解耦任务/事件队列、取消广播与 Runtime 节点心跳。
 - **控制面领域划分**：`apps/api/src/` 按领域组织为 `auth`、`operation-log`、
   `model`、`scheduler`、`playbook`、`connector`、`agent-build`、`storage` 与
   `db`，HTTP 路由层（`src/routes/`）保持轻量。
 - **对外暴露**：控制面向 Web 控制台和外部调用方提供 REST/HTTP API（以及用于
   AI 辅助编写剧本的 SSE 流式接口）。
-- **隔离与执行**：调用由控制面转发至 `apps/runtime`（`POST /invoke` 与
-  `POST /connector-test`），在禁用全局网络 API 的隔离 worker 中执行，仅放行已
-  绑定的 `ctx.connector(alias).call(params)`、`ctx.playbook(alias).call(input)`
-  与 `ctx.model(ref).chat(...)` 调用，不直连 PostgreSQL 或对象存储。
+- **隔离与执行**：控制面不再直接向 `apps/runtime` 推送 HTTP 请求，而是由
+  `apps/runtime` 在自身容量上限内主动从 Redis/BullMQ 拉取任务，在禁用全局网络
+  API 的隔离子进程（`env: {}`）中执行，仅放行已绑定的
+  `ctx.connector(alias).call(params)`、`ctx.playbook(alias).call(input)` 与
+  `ctx.model(ref).chat(...)` 调用，不直连 PostgreSQL 或对象存储。

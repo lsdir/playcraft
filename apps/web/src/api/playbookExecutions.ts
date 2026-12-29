@@ -34,3 +34,12 @@ export async function fetchPlaybookExecutionDetail(
     `/api/playbook-executions/${encodeURIComponent(id)}`,
   );
 }
+
+export async function cancelPlaybookExecution(
+  id: string,
+): Promise<PlaybookExecutionDetail> {
+  return apiRequest<PlaybookExecutionDetail>(
+    `/api/playbook-executions/${encodeURIComponent(id)}/cancel`,
+    { method: "POST" },
+  );
+}

@@ -1,12 +1,14 @@
-import type {
-  PlaybookExecutionDetail,
-  PlaybookExecutionItem,
-  PlaybookExecutionLog,
-  PlaybookExecutionStatus,
+import {
+  type PlaybookExecutionDetail,
+  type PlaybookExecutionItem,
+  type PlaybookExecutionLog,
+  type PlaybookExecutionStatus,
+  isPlaybookExecutionTerminal,
 } from "@pc/shared";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Alert,
+  App as AntdApp,
   Button,
   Descriptions,
   Drawer,
@@ -16,7 +18,9 @@ import {
   Typography,
   theme,
 } from "antd";
+import { resolveApiErrorMessage } from "../api/errorMessage.ts";
 import {
+  cancelPlaybookExecution,
   fetchPlaybookExecutionDetail,
   fetchPlaybookExecutions,
 } from "../api/playbookExecutions.ts";
@@ -26,9 +30,13 @@ import type { MessageKey } from "../preferences/messages.ts";
 const { Text } = Typography;
 
 const STATUS_TAG_COLOR: Record<PlaybookExecutionStatus, string> = {
+  created: "default",
+  pending: "gold",
   running: "processing",
+  cancelling: "warning",
   succeeded: "success",
   failed: "error",
+  cancelled: "default",
 };
 
 const LOG_LEVEL_COLOR: Record<PlaybookExecutionLog["level"], string> = {
@@ -42,6 +50,7 @@ interface PlaybookExecutionDetailDrawerProps {
   onClose: () => void;
   onFilterByTraceId?: (traceId: string) => void;
   onSelectExecution?: (id: string) => void;
+  onExecutionMutated?: () => void;
 }
 
 export function PlaybookExecutionDetailDrawer({
@@ -49,17 +58,42 @@ export function PlaybookExecutionDetailDrawer({
   onClose,
   onFilterByTraceId,
   onSelectExecution,
+  onExecutionMutated,
 }: PlaybookExecutionDetailDrawerProps) {
   const { t } = useI18n();
+  const { message } = AntdApp.useApp();
   const { token } = theme.useToken();
+  const queryClient = useQueryClient();
 
   const detailQuery = useQuery({
     queryKey: ["playbook-execution-detail", executionId],
     queryFn: () => fetchPlaybookExecutionDetail(executionId ?? ""),
     enabled: Boolean(executionId),
+    refetchInterval: (query) => {
+      const status = query.state.data?.status;
+      if (!status || isPlaybookExecutionTerminal(status)) return false;
+      return 1_000;
+    },
   });
 
   const detail: PlaybookExecutionDetail | undefined = detailQuery.data;
+
+  const cancelMutation = useMutation({
+    mutationFn: () => cancelPlaybookExecution(executionId ?? ""),
+    onSuccess(updated) {
+      queryClient.setQueryData(
+        ["playbook-execution-detail", updated.id],
+        updated,
+      );
+      message.success(t("executions.msg.cancelSuccess"));
+      onExecutionMutated?.();
+    },
+    onError(error) {
+      message.error(
+        resolveApiErrorMessage(error, t, "executions.msg.cancelFailed"),
+      );
+    },
+  });
 
   const traceQuery = useQuery({
     queryKey: ["playbook-execution-trace", detail?.traceId],
@@ -110,14 +144,18 @@ export function PlaybookExecutionDetailDrawer({
 
     return (
       <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
-        {detail.status === "failed" && detail.errorMessage && (
-          <Alert
-            type="error"
-            showIcon
-            message={detail.errorCode || t("executions.status.failed")}
-            description={detail.errorMessage}
-          />
-        )}
+        {(detail.status === "failed" || detail.status === "cancelled") &&
+          detail.errorMessage && (
+            <Alert
+              type={detail.status === "cancelled" ? "warning" : "error"}
+              showIcon
+              message={
+                detail.errorCode ||
+                t(`executions.status.${detail.status}` as MessageKey)
+              }
+              description={detail.errorMessage}
+            />
+          )}
 
         <Descriptions column={2} size="small" bordered>
           <Descriptions.Item label={t("executions.col.playbook")} span={2}>
@@ -196,7 +234,10 @@ export function PlaybookExecutionDetailDrawer({
           <Descriptions.Item label={t("executions.col.createdAt")}>
             {formatDateTime(detail.createdAt)}
           </Descriptions.Item>
-          <Descriptions.Item label={t("executions.drawer.finishedAt")}>
+          <Descriptions.Item label={t("executions.drawer.startedAt")}>
+            {formatDateTime(detail.startedAt)}
+          </Descriptions.Item>
+          <Descriptions.Item label={t("executions.drawer.finishedAt")} span={2}>
             {formatDateTime(detail.finishedAt)}
           </Descriptions.Item>
         </Descriptions>
@@ -370,9 +411,26 @@ export function PlaybookExecutionDetailDrawer({
     );
   };
 
+  const canCancel =
+    detail !== undefined &&
+    !isPlaybookExecutionTerminal(detail.status) &&
+    detail.status !== "cancelling";
+
   return (
     <Drawer
       title={t("executions.drawer.title")}
+      extra={
+        canCancel ? (
+          <Button
+            danger
+            size="small"
+            loading={cancelMutation.isPending}
+            onClick={() => cancelMutation.mutate()}
+          >
+            {t("executions.action.cancel")}
+          </Button>
+        ) : null
+      }
       open={Boolean(executionId)}
       onClose={onClose}
       width={720}

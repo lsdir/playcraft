@@ -5,6 +5,7 @@ import type {
   PlaybookExecutionLog,
   PlaybookExecutionSource,
   PlaybookExecutionStatus,
+  PlaybookExecutionTerminalStatus,
   PlaybookExecutorInfo,
 } from "@pc/shared";
 import {
@@ -15,9 +16,11 @@ import {
   eq,
   gte,
   ilike,
+  inArray,
   lt,
   lte,
   or,
+  sql,
 } from "drizzle-orm";
 import type { Database } from "../db/client.ts";
 import { escapeLike } from "../db/query.ts";
@@ -27,6 +30,13 @@ import {
   playbooks,
 } from "../db/schema.ts";
 
+const NON_TERMINAL_STATUSES: readonly PlaybookExecutionStatus[] = [
+  "created",
+  "pending",
+  "running",
+  "cancelling",
+];
+
 export interface CreatePlaybookExecutionInput {
   readonly id: string;
   readonly traceId: string;
@@ -35,20 +45,32 @@ export interface CreatePlaybookExecutionInput {
   readonly playbookId: string;
   readonly versionId: string | null;
   readonly source: PlaybookExecutionSource;
+  readonly status?: Extract<
+    PlaybookExecutionStatus,
+    "created" | "pending" | "running"
+  >;
   readonly input: Record<string, unknown> | null;
   readonly createdBy: string;
+}
+
+export interface MarkPlaybookExecutionRunningInput {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly executor: PlaybookExecutorInfo | null;
+  readonly startedAt: Date;
 }
 
 export interface FinishPlaybookExecutionInput {
   readonly id: string;
   readonly tenantId: string;
-  readonly status: Exclude<PlaybookExecutionStatus, "running">;
+  readonly status: PlaybookExecutionTerminalStatus;
   readonly errorCode: string | null;
   readonly errorMessage: string;
   readonly output: Record<string, unknown> | null;
   readonly logs: PlaybookExecutionLog[];
   readonly executor: PlaybookExecutorInfo | null;
   readonly durationMs: number | null;
+  readonly startedAt?: Date | null;
   readonly finishedAt: Date;
 }
 
@@ -66,13 +88,26 @@ export interface PlaybookExecutionListFilter {
   readonly to?: Date;
 }
 
+export interface PlaybookExecutionStatusRecord {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly playbookId: string;
+  readonly status: PlaybookExecutionStatus;
+}
+
 export interface PlaybookExecutionRepository {
   create(input: CreatePlaybookExecutionInput): Promise<void>;
-  finish(input: FinishPlaybookExecutionInput): Promise<void>;
+  markPending(tenantId: string, id: string): Promise<boolean>;
+  markRunning(input: MarkPlaybookExecutionRunningInput): Promise<boolean>;
+  markCancelling(tenantId: string, id: string): Promise<boolean>;
+  finish(input: FinishPlaybookExecutionInput): Promise<boolean>;
   findById(
     tenantId: string,
     id: string,
   ): Promise<PlaybookExecutionDetail | null>;
+  findStatusByIdGlobal(
+    id: string,
+  ): Promise<PlaybookExecutionStatusRecord | null>;
   listPage(
     filter: PlaybookExecutionListFilter,
   ): Promise<PaginatedResult<PlaybookExecutionItem>>;
@@ -96,6 +131,7 @@ const ITEM_SELECT_COLUMNS = {
   durationMs: playbookInvocations.durationMs,
   createdBy: playbookInvocations.createdBy,
   createdAt: playbookInvocations.createdAt,
+  startedAt: playbookInvocations.startedAt,
   finishedAt: playbookInvocations.finishedAt,
 };
 
@@ -116,6 +152,7 @@ function toItem(row: {
   durationMs: number | null;
   createdBy: string;
   createdAt: Date;
+  startedAt: Date | null;
   finishedAt: Date | null;
 }): PlaybookExecutionItem {
   return {
@@ -135,6 +172,7 @@ function toItem(row: {
     durationMs: row.durationMs,
     createdBy: row.createdBy,
     createdAt: row.createdAt.toISOString(),
+    startedAt: row.startedAt ? row.startedAt.toISOString() : null,
     finishedAt: row.finishedAt ? row.finishedAt.toISOString() : null,
   };
 }
@@ -149,6 +187,7 @@ export class DrizzlePlaybookExecutionRepository
   }
 
   async create(input: CreatePlaybookExecutionInput): Promise<void> {
+    const initialStatus = input.status ?? "created";
     await this.#db.insert(playbookInvocations).values({
       id: input.id,
       traceId: input.traceId,
@@ -157,14 +196,70 @@ export class DrizzlePlaybookExecutionRepository
       playbookId: input.playbookId,
       versionId: input.versionId,
       source: input.source,
-      status: "running",
+      status: initialStatus,
       input: input.input,
       createdBy: input.createdBy,
+      ...(initialStatus === "running" ? { startedAt: new Date() } : {}),
     });
   }
 
-  async finish(input: FinishPlaybookExecutionInput): Promise<void> {
-    await this.#db
+  async markPending(tenantId: string, id: string): Promise<boolean> {
+    const updated = await this.#db
+      .update(playbookInvocations)
+      .set({ status: "pending" })
+      .where(
+        and(
+          eq(playbookInvocations.id, id),
+          eq(playbookInvocations.tenantId, tenantId),
+          eq(playbookInvocations.status, "created"),
+        ),
+      )
+      .returning({ id: playbookInvocations.id });
+    return updated.length > 0;
+  }
+
+  async markRunning(
+    input: MarkPlaybookExecutionRunningInput,
+  ): Promise<boolean> {
+    const updated = await this.#db
+      .update(playbookInvocations)
+      .set({
+        status: "running",
+        executor: input.executor,
+        startedAt: input.startedAt,
+      })
+      .where(
+        and(
+          eq(playbookInvocations.id, input.id),
+          eq(playbookInvocations.tenantId, input.tenantId),
+          inArray(playbookInvocations.status, ["created", "pending"]),
+        ),
+      )
+      .returning({ id: playbookInvocations.id });
+    return updated.length > 0;
+  }
+
+  async markCancelling(tenantId: string, id: string): Promise<boolean> {
+    const updated = await this.#db
+      .update(playbookInvocations)
+      .set({ status: "cancelling" })
+      .where(
+        and(
+          eq(playbookInvocations.id, id),
+          eq(playbookInvocations.tenantId, tenantId),
+          inArray(playbookInvocations.status, [
+            "created",
+            "pending",
+            "running",
+          ]),
+        ),
+      )
+      .returning({ id: playbookInvocations.id });
+    return updated.length > 0;
+  }
+
+  async finish(input: FinishPlaybookExecutionInput): Promise<boolean> {
+    const updated = await this.#db
       .update(playbookInvocations)
       .set({
         status: input.status,
@@ -174,14 +269,22 @@ export class DrizzlePlaybookExecutionRepository
         logs: input.logs,
         executor: input.executor,
         durationMs: input.durationMs,
+        ...(input.startedAt
+          ? {
+              startedAt: sql`COALESCE(${playbookInvocations.startedAt}, ${input.startedAt})`,
+            }
+          : {}),
         finishedAt: input.finishedAt,
       })
       .where(
         and(
           eq(playbookInvocations.id, input.id),
           eq(playbookInvocations.tenantId, input.tenantId),
+          inArray(playbookInvocations.status, [...NON_TERMINAL_STATUSES]),
         ),
-      );
+      )
+      .returning({ id: playbookInvocations.id });
+    return updated.length > 0;
   }
 
   async findById(
@@ -217,6 +320,29 @@ export class DrizzlePlaybookExecutionRepository
       input: row.input,
       output: row.output,
       logs: row.logs ?? [],
+    };
+  }
+
+  async findStatusByIdGlobal(
+    id: string,
+  ): Promise<PlaybookExecutionStatusRecord | null> {
+    const rows = await this.#db
+      .select({
+        id: playbookInvocations.id,
+        tenantId: playbookInvocations.tenantId,
+        playbookId: playbookInvocations.playbookId,
+        status: playbookInvocations.status,
+      })
+      .from(playbookInvocations)
+      .where(eq(playbookInvocations.id, id))
+      .limit(1);
+    const row = rows[0];
+    if (!row) return null;
+    return {
+      id: row.id,
+      tenantId: row.tenantId,
+      playbookId: row.playbookId,
+      status: row.status as PlaybookExecutionStatus,
     };
   }
 
@@ -314,6 +440,7 @@ interface StoredInMemoryExecution {
   durationMs: number | null;
   createdBy: string;
   createdAt: Date;
+  startedAt: Date | null;
   finishedAt: Date | null;
 }
 
@@ -338,6 +465,8 @@ export class InMemoryPlaybookExecutionRepository
   }
 
   async create(input: CreatePlaybookExecutionInput): Promise<void> {
+    const initialStatus = input.status ?? "created";
+    const now = new Date();
     this.#rows.set(input.id, {
       id: input.id,
       traceId: input.traceId,
@@ -346,7 +475,7 @@ export class InMemoryPlaybookExecutionRepository
       playbookId: input.playbookId,
       versionId: input.versionId,
       source: input.source,
-      status: "running",
+      status: initialStatus,
       errorCode: null,
       errorMessage: "",
       input: input.input,
@@ -355,14 +484,66 @@ export class InMemoryPlaybookExecutionRepository
       executor: null,
       durationMs: null,
       createdBy: input.createdBy,
-      createdAt: new Date(),
+      createdAt: now,
+      startedAt: initialStatus === "running" ? now : null,
       finishedAt: null,
     });
   }
 
-  async finish(input: FinishPlaybookExecutionInput): Promise<void> {
+  async markPending(tenantId: string, id: string): Promise<boolean> {
+    const existing = this.#rows.get(id);
+    if (
+      !existing ||
+      existing.tenantId !== tenantId ||
+      existing.status !== "created"
+    ) {
+      return false;
+    }
+    existing.status = "pending";
+    return true;
+  }
+
+  async markRunning(
+    input: MarkPlaybookExecutionRunningInput,
+  ): Promise<boolean> {
     const existing = this.#rows.get(input.id);
-    if (!existing || existing.tenantId !== input.tenantId) return;
+    if (
+      !existing ||
+      existing.tenantId !== input.tenantId ||
+      (existing.status !== "created" && existing.status !== "pending")
+    ) {
+      return false;
+    }
+    existing.status = "running";
+    existing.executor = input.executor;
+    existing.startedAt = input.startedAt;
+    return true;
+  }
+
+  async markCancelling(tenantId: string, id: string): Promise<boolean> {
+    const existing = this.#rows.get(id);
+    if (
+      !existing ||
+      existing.tenantId !== tenantId ||
+      (existing.status !== "created" &&
+        existing.status !== "pending" &&
+        existing.status !== "running")
+    ) {
+      return false;
+    }
+    existing.status = "cancelling";
+    return true;
+  }
+
+  async finish(input: FinishPlaybookExecutionInput): Promise<boolean> {
+    const existing = this.#rows.get(input.id);
+    if (
+      !existing ||
+      existing.tenantId !== input.tenantId ||
+      !NON_TERMINAL_STATUSES.includes(existing.status)
+    ) {
+      return false;
+    }
     existing.status = input.status;
     existing.errorCode = input.errorCode;
     existing.errorMessage = input.errorMessage;
@@ -370,7 +551,11 @@ export class InMemoryPlaybookExecutionRepository
     existing.logs = input.logs;
     existing.executor = input.executor;
     existing.durationMs = input.durationMs;
+    if (!existing.startedAt && input.startedAt) {
+      existing.startedAt = input.startedAt;
+    }
     existing.finishedAt = input.finishedAt;
+    return true;
   }
 
   #resolveMeta(row: StoredInMemoryExecution) {
@@ -399,6 +584,19 @@ export class InMemoryPlaybookExecutionRepository
       input: row.input,
       output: row.output,
       logs: row.logs,
+    };
+  }
+
+  async findStatusByIdGlobal(
+    id: string,
+  ): Promise<PlaybookExecutionStatusRecord | null> {
+    const row = this.#rows.get(id);
+    if (!row) return null;
+    return {
+      id: row.id,
+      tenantId: row.tenantId,
+      playbookId: row.playbookId,
+      status: row.status,
     };
   }
 

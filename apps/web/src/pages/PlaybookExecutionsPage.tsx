@@ -11,12 +11,16 @@ import {
   type PlaybookExecutionItem,
   type PlaybookExecutionSource,
   type PlaybookExecutionStatus,
+  isPlaybookExecutionTerminal,
 } from "@pc/shared";
 import { App as AntdApp, Button, Space, Tag, Typography } from "antd";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import { resolveApiErrorMessage } from "../api/errorMessage.ts";
-import { fetchPlaybookExecutions } from "../api/playbookExecutions.ts";
+import {
+  cancelPlaybookExecution,
+  fetchPlaybookExecutions,
+} from "../api/playbookExecutions.ts";
 import { PlaybookExecutionDetailDrawer } from "../components/PlaybookExecutionDetailDrawer.tsx";
 import { useI18n } from "../preferences/I18nContext.tsx";
 import type { MessageKey } from "../preferences/messages.ts";
@@ -30,9 +34,13 @@ const DEFAULT_PAGE = 1;
 const DEFAULT_PAGE_SIZE = 20;
 
 const STATUS_TAG_COLOR: Record<PlaybookExecutionStatus, string> = {
+  created: "default",
+  pending: "gold",
   running: "processing",
+  cancelling: "warning",
   succeeded: "success",
   failed: "error",
+  cancelled: "default",
 };
 
 const { Text } = Typography;
@@ -345,16 +353,44 @@ export function PlaybookExecutionsPage() {
       title: t("executions.col.actions"),
       valueType: "option",
       fixed: "right",
-      width: 90,
+      width: 130,
       render: (_, record) => (
-        <Button
-          type="link"
-          size="small"
-          style={{ paddingInline: 0 }}
-          onClick={() => setSelectedId(record.id)}
-        >
-          {t("executions.action.view")}
-        </Button>
+        <Space size={8}>
+          <Button
+            type="link"
+            size="small"
+            style={{ paddingInline: 0 }}
+            onClick={() => setSelectedId(record.id)}
+          >
+            {t("executions.action.view")}
+          </Button>
+          {!isPlaybookExecutionTerminal(record.status) &&
+            record.status !== "cancelling" && (
+              <Button
+                type="link"
+                size="small"
+                danger
+                style={{ paddingInline: 0 }}
+                onClick={async () => {
+                  try {
+                    await cancelPlaybookExecution(record.id);
+                    message.success(t("executions.msg.cancelSuccess"));
+                    void actionRef.current?.reload();
+                  } catch (error) {
+                    message.error(
+                      resolveApiErrorMessage(
+                        error,
+                        t,
+                        "executions.msg.cancelFailed",
+                      ),
+                    );
+                  }
+                }}
+              >
+                {t("executions.action.cancel")}
+              </Button>
+            )}
+        </Space>
       ),
     },
   ];
@@ -444,6 +480,7 @@ export function PlaybookExecutionsPage() {
         executionId={selectedId}
         onClose={() => setSelectedId(null)}
         onSelectExecution={(id) => setSelectedId(id)}
+        onExecutionMutated={() => void actionRef.current?.reload()}
         onFilterByTraceId={(traceId) => {
           setSelectedId(null);
           updateUrlQuery({
