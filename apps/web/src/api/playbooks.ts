@@ -442,17 +442,25 @@ export async function cancelPlaybookExecutionByPlaybook(
   );
 }
 
+function formatTerminalSummary(
+  detail: PlaybookExecutionDetail,
+  durationMs: number,
+): string {
+  if (detail.status === "succeeded") {
+    return `执行成功（${durationMs}ms）`;
+  }
+  if (detail.status === "cancelled") {
+    return `执行已取消${detail.errorMessage ? `：${detail.errorMessage}` : ""}`;
+  }
+  return `执行失败：${detail.errorMessage || detail.errorCode || "未知错误"}`;
+}
+
 export function executionDetailToPreviewResult(
   detail: PlaybookExecutionDetail,
 ): PlaybookInvokePreviewResult {
   const ok = detail.status === "succeeded";
   const durationMs = detail.durationMs ?? 0;
-  const terminalSummary =
-    detail.status === "succeeded"
-      ? `执行成功（${durationMs}ms）`
-      : detail.status === "cancelled"
-        ? `执行已取消${detail.errorMessage ? `：${detail.errorMessage}` : ""}`
-        : `执行失败：${detail.errorMessage || detail.errorCode || "未知错误"}`;
+  const terminalSummary = formatTerminalSummary(detail, durationMs);
   return {
     ok,
     durationMs,

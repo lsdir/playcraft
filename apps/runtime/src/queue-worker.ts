@@ -3,6 +3,7 @@ import {
   DEFAULT_RUNTIME_INTERACTIVE_CONCURRENCY,
   DEFAULT_RUNTIME_MAX_CONCURRENCY,
   DEFAULT_RUNTIME_MAX_TIMEOUT_MS,
+  type PlaybookExecutionErrorCode,
   type PlaybookExecutionRequest,
   type PlaybookExecutionResult,
   RUNTIME_HEARTBEAT_INTERVAL_MS,
@@ -236,37 +237,21 @@ export class RuntimeQueueWorker {
     );
     this.#eventsQueue.on("error", logRedisError("events-queue"));
 
-    this.#playbooksWorker = new Worker<
-      RuntimeTaskJobData,
-      RuntimeTaskJobResult
-    >(
+    this.#playbooksWorker = this.#createTaskWorker(
+      "playbooks",
       this.#queueNames.playbooks,
-      async (job) => this.#processJob(job, "playbooks"),
-      {
-        connection: this.#playbooksWorkerConn,
-        concurrency: this.capacity.maxConcurrency,
-        lockDuration: this.#lockDurationMs,
-        stalledInterval: this.#stalledIntervalMs,
-        maxStalledCount: 1,
-      },
+      this.#playbooksWorkerConn,
+      this.capacity.maxConcurrency,
+      logRedisError("playbooks-worker"),
     );
-    this.#playbooksWorker.on("error", logRedisError("playbooks-worker"));
 
-    this.#interactiveWorker = new Worker<
-      RuntimeTaskJobData,
-      RuntimeTaskJobResult
-    >(
+    this.#interactiveWorker = this.#createTaskWorker(
+      "interactive",
       this.#queueNames.interactive,
-      async (job) => this.#processJob(job, "interactive"),
-      {
-        connection: this.#interactiveWorkerConn,
-        concurrency: this.capacity.interactiveMaxConcurrency,
-        lockDuration: this.#lockDurationMs,
-        stalledInterval: this.#stalledIntervalMs,
-        maxStalledCount: 1,
-      },
+      this.#interactiveWorkerConn,
+      this.capacity.interactiveMaxConcurrency,
+      logRedisError("interactive-worker"),
     );
-    this.#interactiveWorker.on("error", logRedisError("interactive-worker"));
 
     await this.#publishHeartbeat().catch((err) => {
       this.#onLog?.("warn", "Initial runtime heartbeat failed", {
@@ -320,56 +305,97 @@ export class RuntimeQueueWorker {
     });
   }
 
-  async #processJob(
-    job: Job<RuntimeTaskJobData, RuntimeTaskJobResult>,
+  #createTaskWorker(
     pool: RuntimePoolKind,
+    queueName: string,
+    connection: Redis,
+    concurrency: number,
+    onError: (err: unknown) => void,
+  ): Worker<RuntimeTaskJobData, RuntimeTaskJobResult> {
+    const worker = new Worker<RuntimeTaskJobData, RuntimeTaskJobResult>(
+      queueName,
+      async (job) => this.#processJob(job, pool),
+      {
+        connection,
+        concurrency,
+        lockDuration: this.#lockDurationMs,
+        stalledInterval: this.#stalledIntervalMs,
+        maxStalledCount: 1,
+      },
+    );
+    worker.on("error", onError);
+    return worker;
+  }
+
+  #buildFailureResult(
+    request: PlaybookExecutionRequest,
+    code: PlaybookExecutionErrorCode,
+    message: string,
+  ): PlaybookExecutionResult {
+    return {
+      invocationId: request.invocationId,
+      ...(request.traceId ? { traceId: request.traceId } : {}),
+      ok: false,
+      output: null,
+      logs: [],
+      executor: EXECUTOR_INFO,
+      durationMs: 0,
+      error: { code, message },
+    };
+  }
+
+  async #emitFinishedEvent(
+    data: Extract<RuntimeTaskJobData, { kind: "playbook" }>,
+    result: PlaybookExecutionResult,
+  ): Promise<void> {
+    if (!data.emitEvents) return;
+    await this.#emitEvent({
+      type: "finished",
+      invocationId: data.request.invocationId,
+      tenantId: data.request.tenantId,
+      result,
+      finishedAt: new Date().toISOString(),
+    });
+  }
+
+  async #processConnectorTestJob(
+    job: Job<RuntimeTaskJobData, RuntimeTaskJobResult>,
+    data: Extract<RuntimeTaskJobData, { kind: "connector_test" }>,
   ): Promise<RuntimeTaskJobResult> {
-    const data = job.data;
-
-    if (data.kind === "connector_test") {
-      const slotId = `conn:${job.id ?? randomUUID()}`;
-      const abortController = this.capacity.tryAcquire("interactive", slotId);
-      if (!abortController) {
-        return {
-          ok: false,
-          durationMs: 0,
-          originCheck: "passed",
-          message: "运行时节点正在停机或容量已满",
-        };
-      }
-      try {
-        return await executeHttpConnector(
-          { config: data.config, params: data.params },
-          abortController.signal,
-        );
-      } finally {
-        this.capacity.release(slotId);
-      }
+    const slotId = `conn:${job.id ?? randomUUID()}`;
+    const abortController = this.capacity.tryAcquire("interactive", slotId);
+    if (!abortController) {
+      return {
+        ok: false,
+        durationMs: 0,
+        originCheck: "passed",
+        message: "运行时节点正在停机或容量已满",
+      };
     }
+    try {
+      return await executeHttpConnector(
+        { config: data.config, params: data.params },
+        abortController.signal,
+      );
+    } finally {
+      this.capacity.release(slotId);
+    }
+  }
 
-    const request = data.request;
-    const invocationId = request.invocationId;
+  async #processPlaybookJob(
+    data: Extract<RuntimeTaskJobData, { kind: "playbook" }>,
+    pool: RuntimePoolKind,
+  ): Promise<PlaybookExecutionResult> {
+    const { request } = data;
+    const { invocationId } = request;
 
     if (await this.#isCancelledBeforeStart(invocationId)) {
-      const abortedResult: PlaybookExecutionResult = {
-        invocationId,
-        ...(request.traceId ? { traceId: request.traceId } : {}),
-        ok: false,
-        output: null,
-        logs: [],
-        executor: EXECUTOR_INFO,
-        durationMs: 0,
-        error: { code: "ABORTED", message: "执行已取消" },
-      };
-      if (data.emitEvents) {
-        await this.#emitEvent({
-          type: "finished",
-          invocationId,
-          tenantId: request.tenantId,
-          result: abortedResult,
-          finishedAt: new Date().toISOString(),
-        });
-      }
+      const abortedResult = this.#buildFailureResult(
+        request,
+        "ABORTED",
+        "执行已取消",
+      );
+      await this.#emitFinishedEvent(data, abortedResult);
       return abortedResult;
     }
 
@@ -404,36 +430,29 @@ export class RuntimeQueueWorker {
       try {
         result = await this.#executePlaybook(request, abortController.signal);
       } catch (err) {
-        result = {
-          invocationId,
-          ...(request.traceId ? { traceId: request.traceId } : {}),
-          ok: false,
-          output: null,
-          logs: [],
-          executor: EXECUTOR_INFO,
-          durationMs: 0,
-          error: {
-            code: "RUNTIME_ERROR",
-            message: err instanceof Error ? err.message : String(err),
-          },
-        };
+        result = this.#buildFailureResult(
+          request,
+          "RUNTIME_ERROR",
+          err instanceof Error ? err.message : String(err),
+        );
       }
     } finally {
       this.capacity.release(invocationId);
       void this.#publishHeartbeat().catch(() => {});
     }
 
-    if (data.emitEvents) {
-      await this.#emitEvent({
-        type: "finished",
-        invocationId,
-        tenantId: request.tenantId,
-        result,
-        finishedAt: new Date().toISOString(),
-      });
-    }
-
+    await this.#emitFinishedEvent(data, result);
     return result;
+  }
+
+  async #processJob(
+    job: Job<RuntimeTaskJobData, RuntimeTaskJobResult>,
+    pool: RuntimePoolKind,
+  ): Promise<RuntimeTaskJobResult> {
+    if (job.data.kind === "connector_test") {
+      return this.#processConnectorTestJob(job, job.data);
+    }
+    return this.#processPlaybookJob(job.data, pool);
   }
 
   async close(): Promise<void> {

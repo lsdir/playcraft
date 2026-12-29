@@ -1,5 +1,6 @@
 import type {
   HttpConnectorConfig,
+  PlaybookExecutionErrorCode,
   PlaybookExecutionRequest,
   PlaybookExecutionResult,
   PlaybookExecutorInfo,
@@ -91,13 +92,37 @@ export class InMemoryPlaybookRunner
       : this.#maxConcurrency;
   }
 
+  #resolvePool(
+    request: PlaybookExecutionRequest,
+    explicit?: PlaybookExecutionPool,
+  ): PlaybookExecutionPool {
+    return (
+      explicit ?? ((request.callDepth ?? 0) > 0 ? "interactive" : "playbooks")
+    );
+  }
+
+  #buildErrorResult(
+    request: PlaybookExecutionRequest,
+    code: PlaybookExecutionErrorCode,
+    message: string,
+  ): PlaybookExecutionResult {
+    return {
+      invocationId: request.invocationId,
+      ...(request.traceId ? { traceId: request.traceId } : {}),
+      ok: false,
+      output: null,
+      logs: [],
+      executor: this.#executor,
+      durationMs: 0,
+      error: { code, message },
+    };
+  }
+
   async submit(
     request: PlaybookExecutionRequest,
     options?: PlaybookSubmitOptions,
   ): Promise<void> {
-    const pool =
-      options?.pool ??
-      ((request.callDepth ?? 0) > 0 ? "interactive" : "playbooks");
+    const pool = this.#resolvePool(request, options?.pool);
     this.#queues[pool].push({ request, pool, emitEvents: true });
     queueMicrotask(() => this.#drain(pool));
   }
@@ -106,20 +131,9 @@ export class InMemoryPlaybookRunner
     request: PlaybookExecutionRequest,
     options?: PlaybookRunOptions,
   ): Promise<PlaybookExecutionResult> {
-    const pool =
-      options?.pool ??
-      ((request.callDepth ?? 0) > 0 ? "interactive" : "playbooks");
+    const pool = this.#resolvePool(request, options?.pool);
     if (options?.signal?.aborted) {
-      return {
-        invocationId: request.invocationId,
-        ...(request.traceId ? { traceId: request.traceId } : {}),
-        ok: false,
-        output: null,
-        logs: [],
-        executor: this.#executor,
-        durationMs: 0,
-        error: { code: "ABORTED", message: "执行已取消" },
-      };
+      return this.#buildErrorResult(request, "ABORTED", "执行已取消");
     }
 
     return new Promise<PlaybookExecutionResult>((resolve) => {
@@ -149,18 +163,11 @@ export class InMemoryPlaybookRunner
       );
       if (idx !== -1) {
         const [removed] = this.#queues[pool].splice(idx, 1);
-        removed?.resolve?.({
-          invocationId: executionId,
-          ...(removed.request.traceId
-            ? { traceId: removed.request.traceId }
-            : {}),
-          ok: false,
-          output: null,
-          logs: [],
-          executor: this.#executor,
-          durationMs: 0,
-          error: { code: "ABORTED", message: "执行已取消" },
-        });
+        if (removed) {
+          removed.resolve?.(
+            this.#buildErrorResult(removed.request, "ABORTED", "执行已取消"),
+          );
+        }
         return "removed";
       }
     }
@@ -255,19 +262,11 @@ export class InMemoryPlaybookRunner
     try {
       result = await this.#execute(request, controller.signal);
     } catch (err) {
-      result = {
-        invocationId: request.invocationId,
-        ...(request.traceId ? { traceId: request.traceId } : {}),
-        ok: false,
-        output: null,
-        logs: [],
-        executor: this.#executor,
-        durationMs: 0,
-        error: {
-          code: "RUNTIME_ERROR",
-          message: err instanceof Error ? err.message : String(err),
-        },
-      };
+      result = this.#buildErrorResult(
+        request,
+        "RUNTIME_ERROR",
+        err instanceof Error ? err.message : String(err),
+      );
     } finally {
       this.#activeControllers.delete(request.invocationId);
       this.#activeCounts[pool] = Math.max(0, this.#activeCounts[pool] - 1);

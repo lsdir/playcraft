@@ -55,7 +55,7 @@ import type {
   PlaybookRepository,
   PlaybookVersionRecord,
 } from "./repository.ts";
-import type { PlaybookRunner } from "./runner.ts";
+import type { PlaybookExecutionPool, PlaybookRunner } from "./runner.ts";
 import { validateTestCasesAgainstSchemas } from "./schema-validator.ts";
 import { checkPlaybookSourceCode } from "./static-checker.ts";
 import {
@@ -267,6 +267,17 @@ export class PlaybookService {
       throw new AppError(503, "RUNTIME_UNAVAILABLE", "剧本运行时服务尚未配置");
     }
     return this.#runner;
+  }
+
+  #requireExecutionRepo(): PlaybookExecutionRepository {
+    if (!this.#executionRepo) {
+      throw new AppError(
+        503,
+        "EXECUTION_STORE_UNAVAILABLE",
+        "执行记录存储未启用",
+      );
+    }
+    return this.#executionRepo;
   }
 
   async #resolveConnectors(
@@ -2068,6 +2079,88 @@ export class PlaybookService {
     });
   }
 
+  async #createExecutionRecord(params: {
+    id: string;
+    traceId: string;
+    parentExecutionId: string | null;
+    tenantId: string;
+    playbookId: string;
+    versionId: string | null;
+    source?: PlaybookExecutionSource;
+    input: Record<string, unknown>;
+    actorUsername?: string;
+  }): Promise<void> {
+    if (!this.#executionRepo) return;
+    await this.#executionRepo.create({
+      id: params.id,
+      traceId: params.traceId,
+      parentExecutionId: params.parentExecutionId,
+      tenantId: params.tenantId,
+      playbookId: params.playbookId,
+      versionId: params.versionId,
+      source: params.source ?? "test_run",
+      status: "created",
+      input: toRedactedRecord(params.input),
+      createdBy: params.actorUsername ?? "",
+    });
+  }
+
+  async #finishEmptyExecution(params: {
+    id: string;
+    tenantId: string;
+    status: Extract<PlaybookExecutionTerminalStatus, "failed" | "cancelled">;
+    errorCode: string;
+    errorMessage: string;
+    durationMs: number | null;
+  }): Promise<void> {
+    await this.#executionRepo?.finish({
+      id: params.id,
+      tenantId: params.tenantId,
+      status: params.status,
+      errorCode: params.errorCode,
+      errorMessage: params.errorMessage,
+      output: null,
+      logs: [],
+      executor: null,
+      durationMs: params.durationMs,
+      finishedAt: new Date(),
+    });
+  }
+
+  async #runInlineFallback(
+    runner: PlaybookRunner,
+    tenantId: string,
+    invocationId: string,
+    request: PlaybookExecutionRequest,
+    pool: PlaybookExecutionPool,
+  ): Promise<void> {
+    const startedAt = Date.now();
+    await this.#executionRepo?.markRunning({
+      id: invocationId,
+      tenantId,
+      executor: null,
+      startedAt: new Date(startedAt),
+    });
+    try {
+      const result = await runner.run(request, { pool });
+      await this.#finishExecutionRecord({
+        tenantId,
+        invocationId,
+        result,
+        fallbackDurationMs: Date.now() - startedAt,
+      });
+    } catch (err) {
+      await this.#finishEmptyExecution({
+        id: invocationId,
+        tenantId,
+        status: "failed",
+        errorCode: "RUNNER_UNAVAILABLE",
+        errorMessage: err instanceof Error ? err.message : "执行器调用失败",
+        durationMs: Date.now() - startedAt,
+      });
+    }
+  }
+
   async handleRuntimeEvent(event: RuntimeExecutionEvent): Promise<void> {
     if (!this.#executionRepo) return;
     if (event.type === "started") {
@@ -2097,7 +2190,7 @@ export class PlaybookService {
     if (!record || isPlaybookExecutionTerminal(record.status)) return;
 
     const isCancelling = record.status === "cancelling";
-    await this.#executionRepo.finish({
+    await this.#finishEmptyExecution({
       id: record.id,
       tenantId: record.tenantId,
       status: isCancelling ? "cancelled" : "failed",
@@ -2105,11 +2198,7 @@ export class PlaybookService {
       errorMessage: isCancelling
         ? "执行已取消"
         : (reason || "运行时节点异常中断，任务未能完成").slice(0, 2048),
-      output: null,
-      logs: [],
-      executor: null,
       durationMs: null,
-      finishedAt: new Date(),
     });
   }
 
@@ -2147,22 +2236,20 @@ export class PlaybookService {
     } = prepared;
     const createdAt = new Date();
 
-    if (this.#executionRepo) {
-      await this.#executionRepo.create({
-        id: invocationId,
-        traceId,
-        parentExecutionId,
-        tenantId,
-        playbookId: id,
-        versionId: targetVersionId,
-        source: payload.source ?? "test_run",
-        status: "created",
-        input: toRedactedRecord(input),
-        createdBy: payload.actorUsername ?? "",
-      });
-    }
+    await this.#createExecutionRecord({
+      id: invocationId,
+      traceId,
+      parentExecutionId,
+      tenantId,
+      playbookId: id,
+      versionId: targetVersionId,
+      source: payload.source,
+      input,
+      actorUsername: payload.actorUsername,
+    });
 
-    const pool = callDepth > 0 ? "interactive" : "playbooks";
+    const pool: PlaybookExecutionPool =
+      callDepth > 0 ? "interactive" : "playbooks";
     try {
       if (runner.submit) {
         await runner.submit(request, { pool });
@@ -2170,41 +2257,16 @@ export class PlaybookService {
       } else {
         // Fallback for minimal mock runners in unit tests that only implement run().
         await this.#executionRepo?.markPending(tenantId, invocationId);
-        void (async () => {
-          const startedAt = Date.now();
-          await this.#executionRepo?.markRunning({
-            id: invocationId,
-            tenantId,
-            executor: null,
-            startedAt: new Date(startedAt),
-          });
-          try {
-            const result = await runner.run(request, { pool });
-            await this.#finishExecutionRecord({
-              tenantId,
-              invocationId,
-              result,
-              fallbackDurationMs: Date.now() - startedAt,
-            });
-          } catch (err) {
-            await this.#executionRepo?.finish({
-              id: invocationId,
-              tenantId,
-              status: "failed",
-              errorCode: "RUNNER_UNAVAILABLE",
-              errorMessage:
-                err instanceof Error ? err.message : "执行器调用失败",
-              output: null,
-              logs: [],
-              executor: null,
-              durationMs: Date.now() - startedAt,
-              finishedAt: new Date(),
-            });
-          }
-        })();
+        void this.#runInlineFallback(
+          runner,
+          tenantId,
+          invocationId,
+          request,
+          pool,
+        );
       }
     } catch (error) {
-      await this.#executionRepo?.finish({
+      await this.#finishEmptyExecution({
         id: invocationId,
         tenantId,
         status: "failed",
@@ -2213,11 +2275,7 @@ export class PlaybookService {
           error instanceof Error
             ? `任务入队失败：${error.message}`.slice(0, 2048)
             : "任务投递运行时队列失败",
-        output: null,
-        logs: [],
-        executor: null,
         durationMs: 0,
-        finishedAt: new Date(),
       });
       throw new AppError(
         503,
@@ -2240,14 +2298,8 @@ export class PlaybookService {
     playbookId: string,
     executionId: string,
   ): Promise<PlaybookExecutionDetail> {
-    if (!this.#executionRepo) {
-      throw new AppError(
-        503,
-        "EXECUTION_STORE_UNAVAILABLE",
-        "执行记录存储未启用",
-      );
-    }
-    const detail = await this.#executionRepo.findById(tenantId, executionId);
+    const executionRepo = this.#requireExecutionRepo();
+    const detail = await executionRepo.findById(tenantId, executionId);
     if (!detail || detail.playbookId !== playbookId) {
       throw new AppError(404, "EXECUTION_NOT_FOUND", "执行记录不存在");
     }
@@ -2259,14 +2311,8 @@ export class PlaybookService {
     executionId: string,
     options?: { readonly playbookId?: string },
   ): Promise<PlaybookExecutionDetail> {
-    if (!this.#executionRepo) {
-      throw new AppError(
-        503,
-        "EXECUTION_STORE_UNAVAILABLE",
-        "执行记录存储未启用",
-      );
-    }
-    const existing = await this.#executionRepo.findById(tenantId, executionId);
+    const executionRepo = this.#requireExecutionRepo();
+    const existing = await executionRepo.findById(tenantId, executionId);
     if (
       !existing ||
       (options?.playbookId && existing.playbookId !== options.playbookId)
@@ -2283,30 +2329,24 @@ export class PlaybookService {
         ? await runner.cancel(executionId)
         : "removed";
       if (outcome === "removed" || outcome === "not_found") {
-        await this.#executionRepo.finish({
+        await this.#finishEmptyExecution({
           id: executionId,
           tenantId,
           status: "cancelled",
           errorCode: "ABORTED",
           errorMessage: "执行已取消",
-          output: null,
-          logs: [],
-          executor: null,
           durationMs: 0,
-          finishedAt: new Date(),
         });
       } else {
-        await this.#executionRepo.markCancelling(tenantId, executionId);
+        await executionRepo.markCancelling(tenantId, executionId);
       }
     } else {
       // status === "running" | "cancelling"
-      await this.#executionRepo.markCancelling(tenantId, executionId);
+      await executionRepo.markCancelling(tenantId, executionId);
       await runner?.cancel?.(executionId);
     }
 
-    return (
-      (await this.#executionRepo.findById(tenantId, executionId)) ?? existing
-    );
+    return (await executionRepo.findById(tenantId, executionId)) ?? existing;
   }
 
   /**
@@ -2342,23 +2382,21 @@ export class PlaybookService {
       request,
     } = prepared;
 
-    if (this.#executionRepo) {
-      await this.#executionRepo.create({
-        id: invocationId,
-        traceId,
-        parentExecutionId,
-        tenantId,
-        playbookId: id,
-        versionId: targetVersionId,
-        source: payload.source ?? "test_run",
-        status: "created",
-        input: toRedactedRecord(input),
-        createdBy: payload.actorUsername ?? "",
-      });
-    }
+    await this.#createExecutionRecord({
+      id: invocationId,
+      traceId,
+      parentExecutionId,
+      tenantId,
+      playbookId: id,
+      versionId: targetVersionId,
+      source: payload.source,
+      input,
+      actorUsername: payload.actorUsername,
+    });
 
     const startedAt = Date.now();
-    const pool = callDepth > 0 ? "interactive" : "playbooks";
+    const pool: PlaybookExecutionPool =
+      callDepth > 0 ? "interactive" : "playbooks";
     let result: PlaybookExecutionResult;
     try {
       result = await runner.run(request, {
@@ -2370,17 +2408,13 @@ export class PlaybookService {
         },
       });
     } catch (error) {
-      await this.#executionRepo?.finish({
+      await this.#finishEmptyExecution({
         id: invocationId,
         tenantId,
         status: "failed",
         errorCode: "RUNNER_UNAVAILABLE",
         errorMessage: "执行器调用失败",
-        output: null,
-        logs: [],
-        executor: null,
         durationMs: Date.now() - startedAt,
-        finishedAt: new Date(),
       });
       throw error;
     }

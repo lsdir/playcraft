@@ -196,6 +196,18 @@ export function PlaybookExecutionsPage() {
     setSearchParams(next, { replace: true });
   };
 
+  const handleCancelExecution = async (executionId: string) => {
+    try {
+      await cancelPlaybookExecution(executionId);
+      message.success(t("executions.msg.cancelSuccess"));
+      void actionRef.current?.reload();
+    } catch (error) {
+      message.error(
+        resolveApiErrorMessage(error, t, "executions.msg.cancelFailed"),
+      );
+    }
+  };
+
   const columns: ProColumns<PlaybookExecutionItem>[] = [
     {
       title: t("executions.col.keyword"),
@@ -371,21 +383,7 @@ export function PlaybookExecutionsPage() {
                 size="small"
                 danger
                 style={{ paddingInline: 0 }}
-                onClick={async () => {
-                  try {
-                    await cancelPlaybookExecution(record.id);
-                    message.success(t("executions.msg.cancelSuccess"));
-                    void actionRef.current?.reload();
-                  } catch (error) {
-                    message.error(
-                      resolveApiErrorMessage(
-                        error,
-                        t,
-                        "executions.msg.cancelFailed",
-                      ),
-                    );
-                  }
-                }}
+                onClick={() => void handleCancelExecution(record.id)}
               >
                 {t("executions.action.cancel")}
               </Button>

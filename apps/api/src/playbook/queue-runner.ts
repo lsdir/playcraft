@@ -3,6 +3,7 @@ import {
   DEFAULT_PLAYBOOK_TIMEOUT_MS,
   DEFAULT_RUNTIME_MAX_TIMEOUT_MS,
   type HttpConnectorConfig,
+  type PlaybookExecutionErrorCode,
   type PlaybookExecutionRequest,
   type PlaybookExecutionResult,
   type PlaybookRunnerCapabilities,
@@ -73,6 +74,23 @@ function resolvePool(
 ): PlaybookExecutionPool {
   if (explicit) return explicit;
   return (request.callDepth ?? 0) > 0 ? "interactive" : "playbooks";
+}
+
+function buildFailureResult(
+  request: PlaybookExecutionRequest,
+  durationMs: number,
+  code: PlaybookExecutionErrorCode,
+  message: string,
+): PlaybookExecutionResult {
+  return {
+    invocationId: request.invocationId,
+    ...(request.traceId ? { traceId: request.traceId } : {}),
+    ok: false,
+    output: null,
+    logs: [],
+    durationMs,
+    error: { code, message },
+  };
 }
 
 /**
@@ -293,15 +311,7 @@ export class BullMqPlaybookRunner
       pool === "interactive" ? interactiveQueueEvents : playbooksQueueEvents;
 
     if (options?.signal?.aborted) {
-      return {
-        invocationId: request.invocationId,
-        ...(request.traceId ? { traceId: request.traceId } : {}),
-        ok: false,
-        output: null,
-        logs: [],
-        durationMs: 0,
-        error: { code: "ABORTED", message: "执行已取消" },
-      };
+      return buildFailureResult(request, 0, "ABORTED", "执行已取消");
     }
 
     const job = await queue.add(
@@ -335,32 +345,24 @@ export class BullMqPlaybookRunner
       {
         signal: options?.signal,
         onAbort: () => void this.cancel(request.invocationId).catch(() => {}),
-        onAbortedResult: () => ({
-          invocationId: request.invocationId,
-          ...(request.traceId ? { traceId: request.traceId } : {}),
-          ok: false,
-          output: null,
-          logs: [],
-          durationMs: Math.max(0, Date.now() - started),
-          error: { code: "ABORTED", message: "执行已取消" },
-        }),
+        onAbortedResult: () =>
+          buildFailureResult(
+            request,
+            Math.max(0, Date.now() - started),
+            "ABORTED",
+            "执行已取消",
+          ),
         onErrorResult: (err) => {
           const message = err instanceof Error ? err.message : String(err);
           const isTimeout = /timed out/i.test(message);
-          return {
-            invocationId: request.invocationId,
-            ...(request.traceId ? { traceId: request.traceId } : {}),
-            ok: false,
-            output: null,
-            logs: [],
-            durationMs: Math.max(0, Date.now() - started),
-            error: {
-              code: isTimeout ? "TIMEOUT" : "RUNNER_UNAVAILABLE",
-              message: isTimeout
-                ? "等待运行时执行超时，请检查 Runtime 容量或是否在线"
-                : message || "运行时队列调用失败",
-            },
-          };
+          return buildFailureResult(
+            request,
+            Math.max(0, Date.now() - started),
+            isTimeout ? "TIMEOUT" : "RUNNER_UNAVAILABLE",
+            isTimeout
+              ? "等待运行时执行超时，请检查 Runtime 容量或是否在线"
+              : message || "运行时队列调用失败",
+          );
         },
       },
     );
@@ -560,26 +562,18 @@ export class BullMqPlaybookRunner
       ]);
 
       const activeNodes = nodes.filter((n) => n.status !== "draining");
-      const totalSlots = activeNodes.reduce(
-        (sum, n) => sum + n.maxConcurrency,
-        0,
-      );
-      const activeSlots = activeNodes.reduce(
-        (sum, n) => sum + n.activeCount,
-        0,
-      );
-      const availableSlots = activeNodes.reduce(
-        (sum, n) => sum + n.availableSlots,
-        0,
-      );
-      const interactiveTotalSlots = activeNodes.reduce(
-        (sum, n) => sum + n.interactiveMaxConcurrency,
-        0,
-      );
-      const interactiveActiveSlots = activeNodes.reduce(
-        (sum, n) => sum + n.interactiveActiveCount,
-        0,
-      );
+      let totalSlots = 0;
+      let activeSlots = 0;
+      let availableSlots = 0;
+      let interactiveTotalSlots = 0;
+      let interactiveActiveSlots = 0;
+      for (const node of activeNodes) {
+        totalSlots += node.maxConcurrency;
+        activeSlots += node.activeCount;
+        availableSlots += node.availableSlots;
+        interactiveTotalSlots += node.interactiveMaxConcurrency;
+        interactiveActiveSlots += node.interactiveActiveCount;
+      }
       const queuedJobs =
         (primaryCounts.waiting ?? 0) + (primaryCounts.delayed ?? 0);
       const interactiveQueuedJobs =
