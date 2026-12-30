@@ -86,20 +86,27 @@ export async function loadCliConfig(configDir: string): Promise<CliConfigFile> {
   }
 }
 
-export async function saveCliConfig(
+async function writePrivateJsonFile(
   configDir: string,
-  config: CliConfigFile,
+  targetPath: string,
+  data: unknown,
 ): Promise<void> {
   await mkdir(configDir, { recursive: true, mode: 0o700 });
-  const target = configFilePath(configDir);
-  const tmpPath = `${target}.${process.pid}.${Date.now()}.tmp`;
-  await writeFile(tmpPath, `${JSON.stringify(config, null, 2)}\n`, {
+  const tmpPath = `${targetPath}.${process.pid}.${Date.now()}.tmp`;
+  await writeFile(tmpPath, `${JSON.stringify(data, null, 2)}\n`, {
     encoding: "utf8",
     mode: 0o600,
   });
   await chmod(tmpPath, 0o600);
-  await rename(tmpPath, target);
-  await chmod(target, 0o600);
+  await rename(tmpPath, targetPath);
+  await chmod(targetPath, 0o600);
+}
+
+export async function saveCliConfig(
+  configDir: string,
+  config: CliConfigFile,
+): Promise<void> {
+  await writePrivateJsonFile(configDir, configFilePath(configDir), config);
 }
 
 export async function setDefaultServerUrl(
@@ -139,16 +146,7 @@ export async function saveCredentialsStore(
   configDir: string,
   store: CredentialsStoreFile,
 ): Promise<void> {
-  await mkdir(configDir, { recursive: true, mode: 0o700 });
-  const target = credentialsFilePath(configDir);
-  const tmpPath = `${target}.${process.pid}.${Date.now()}.tmp`;
-  await writeFile(tmpPath, `${JSON.stringify(store, null, 2)}\n`, {
-    encoding: "utf8",
-    mode: 0o600,
-  });
-  await chmod(tmpPath, 0o600);
-  await rename(tmpPath, target);
-  await chmod(target, 0o600);
+  await writePrivateJsonFile(configDir, credentialsFilePath(configDir), store);
 }
 
 export function buildStoredProfile(

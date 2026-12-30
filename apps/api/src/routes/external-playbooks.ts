@@ -48,6 +48,41 @@ function resolveIncomingTraceId(raw: unknown): string {
   return randomUUID();
 }
 
+function parsePlaybookCode(raw: string): string {
+  return raw.trim().slice(0, 64);
+}
+
+function allowedPlaybookIdsFor(
+  principal: ExternalPrincipal,
+): ReadonlySet<string> | undefined {
+  return principal.kind === "app_credential"
+    ? principal.allowedPlaybookIds
+    : undefined;
+}
+
+function connectorAccessFilterFor(
+  user: Extract<ExternalPrincipal, { kind: "oauth_user" }>,
+):
+  | { readonly userId: string; readonly roleIds: readonly string[] }
+  | undefined {
+  return user.isAdmin
+    ? undefined
+    : { userId: user.userId, roleIds: user.roleIds };
+}
+
+function executionReadAccessFor(principal: ExternalPrincipal) {
+  return principal.kind === "app_credential"
+    ? ({
+        kind: "app_credential",
+        credentialId: principal.credentialId,
+      } as const)
+    : ({
+        kind: "oauth_user",
+        actorUsername: principal.username,
+        canReadAll: principal.permissions.includes("playbook_execution:read"),
+      } as const);
+}
+
 export function registerExternalPlaybookRoutes(
   app: FastifyInstance,
   options: ExternalPlaybookRoutesOptions,
@@ -164,10 +199,7 @@ export function registerExternalPlaybookRoutes(
             keyword: request.query.keyword,
             page,
             pageSize,
-            allowedPlaybookIds:
-              principal.kind === "app_credential"
-                ? principal.allowedPlaybookIds
-                : undefined,
+            allowedPlaybookIds: allowedPlaybookIdsFor(principal),
           },
         );
         return { body: result };
@@ -178,7 +210,7 @@ export function registerExternalPlaybookRoutes(
   app.get<{ Params: { code: string } }>(
     "/api/v1/playbooks/:code",
     async (request, reply): Promise<ExternalPlaybookDetail> => {
-      const playbookCode = request.params.code.trim().slice(0, 64);
+      const playbookCode = parsePlaybookCode(request.params.code);
       return withExternalContext(
         request,
         reply,
@@ -189,12 +221,7 @@ export function registerExternalPlaybookRoutes(
             await playbookService.getExternalPublishedPlaybookByCode(
               principal.tenantId,
               playbookCode,
-              {
-                allowedPlaybookIds:
-                  principal.kind === "app_credential"
-                    ? principal.allowedPlaybookIds
-                    : undefined,
-              },
+              { allowedPlaybookIds: allowedPlaybookIdsFor(principal) },
             );
           return { body: detail };
         },
@@ -208,7 +235,7 @@ export function registerExternalPlaybookRoutes(
   }>(
     "/api/v1/playbooks/:code/executions",
     async (request, reply): Promise<ExternalSubmitExecutionResponse> => {
-      const playbookCode = request.params.code.trim().slice(0, 64);
+      const playbookCode = parsePlaybookCode(request.params.code);
       return withExternalContext(
         request,
         reply,
@@ -259,10 +286,7 @@ export function registerExternalPlaybookRoutes(
                 principal.kind === "app_credential"
                   ? principal.credentialId
                   : null,
-              allowedPlaybookIds:
-                principal.kind === "app_credential"
-                  ? principal.allowedPlaybookIds
-                  : undefined,
+              allowedPlaybookIds: allowedPlaybookIdsFor(principal),
             },
           );
           return {
@@ -326,18 +350,7 @@ export function registerExternalPlaybookRoutes(
             page,
             pageSize,
           },
-          principal.kind === "app_credential"
-            ? {
-                kind: "app_credential",
-                credentialId: principal.credentialId,
-              }
-            : {
-                kind: "oauth_user",
-                actorUsername: principal.username,
-                canReadAll: principal.permissions.includes(
-                  "playbook_execution:read",
-                ),
-              },
+          executionReadAccessFor(principal),
         );
         return { body: result };
       });
@@ -347,7 +360,7 @@ export function registerExternalPlaybookRoutes(
   app.get<{ Params: { code: string } }>(
     "/api/v1/playbooks/:code/draft",
     async (request, reply): Promise<ExternalPlaybookDraft> => {
-      const playbookCode = request.params.code.trim().slice(0, 64);
+      const playbookCode = parsePlaybookCode(request.params.code);
       return withExternalContext(
         request,
         reply,
@@ -371,7 +384,7 @@ export function registerExternalPlaybookRoutes(
   }>(
     "/api/v1/playbooks/:code/draft",
     async (request, reply): Promise<ExternalPlaybookDraft> => {
-      const playbookCode = request.params.code.trim().slice(0, 64);
+      const playbookCode = parsePlaybookCode(request.params.code);
       return withExternalContext(
         request,
         reply,
@@ -384,9 +397,7 @@ export function registerExternalPlaybookRoutes(
             playbookCode,
             user.username,
             request.body ?? {},
-            user.isAdmin
-              ? undefined
-              : { userId: user.userId, roleIds: user.roleIds },
+            connectorAccessFilterFor(user),
           );
           return { body: draft };
         },
@@ -400,7 +411,7 @@ export function registerExternalPlaybookRoutes(
   }>(
     "/api/v1/playbooks/:code/verify",
     async (request, reply): Promise<ExternalVerifyPlaybookResponse> => {
-      const playbookCode = request.params.code.trim().slice(0, 64);
+      const playbookCode = parsePlaybookCode(request.params.code);
       return withExternalContext(
         request,
         reply,
@@ -432,7 +443,7 @@ export function registerExternalPlaybookRoutes(
   }>(
     "/api/v1/playbooks/:code/publish",
     async (request, reply): Promise<ExternalPlaybookDetail> => {
-      const playbookCode = request.params.code.trim().slice(0, 64);
+      const playbookCode = parsePlaybookCode(request.params.code);
       return withExternalContext(
         request,
         reply,
@@ -445,9 +456,7 @@ export function registerExternalPlaybookRoutes(
             playbookCode,
             user.username,
             request.body ?? {},
-            user.isAdmin
-              ? undefined
-              : { userId: user.userId, roleIds: user.roleIds },
+            connectorAccessFilterFor(user),
           );
           return { body: published };
         },
@@ -463,18 +472,7 @@ export function registerExternalPlaybookRoutes(
         const detail = await playbookService.getExternalExecution(
           principal.tenantId,
           request.params.id,
-          principal.kind === "app_credential"
-            ? {
-                kind: "app_credential",
-                credentialId: principal.credentialId,
-              }
-            : {
-                kind: "oauth_user",
-                actorUsername: principal.username,
-                canReadAll: principal.permissions.includes(
-                  "playbook_execution:read",
-                ),
-              },
+          executionReadAccessFor(principal),
         );
         return { body: detail };
       });

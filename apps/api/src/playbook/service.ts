@@ -1929,6 +1929,14 @@ export class PlaybookService {
     };
   }
 
+  async #requirePlaybookByCode(tenantId: string, code: string) {
+    const pb = await this.#repo.findByCode(tenantId, code);
+    if (!pb) {
+      throw new AppError(404, "PLAYBOOK_NOT_FOUND", "剧本不存在");
+    }
+    return pb;
+  }
+
   async listExternalPublishedPlaybooks(
     tenantId: string,
     query: {
@@ -1942,6 +1950,18 @@ export class PlaybookService {
     if (query.allowedPlaybookIds && query.allowedPlaybookIds.size === 0) {
       return { items: [], total: 0, page, pageSize };
     }
+
+    const toSummary = (
+      row: Awaited<ReturnType<PlaybookRepository["listPage"]>>["items"][number],
+    ): ExternalPlaybookSummary => ({
+      id: row.playbook.id,
+      code: row.playbook.code,
+      name: row.playbook.name,
+      description: row.playbook.description,
+      activeVersion: row.activeVersion?.version ?? 1,
+      activeVersionId: row.activeVersion?.id ?? "",
+      updatedAt: row.playbook.updatedAt.toISOString(),
+    });
 
     // For app credentials with explicit whitelist, filter published items against grants.
     if (query.allowedPlaybookIds) {
@@ -1958,17 +1978,7 @@ export class PlaybookService {
             row.activeVersion !== null &&
             query.allowedPlaybookIds?.has(row.playbook.id),
         )
-        .map(
-          (row): ExternalPlaybookSummary => ({
-            id: row.playbook.id,
-            code: row.playbook.code,
-            name: row.playbook.name,
-            description: row.playbook.description,
-            activeVersion: row.activeVersion?.version ?? 1,
-            activeVersionId: row.activeVersion?.id ?? "",
-            updatedAt: row.playbook.updatedAt.toISOString(),
-          }),
-        );
+        .map(toSummary);
       const start = (page - 1) * pageSize;
       return {
         items: matched.slice(start, start + pageSize),
@@ -1987,17 +1997,7 @@ export class PlaybookService {
     });
     const items = result.items
       .filter((row) => row.activeVersion !== null)
-      .map(
-        (row): ExternalPlaybookSummary => ({
-          id: row.playbook.id,
-          code: row.playbook.code,
-          name: row.playbook.name,
-          description: row.playbook.description,
-          activeVersion: row.activeVersion?.version ?? 1,
-          activeVersionId: row.activeVersion?.id ?? "",
-          updatedAt: row.playbook.updatedAt.toISOString(),
-        }),
-      );
+      .map(toSummary);
     return { items, total: result.total, page, pageSize };
   }
 
@@ -2006,10 +2006,7 @@ export class PlaybookService {
     code: string,
     options?: { readonly allowedPlaybookIds?: ReadonlySet<string> },
   ): Promise<ExternalPlaybookDetail> {
-    const pb = await this.#repo.findByCode(tenantId, code);
-    if (!pb) {
-      throw new AppError(404, "PLAYBOOK_NOT_FOUND", "剧本不存在");
-    }
+    const pb = await this.#requirePlaybookByCode(tenantId, code);
     if (options?.allowedPlaybookIds && !options.allowedPlaybookIds.has(pb.id)) {
       throw new AppError(
         403,
@@ -2062,10 +2059,7 @@ export class PlaybookService {
       allowedPlaybookIds?: ReadonlySet<string>;
     },
   ): Promise<PlaybookInvocationAccepted> {
-    const pb = await this.#repo.findByCode(tenantId, code);
-    if (!pb) {
-      throw new AppError(404, "PLAYBOOK_NOT_FOUND", "剧本不存在");
-    }
+    const pb = await this.#requirePlaybookByCode(tenantId, code);
     if (payload.allowedPlaybookIds && !payload.allowedPlaybookIds.has(pb.id)) {
       throw new AppError(
         403,
@@ -2231,10 +2225,7 @@ export class PlaybookService {
     tenantId: string,
     code: string,
   ): Promise<ExternalPlaybookDraft> {
-    const pb = await this.#repo.findByCode(tenantId, code);
-    if (!pb) {
-      throw new AppError(404, "PLAYBOOK_NOT_FOUND", "剧本不存在");
-    }
+    const pb = await this.#requirePlaybookByCode(tenantId, code);
     const active = await this.#repo.findActiveVersion(tenantId, pb.id);
     const editable = resolveEditableDraft(pb, active);
     return {
@@ -2264,10 +2255,7 @@ export class PlaybookService {
       readonly roleIds: readonly string[];
     },
   ): Promise<ExternalPlaybookDraft> {
-    const pb = await this.#repo.findByCode(tenantId, code);
-    if (!pb) {
-      throw new AppError(404, "PLAYBOOK_NOT_FOUND", "剧本不存在");
-    }
+    const pb = await this.#requirePlaybookByCode(tenantId, code);
     await this.updateDraft(
       tenantId,
       pb.id,
@@ -2291,10 +2279,7 @@ export class PlaybookService {
     code: string,
     override?: ExternalVerifyPlaybookRequest,
   ): Promise<PlaybookVerifyResult> {
-    const pb = await this.#repo.findByCode(tenantId, code);
-    if (!pb) {
-      throw new AppError(404, "PLAYBOOK_NOT_FOUND", "剧本不存在");
-    }
+    const pb = await this.#requirePlaybookByCode(tenantId, code);
     return this.verifyDraft(tenantId, pb.id, override);
   }
 
@@ -2308,10 +2293,7 @@ export class PlaybookService {
       readonly roleIds: readonly string[];
     },
   ): Promise<ExternalPlaybookDetail> {
-    const pb = await this.#repo.findByCode(tenantId, code);
-    if (!pb) {
-      throw new AppError(404, "PLAYBOOK_NOT_FOUND", "剧本不存在");
-    }
+    const pb = await this.#requirePlaybookByCode(tenantId, code);
     await this.publishPlaybook(
       tenantId,
       pb.id,

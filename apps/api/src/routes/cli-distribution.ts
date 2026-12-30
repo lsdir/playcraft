@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import type { FastifyInstance, FastifyRequest } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { AppError } from "../errors.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -392,6 +392,27 @@ echo "Next step: run 'playcraft login' to authorize this device in your browser.
 `;
 }
 
+async function serveStaticDistributionFile(
+  filePath: string,
+  contentType: string,
+  notFoundCode: string,
+  notFoundMessage: string,
+  reply: FastifyReply,
+): Promise<string> {
+  try {
+    const content = await readFile(filePath, "utf8");
+    reply
+      .header("Content-Type", contentType)
+      .header("Cache-Control", "no-cache");
+    return content;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === "ENOENT") {
+      throw new AppError(503, notFoundCode, notFoundMessage);
+    }
+    throw error;
+  }
+}
+
 export function registerCliDistributionRoutes(
   app: FastifyInstance,
   options: CliDistributionRoutesOptions = {},
@@ -415,41 +436,23 @@ export function registerCliDistributionRoutes(
     },
   );
 
-  app.get("/api/cli/playcraft.mjs", async (_request, reply) => {
-    try {
-      const content = await readFile(cliBundlePath, "utf8");
-      reply
-        .header("Content-Type", "text/javascript; charset=utf-8")
-        .header("Cache-Control", "no-cache");
-      return content;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException)?.code === "ENOENT") {
-        throw new AppError(
-          503,
-          "CLI_BUNDLE_UNAVAILABLE",
-          "CLI 产物尚未构建，请先在服务端执行 pnpm --filter @pc/cli build",
-        );
-      }
-      throw error;
-    }
-  });
+  app.get("/api/cli/playcraft.mjs", (_request, reply) =>
+    serveStaticDistributionFile(
+      cliBundlePath,
+      "text/javascript; charset=utf-8",
+      "CLI_BUNDLE_UNAVAILABLE",
+      "CLI 产物尚未构建，请先在服务端执行 pnpm --filter @pc/cli build",
+      reply,
+    ),
+  );
 
-  app.get("/api/cli/SKILL.md", async (_request, reply) => {
-    try {
-      const content = await readFile(skillPath, "utf8");
-      reply
-        .header("Content-Type", "text/markdown; charset=utf-8")
-        .header("Cache-Control", "no-cache");
-      return content;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException)?.code === "ENOENT") {
-        throw new AppError(
-          503,
-          "CLI_SKILL_UNAVAILABLE",
-          "Agent Skill 文档未找到",
-        );
-      }
-      throw error;
-    }
-  });
+  app.get("/api/cli/SKILL.md", (_request, reply) =>
+    serveStaticDistributionFile(
+      skillPath,
+      "text/markdown; charset=utf-8",
+      "CLI_SKILL_UNAVAILABLE",
+      "Agent Skill 文档未找到",
+      reply,
+    ),
+  );
 }

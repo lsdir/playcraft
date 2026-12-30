@@ -204,16 +204,20 @@ function parseScopeFlag(raw: string | undefined): PermissionCode[] {
   return result.length > 0 ? result : [...OAUTH_DEFAULT_CLI_PERMISSIONS];
 }
 
-async function createClient(options: {
-  urlFlag?: string;
-  env: NodeJS.ProcessEnv;
-  configDir: string;
-  fetchImpl?: typeof globalThis.fetch;
-}): Promise<{ client: PlaycraftClient; baseUrl: string }> {
+interface CliContext {
+  readonly io: CliIo;
+  readonly env: NodeJS.ProcessEnv;
+  readonly configDir: string;
+}
+
+async function createClient(
+  ctx: CliContext,
+  urlFlag?: string,
+): Promise<{ client: PlaycraftClient; baseUrl: string }> {
   const auth = await resolveCliAuth({
-    urlFlag: options.urlFlag,
-    env: options.env,
-    configDir: options.configDir,
+    urlFlag,
+    env: ctx.env,
+    configDir: ctx.configDir,
   });
 
   if (auth.kind === "api_key") {
@@ -222,7 +226,7 @@ async function createClient(options: {
       client: new PlaycraftClient({
         baseUrl: auth.baseUrl,
         apiKey: auth.apiKey,
-        fetch: options.fetchImpl,
+        fetch: ctx.io.fetch,
       }),
     };
   }
@@ -234,14 +238,14 @@ async function createClient(options: {
       accessToken: auth.profile.accessToken,
       refreshToken: auth.profile.refreshToken,
       clientId: auth.profile.clientId,
-      fetch: options.fetchImpl,
+      fetch: ctx.io.fetch,
       onTokenRefresh: async (tokens) => {
         const updated = buildStoredProfile(
           auth.baseUrl,
           auth.profile.clientId,
           tokens,
         );
-        await upsertCredentialProfile(options.configDir, updated);
+        await upsertCredentialProfile(ctx.configDir, updated);
       },
     }),
   };
@@ -255,52 +259,49 @@ function writeLines(io: CliIo, lines: Array<string | null | undefined>): void {
   io.stdout(`${lines.filter(Boolean).join("\n")}\n`);
 }
 
+function writeError(
+  io: CliIo,
+  jsonMode: boolean,
+  payload: Record<string, unknown>,
+  text: string,
+): void {
+  io.stderr(jsonMode ? `${JSON.stringify({ error: payload })}\n` : `${text}\n`);
+}
+
 function formatError(io: CliIo, error: unknown, jsonMode: boolean): void {
   if (error instanceof PlaycraftApiError) {
-    if (jsonMode) {
-      io.stderr(
-        `${JSON.stringify({
-          error: {
-            code: error.code,
-            message: error.message,
-            status: error.status,
-            traceId: error.traceId,
-          },
-        })}\n`,
-      );
-      return;
-    }
     const tracePart = error.traceId ? ` (traceId: ${error.traceId})` : "";
-    io.stderr(
-      `Error [${error.status} ${error.code}]: ${error.message}${tracePart}\n`,
+    writeError(
+      io,
+      jsonMode,
+      {
+        code: error.code,
+        message: error.message,
+        status: error.status,
+        traceId: error.traceId,
+      },
+      `Error [${error.status} ${error.code}]: ${error.message}${tracePart}`,
     );
     return;
   }
 
   if (error instanceof PlaycraftTimeoutError) {
-    if (jsonMode) {
-      io.stderr(
-        `${JSON.stringify({
-          error: {
-            code: "WAIT_TIMEOUT",
-            message: error.message,
-            executionId: error.executionId,
-            timeoutMs: error.timeoutMs,
-          },
-        })}\n`,
-      );
-      return;
-    }
-    io.stderr(`Error [WAIT_TIMEOUT]: ${error.message}\n`);
+    writeError(
+      io,
+      jsonMode,
+      {
+        code: "WAIT_TIMEOUT",
+        message: error.message,
+        executionId: error.executionId,
+        timeoutMs: error.timeoutMs,
+      },
+      `Error [WAIT_TIMEOUT]: ${error.message}`,
+    );
     return;
   }
 
   const message = error instanceof Error ? error.message : String(error);
-  if (jsonMode) {
-    io.stderr(`${JSON.stringify({ error: { code: "CLI_ERROR", message } })}\n`);
-    return;
-  }
-  io.stderr(`Error: ${message}\n`);
+  writeError(io, jsonMode, { code: "CLI_ERROR", message }, `Error: ${message}`);
 }
 
 export async function runCli(
@@ -310,6 +311,7 @@ export async function runCli(
   const io: CliIo = { ...DEFAULT_IO, ...partialIo };
   const env = io.env ?? process.env;
   const configDir = resolveConfigDir(env, io.configDir);
+  const ctx: CliContext = { io, env, configDir };
   const jsonRequested = argv.includes("--json");
 
   if (
@@ -340,19 +342,19 @@ export async function runCli(
   try {
     switch (command) {
       case "login":
-        return await handleLogin(rest, io, env, configDir);
+        return await handleLogin(rest, ctx);
       case "logout":
-        return await handleLogout(rest, io, env, configDir);
+        return await handleLogout(rest, ctx);
       case "whoami":
-        return await handleWhoami(rest, io, env, configDir);
+        return await handleWhoami(rest, ctx);
       case "playbooks":
-        return await handlePlaybooks(rest, io, env, configDir);
+        return await handlePlaybooks(rest, ctx);
       case "run":
-        return await handleRun(rest, io, env, configDir);
+        return await handleRun(rest, ctx);
       case "executions":
-        return await handleExecutions(rest, io, env, configDir);
+        return await handleExecutions(rest, ctx);
       case "config":
-        return await handleConfig(rest, io, configDir);
+        return await handleConfig(rest, ctx);
       default:
         throw new Error(
           `未知命令：${command}。运行 \`playcraft --help\` 查看帮助。`,
@@ -364,12 +366,8 @@ export async function runCli(
   }
 }
 
-async function handleLogin(
-  args: string[],
-  io: CliIo,
-  env: NodeJS.ProcessEnv,
-  configDir: string,
-): Promise<number> {
+async function handleLogin(args: string[], ctx: CliContext): Promise<number> {
+  const { io, env, configDir } = ctx;
   const parsed = parseArgs({
     args,
     options: {
@@ -429,12 +427,8 @@ async function handleLogin(
   return 0;
 }
 
-async function handleLogout(
-  args: string[],
-  io: CliIo,
-  env: NodeJS.ProcessEnv,
-  configDir: string,
-): Promise<number> {
+async function handleLogout(args: string[], ctx: CliContext): Promise<number> {
+  const { io, env, configDir } = ctx;
   const parsed = parseArgs({
     args,
     options: {
@@ -475,12 +469,8 @@ async function handleLogout(
   return 0;
 }
 
-async function handleWhoami(
-  args: string[],
-  io: CliIo,
-  env: NodeJS.ProcessEnv,
-  configDir: string,
-): Promise<number> {
+async function handleWhoami(args: string[], ctx: CliContext): Promise<number> {
+  const { io } = ctx;
   const parsed = parseArgs({
     args,
     options: {
@@ -490,12 +480,7 @@ async function handleWhoami(
     allowPositionals: false,
   });
 
-  const { client, baseUrl } = await createClient({
-    urlFlag: parsed.values.url,
-    env,
-    configDir,
-    fetchImpl: io.fetch,
-  });
+  const { client, baseUrl } = await createClient(ctx, parsed.values.url);
   const info = await client.whoami();
   if (parsed.values.json) {
     writeJson(io, info);
@@ -513,10 +498,9 @@ async function handleWhoami(
 
 async function handlePlaybooks(
   args: string[],
-  io: CliIo,
-  env: NodeJS.ProcessEnv,
-  configDir: string,
+  ctx: CliContext,
 ): Promise<number> {
+  const { io } = ctx;
   const [sub, ...rest] = args;
   if (sub === "list") {
     const parsed = parseArgs({
@@ -530,12 +514,7 @@ async function handlePlaybooks(
       },
       allowPositionals: false,
     });
-    const { client } = await createClient({
-      urlFlag: parsed.values.url,
-      env,
-      configDir,
-      fetchImpl: io.fetch,
-    });
+    const { client } = await createClient(ctx, parsed.values.url);
     const result = await client.listPlaybooks({
       keyword: parsed.values.keyword,
       page: parseIntegerFlag(parsed.values.page, "page"),
@@ -568,12 +547,7 @@ async function handlePlaybooks(
     if (!code) {
       throw new Error("用法：playcraft playbooks get <code> [--json]");
     }
-    const { client } = await createClient({
-      urlFlag: parsed.values.url,
-      env,
-      configDir,
-      fetchImpl: io.fetch,
-    });
+    const { client } = await createClient(ctx, parsed.values.url);
     const detail = await client.getPlaybook(code);
     if (parsed.values.json) {
       writeJson(io, detail);
@@ -605,12 +579,7 @@ async function handlePlaybooks(
         "用法：playcraft playbooks pull <code> [--dir <path>] [--json]",
       );
     }
-    const { client } = await createClient({
-      urlFlag: parsed.values.url,
-      env,
-      configDir,
-      fetchImpl: io.fetch,
-    });
+    const { client } = await createClient(ctx, parsed.values.url);
     const draft = await client.getPlaybookDraft(code);
     const written = await writePlaybookWorkspace(
       parsed.values.dir ?? code,
@@ -650,12 +619,7 @@ async function handlePlaybooks(
     const workspace = await readPlaybookWorkspace(targetDir);
     const code = positionalCode || workspace.code;
 
-    const { client } = await createClient({
-      urlFlag: parsed.values.url,
-      env,
-      configDir,
-      fetchImpl: io.fetch,
-    });
+    const { client } = await createClient(ctx, parsed.values.url);
     const updated = await client.updatePlaybookDraft(code, workspace.payload);
     if (parsed.values.json) {
       writeJson(io, updated);
@@ -700,12 +664,7 @@ async function handlePlaybooks(
       );
     }
 
-    const { client } = await createClient({
-      urlFlag: parsed.values.url,
-      env,
-      configDir,
-      fetchImpl: io.fetch,
-    });
+    const { client } = await createClient(ctx, parsed.values.url);
     const result = await client.verifyPlaybook(code, overridePayload);
     if (parsed.values.json) {
       writeJson(io, result);
@@ -740,12 +699,7 @@ async function handlePlaybooks(
     const positionalCode = parsed.positionals[0]?.trim();
     let code = positionalCode ?? "";
 
-    const { client } = await createClient({
-      urlFlag: parsed.values.url,
-      env,
-      configDir,
-      fetchImpl: io.fetch,
-    });
+    const { client } = await createClient(ctx, parsed.values.url);
 
     if (parsed.values.dir) {
       const workspace = await readPlaybookWorkspace(parsed.values.dir);
@@ -779,12 +733,8 @@ async function handlePlaybooks(
   );
 }
 
-async function handleRun(
-  args: string[],
-  io: CliIo,
-  env: NodeJS.ProcessEnv,
-  configDir: string,
-): Promise<number> {
+async function handleRun(args: string[], ctx: CliContext): Promise<number> {
+  const { io } = ctx;
   const parsed = parseArgs({
     args,
     options: {
@@ -834,12 +784,7 @@ async function handleRun(
     "poll-interval",
   );
 
-  const { client } = await createClient({
-    urlFlag: parsed.values.url,
-    env,
-    configDir,
-    fetchImpl: io.fetch,
-  });
+  const { client } = await createClient(ctx, parsed.values.url);
 
   const accepted = await client.submitExecution(code, {
     input: inputPayload,
@@ -886,10 +831,9 @@ async function handleRun(
 
 async function handleExecutions(
   args: string[],
-  io: CliIo,
-  env: NodeJS.ProcessEnv,
-  configDir: string,
+  ctx: CliContext,
 ): Promise<number> {
+  const { io } = ctx;
   const [sub, ...rest] = args;
 
   if (sub === "list") {
@@ -920,12 +864,7 @@ async function handleExecutions(
       );
     }
 
-    const { client } = await createClient({
-      urlFlag: parsed.values.url,
-      env,
-      configDir,
-      fetchImpl: io.fetch,
-    });
+    const { client } = await createClient(ctx, parsed.values.url);
     const result = await client.listExecutions({
       playbookCode: parsed.values.playbook,
       status: rawStatus as PlaybookExecutionStatus | undefined,
@@ -962,12 +901,7 @@ async function handleExecutions(
     if (!id) {
       throw new Error("用法：playcraft executions logs <id> [--json]");
     }
-    const { client } = await createClient({
-      urlFlag: parsed.values.url,
-      env,
-      configDir,
-      fetchImpl: io.fetch,
-    });
+    const { client } = await createClient(ctx, parsed.values.url);
     const detail = await client.getExecution(id);
     if (parsed.values.json) {
       writeJson(io, {
@@ -1018,12 +952,7 @@ async function handleExecutions(
     throw new Error(`用法：playcraft executions ${sub} <id> [--json]`);
   }
 
-  const { client } = await createClient({
-    urlFlag: parsed.values.url,
-    env,
-    configDir,
-    fetchImpl: io.fetch,
-  });
+  const { client } = await createClient(ctx, parsed.values.url);
 
   const detail =
     sub === "get"
@@ -1045,11 +974,8 @@ async function handleExecutions(
   return 0;
 }
 
-async function handleConfig(
-  args: string[],
-  io: CliIo,
-  configDir: string,
-): Promise<number> {
+async function handleConfig(args: string[], ctx: CliContext): Promise<number> {
+  const { io, configDir } = ctx;
   const [sub, ...rest] = args;
   if (sub === "set-url") {
     const parsed = parseArgs({
