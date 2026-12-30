@@ -60,6 +60,10 @@ import {
   ReadonlySchemaSection,
   SchemaIcon,
 } from "./playbook-detail/ReadonlySchemaSection.tsx";
+import {
+  DEFAULT_OUTLINE_WIDTH,
+  PANEL_TRANSITION,
+} from "./playbook-editor/editorHelpers.tsx";
 
 const { Paragraph, Text, Title } = Typography;
 
@@ -158,6 +162,15 @@ export function PlaybookDetailPage() {
     line: number;
     seq: number;
   } | null>(null);
+
+  // Reset outline highlight and pending scroll target when switching playbook, version, or tab
+  useEffect(() => {
+    void pb?.id;
+    void selectedVersionKey;
+    void activeTab;
+    setActiveHeadingId(null);
+    setScrollToLine(null);
+  }, [pb?.id, selectedVersionKey, activeTab]);
 
   useEffect(() => {
     if (!pb) return;
@@ -631,21 +644,31 @@ export function PlaybookDetailPage() {
               style={{
                 display: "flex",
                 alignItems: "flex-start",
-                gap: 16,
                 minWidth: 0,
               }}
             >
-              {sopHeadings.length > 0 && outlineOpen && (
+              {sopHeadings.length > 0 && (
                 <div
+                  aria-hidden={!outlineOpen}
                   style={{
                     position: "sticky",
                     top: 72,
                     height: "calc(100vh - 96px)",
+                    width: outlineOpen ? DEFAULT_OUTLINE_WIDTH : 0,
+                    marginRight: outlineOpen ? 16 : 0,
                     flexShrink: 0,
+                    overflow: "hidden",
+                    opacity: outlineOpen ? 1 : 0,
+                    transform: outlineOpen
+                      ? "translateX(0)"
+                      : "translateX(-12px)",
+                    pointerEvents: outlineOpen ? "auto" : "none",
+                    transition: PANEL_TRANSITION,
                   }}
                 >
                   <SopOutlinePane
                     headings={sopHeadings}
+                    width={DEFAULT_OUTLINE_WIDTH}
                     activeHeadingId={
                       activeHeadingId ?? sopHeadings[0]?.id ?? null
                     }

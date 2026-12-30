@@ -188,7 +188,7 @@ export function App() {
         />
 
         {/* Legacy route redirects (preserve query string) */}
-        <Route path="ai" element={<LegacyRedirect to="/workspace" />} />
+        <Route path="ai" element={<LegacyRedirect to="/" />} />
         <Route
           path="ai/playbooks"
           element={<LegacyRedirect to="/workspace/playbooks" />}
@@ -233,7 +233,7 @@ export function App() {
           path="ai/models"
           element={<LegacyRedirect to="/integrations/models" />}
         />
-        <Route path="admin" element={<LegacyRedirect to="/access" />} />
+        <Route path="admin" element={<LegacyRedirect to="/" />} />
         <Route
           path="admin/tenants"
           element={<LegacyRedirect to="/access/tenants" />}

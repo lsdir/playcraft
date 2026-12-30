@@ -8,6 +8,7 @@ import {
 import Editor from "@monaco-editor/react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import {
+  Alert,
   App as AntdApp,
   Button,
   Drawer,
@@ -18,14 +19,19 @@ import {
   Typography,
   theme,
 } from "antd";
-import { type ComponentProps, useEffect, useMemo, useState } from "react";
+import {
+  type ComponentProps,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { resolveApiErrorMessage } from "../api/errorMessage.ts";
 import {
   type PlaybookInvokePreviewResult,
   fetchPlaybookDetail,
   invokePlaybookRemote,
 } from "../api/playbooks.ts";
-import { PlaygroundInputForm } from "../pages/playbook-detail/PlaygroundInputForm.tsx";
 import { useI18n } from "../preferences/I18nContext.tsx";
 import { useThemeMode } from "../preferences/ThemeContext.tsx";
 import { buildSampleFromJsonSchema } from "../utils/jsonSchemaTree.ts";
@@ -35,6 +41,7 @@ import {
   getPlaycraftMonacoTheme,
   registerPlaycraftMonacoThemes,
 } from "../utils/monacoTheme.ts";
+import { PlaygroundInputForm } from "./PlaygroundInputForm.tsx";
 import { SchemaViewIcon } from "./SchemaPanelCard.tsx";
 
 const { Text } = Typography;
@@ -109,6 +116,13 @@ export function PlaybookRunDrawer({
   );
   const [outputTab, setOutputTab] = useState<"output" | "logs">("output");
   const [outputOpen, setOutputOpen] = useState(false);
+  // Track open/target session so in-flight invocations from a previous playbook
+  // or closed drawer never overwrite state or keep the Run button spinning.
+  const sessionRef = useRef(0);
+  const [inFlight, setInFlight] = useState<{
+    sessionId: number;
+    playbookId: string;
+  } | null>(null);
 
   const needsDetailFetch = open && Boolean(playbookId) && !inputSchema;
   const detailQuery = useQuery({
@@ -135,35 +149,56 @@ export function PlaybookRunDrawer({
   }, [initialInput, detailQuery.data, resolvedSchema]);
 
   useEffect(() => {
-    if (!open || !playbookId) return;
-    if (needsDetailFetch && detailQuery.isLoading) return;
-    setInputText(JSON.stringify(resolvedDefaultInput, null, 2));
+    void open;
+    void playbookId;
+    void initialInput;
+    sessionRef.current += 1;
+    setInFlight(null);
     setResult(null);
     setOutputOpen(false);
     setOutputTab("output");
+  }, [open, playbookId, initialInput]);
+
+  useEffect(() => {
+    if (!open || !playbookId) return;
+    if (needsDetailFetch && (detailQuery.isLoading || detailQuery.isError)) {
+      return;
+    }
+    setInputText(JSON.stringify(resolvedDefaultInput, null, 2));
   }, [
     open,
     playbookId,
     needsDetailFetch,
     detailQuery.isLoading,
+    detailQuery.isError,
     resolvedDefaultInput,
   ]);
 
   const invokeMutation = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (sessionId: number) => {
       if (!playbookId) throw new Error("Missing playbook");
       const parsed = parseJsonObject(inputText);
       if (!parsed) {
         throw new Error("__INVALID_JSON__");
       }
-      return invokePlaybookRemote(playbookId, parsed);
+      const res = await invokePlaybookRemote(playbookId, parsed);
+      return { res, sessionId };
     },
-    onSuccess(res) {
+    onMutate(sessionId) {
+      if (playbookId) {
+        setInFlight({ sessionId, playbookId });
+      }
+    },
+    onSuccess({ res, sessionId }) {
+      if (sessionId !== sessionRef.current) return;
+      setInFlight(null);
       setResult(res);
       setOutputTab(res.ok ? "output" : "logs");
       setOutputOpen(true);
     },
-    onError(error) {
+    onError(error, sessionId) {
+      if (sessionId !== sessionRef.current) return;
+      setInFlight(null);
       if (error instanceof Error && error.message === "__INVALID_JSON__") {
         message.error(t("playbooks.detail.playgroundInvalidJson"));
         return;
@@ -173,6 +208,14 @@ export function PlaybookRunDrawer({
       );
     },
   });
+
+  const isRunning = Boolean(
+    open &&
+      inFlight &&
+      inFlight.playbookId === playbookId &&
+      inFlight.sessionId === sessionRef.current &&
+      invokeMutation.isPending,
+  );
 
   const parsedFormValue = useMemo(
     () => parseJsonObject(inputText) ?? {},
@@ -218,6 +261,23 @@ export function PlaybookRunDrawer({
           }}
         >
           <Spin />
+        </div>
+      ) : needsDetailFetch && detailQuery.isError ? (
+        <div style={{ padding: 20 }}>
+          <Alert
+            type="error"
+            showIcon
+            message={resolveApiErrorMessage(
+              detailQuery.error,
+              t,
+              "playbooks.msg.loadFailed",
+            )}
+            action={
+              <Button size="small" onClick={() => void detailQuery.refetch()}>
+                {t("agentBuild.action.retry")}
+              </Button>
+            }
+          />
         </div>
       ) : (
         <>
@@ -266,8 +326,8 @@ export function PlaybookRunDrawer({
                   size="small"
                   type="primary"
                   icon={<PlayCircleOutlined />}
-                  loading={invokeMutation.isPending}
-                  onClick={() => invokeMutation.mutate()}
+                  loading={isRunning}
+                  onClick={() => invokeMutation.mutate(sessionRef.current)}
                 >
                   {t("playbooks.detail.playgroundRun")}
                 </Button>
