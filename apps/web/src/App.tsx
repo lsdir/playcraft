@@ -46,6 +46,11 @@ const MembersPage = lazy(() =>
 const ModelsPage = lazy(() =>
   import("./pages/ModelsPage.tsx").then((m) => ({ default: m.ModelsPage })),
 );
+const OAuthAuthorizePage = lazy(() =>
+  import("./pages/OAuthAuthorizePage.tsx").then((m) => ({
+    default: m.OAuthAuthorizePage,
+  })),
+);
 const OperationLogsPage = lazy(() =>
   import("./pages/OperationLogsPage.tsx").then((m) => ({
     default: m.OperationLogsPage,
@@ -121,6 +126,14 @@ export function App() {
           element={
             <RequireAuth allowResetPassword>
               <ChangePasswordPage />
+            </RequireAuth>
+          }
+        />
+        <Route
+          path="/oauth/authorize"
+          element={
+            <RequireAuth>
+              <OAuthAuthorizePage />
             </RequireAuth>
           }
         />
