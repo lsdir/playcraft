@@ -166,11 +166,18 @@ export class ExternalAuthGateway {
     principal: ExternalPrincipal,
     permission: PermissionCode,
   ): void {
+    this.requireAnyPermission(principal, [permission]);
+  }
+
+  requireAnyPermission(
+    principal: ExternalPrincipal,
+    permissions: readonly PermissionCode[],
+  ): void {
     if (principal.kind === "app_credential") {
       // App credentials are authorized via explicit playbook whitelist grants.
       return;
     }
-    if (!principal.permissions.includes(permission)) {
+    if (!permissions.some((p) => principal.permissions.includes(p))) {
       throw new AppError(403, "FORBIDDEN", "当前令牌缺少执行该操作的权限");
     }
   }

@@ -100,7 +100,7 @@ describe("PlaycraftClient", () => {
         const auth = (init?.headers as Record<string, string>)?.authorization;
         if (auth === "Bearer pc_oat_expired") {
           return jsonResponse(
-            { code: "UNAUTHENTICATED", message: "访问令牌已过期" },
+            { error: { code: "UNAUTHENTICATED", message: "访问令牌已过期" } },
             401,
           );
         }
@@ -164,7 +164,7 @@ describe("PlaycraftClient", () => {
         const url = String(input);
         if (url.endsWith("/api/v1/playbooks/missing")) {
           return jsonResponse(
-            { code: "PLAYBOOK_NOT_FOUND", message: "剧本不存在" },
+            { error: { code: "PLAYBOOK_NOT_FOUND", message: "剧本不存在" } },
             404,
             { "x-trace-id": "trace-404" },
           );

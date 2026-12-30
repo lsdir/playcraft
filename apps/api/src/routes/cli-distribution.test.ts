@@ -79,12 +79,36 @@ describe("self-hosted CLI & Skill distribution routes", () => {
     });
     expect(syntax.code).toBe(0);
 
-    // Reject shell injection in ?url= query parameter
-    const badUrlRes = await app.inject({
+    // Query ?url= must be ignored (cannot hijack BASE_URL to an attacker origin)
+    const ignoredQueryRes = await app.inject({
       method: "GET",
-      url: "/api/cli/install.sh?url=https://evil.com';id;'",
+      url: "/api/cli/install.sh?url=https://evil.example.com",
+      headers: { host: "playcraft.internal:3000" },
     });
-    expect(badUrlRes.statusCode).toBe(400);
+    expect(ignoredQueryRes.statusCode).toBe(200);
+    expect(ignoredQueryRes.body).toContain(
+      "BASE_URL='http://playcraft.internal:3000'",
+    );
+    expect(ignoredQueryRes.body).not.toContain("evil.example.com");
+
+    // In production without trustProxy, spoofed X-Forwarded-Host must be ignored
+    const prodApp = buildApp({
+      logger: false,
+      isProduction: true,
+      trustProxy: false,
+    });
+    const prodRes = await prodApp.inject({
+      method: "GET",
+      url: "/api/cli/install.sh",
+      headers: {
+        host: "playcraft.corp.com",
+        "x-forwarded-host": "evil.example.com",
+        "x-forwarded-proto": "https",
+      },
+    });
+    expect(prodRes.statusCode).toBe(200);
+    expect(prodRes.body).toContain("BASE_URL='http://playcraft.corp.com'");
+    expect(prodRes.body).not.toContain("evil.example.com");
 
     const skillRes = await app.inject({
       method: "GET",
@@ -108,7 +132,8 @@ describe("self-hosted CLI & Skill distribution routes", () => {
     try {
       const scriptRes = await app.inject({
         method: "GET",
-        url: `/api/cli/install.sh?url=${encodeURIComponent(baseUrl)}`,
+        url: "/api/cli/install.sh",
+        headers: { host: `127.0.0.1:${address.port}` },
       });
       expect(scriptRes.statusCode).toBe(200);
 

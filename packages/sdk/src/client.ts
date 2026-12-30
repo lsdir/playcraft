@@ -121,7 +121,11 @@ function buildApiError(
 ): PlaycraftApiError {
   const traceId = response.headers.get("x-trace-id") ?? undefined;
   if (payload && typeof payload === "object") {
-    const obj = payload as Record<string, unknown>;
+    const root = payload as Record<string, unknown>;
+    const obj =
+      root.error && typeof root.error === "object"
+        ? (root.error as Record<string, unknown>)
+        : root;
     const code =
       typeof obj.code === "string" && obj.code
         ? obj.code

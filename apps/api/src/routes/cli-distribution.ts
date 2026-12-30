@@ -21,6 +21,7 @@ export interface CliDistributionRoutesOptions {
   readonly cliBundlePath?: string;
   readonly skillPath?: string;
   readonly isProduction?: boolean;
+  readonly trustProxy?: boolean;
 }
 
 function parseSafeOrigin(raw: string): string | null {
@@ -44,28 +45,21 @@ function firstHeaderValue(value: string | string[] | undefined): string {
 
 function resolvePublicOrigin(
   request: FastifyRequest,
-  queryUrl: string | undefined,
-  isProduction: boolean,
+  options: { readonly isProduction: boolean; readonly trustProxy: boolean },
 ): string {
-  if (queryUrl) {
-    const parsed = parseSafeOrigin(queryUrl);
-    if (!parsed) {
-      throw new AppError(400, "INVALID_URL", "无效的服务端地址参数");
-    }
-    return parsed;
-  }
-
-  const forwardedHost = firstHeaderValue(request.headers["x-forwarded-host"]);
-  const forwardedProto = firstHeaderValue(request.headers["x-forwarded-proto"]);
-  if (forwardedHost) {
-    const proto =
-      forwardedProto === "https" || forwardedProto === "http"
-        ? forwardedProto
-        : request.protocol;
-    const candidate = parseSafeOrigin(`${proto}://${forwardedHost}`);
-    if (candidate) {
-      // Always honor forwarded origin in local dev (e.g. Vite proxy); in production rely on trusted proxy.
-      if (!isProduction || request.protocol === proto) {
+  const canTrustForwarded = !options.isProduction || options.trustProxy;
+  if (canTrustForwarded) {
+    const forwardedHost = firstHeaderValue(request.headers["x-forwarded-host"]);
+    const forwardedProto = firstHeaderValue(
+      request.headers["x-forwarded-proto"],
+    );
+    if (forwardedHost) {
+      const proto =
+        forwardedProto === "https" || forwardedProto === "http"
+          ? forwardedProto
+          : request.protocol;
+      const candidate = parseSafeOrigin(`${proto}://${forwardedHost}`);
+      if (candidate) {
         return candidate;
       }
     }
@@ -420,21 +414,15 @@ export function registerCliDistributionRoutes(
   const cliBundlePath = options.cliBundlePath ?? DEFAULT_CLI_BUNDLE_PATH;
   const skillPath = options.skillPath ?? DEFAULT_SKILL_PATH;
   const isProduction = options.isProduction ?? false;
+  const trustProxy = options.trustProxy ?? false;
 
-  app.get<{ Querystring: { url?: string } }>(
-    "/api/cli/install.sh",
-    async (request, reply) => {
-      const origin = resolvePublicOrigin(
-        request,
-        request.query.url,
-        isProduction,
-      );
-      reply
-        .header("Content-Type", "text/x-shellscript; charset=utf-8")
-        .header("Cache-Control", "no-cache");
-      return renderInstallScript(origin);
-    },
-  );
+  app.get("/api/cli/install.sh", async (request, reply) => {
+    const origin = resolvePublicOrigin(request, { isProduction, trustProxy });
+    reply
+      .header("Content-Type", "text/x-shellscript; charset=utf-8")
+      .header("Cache-Control", "no-cache");
+    return renderInstallScript(origin);
+  });
 
   app.get("/api/cli/playcraft.mjs", (_request, reply) =>
     serveStaticDistributionFile(

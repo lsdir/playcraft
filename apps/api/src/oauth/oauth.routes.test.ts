@@ -605,4 +605,77 @@ describe("OAuth 2.0 PKCE routes & unified external API", () => {
     });
     expect(deniedAfterDisable.statusCode).toBe(401);
   });
+
+  it("allows OAuth token with only playbook_execution:read to list and read executions", async () => {
+    const { app, adminCookie, tenantId, createPublishedPlaybook } =
+      await createOAuthTestEnv();
+    const pb = await createPublishedPlaybook("exec-only-pb", "执行查询剧本");
+
+    const submitRes = await app.inject({
+      method: "POST",
+      url: `/api/playbooks/${pb.id}/invoke`,
+      headers: { cookie: adminCookie },
+      payload: { input: { check: true } },
+    });
+    expect(submitRes.statusCode).toBe(202);
+    const { executionId } = submitRes.json() as { executionId: string };
+
+    const { verifier, challenge } = makePkcePair();
+    const redirectUri = "http://127.0.0.1:43212/callback";
+    const authRes = await app.inject({
+      method: "POST",
+      url: "/api/oauth/authorize",
+      headers: { cookie: adminCookie },
+      payload: {
+        clientId: OAUTH_CLI_CLIENT_ID,
+        redirectUri,
+        codeChallenge: challenge,
+        codeChallengeMethod: "S256",
+        tenantId,
+        permissions: ["playbook_execution:read"],
+      },
+    });
+    expect(authRes.statusCode).toBe(200);
+    const code =
+      new URL(
+        (authRes.json() as OAuthAuthorizeResponse).redirectUrl,
+      ).searchParams.get("code") ?? "";
+    const tokenRes = await app.inject({
+      method: "POST",
+      url: "/api/oauth/token",
+      payload: {
+        grant_type: "authorization_code",
+        client_id: OAUTH_CLI_CLIENT_ID,
+        code,
+        redirect_uri: redirectUri,
+        code_verifier: verifier,
+      },
+    });
+    expect(tokenRes.statusCode).toBe(200);
+    const tokens = tokenRes.json() as OAuthTokenResponse;
+
+    const listRes = await app.inject({
+      method: "GET",
+      url: "/api/v1/executions",
+      headers: { authorization: `Bearer ${tokens.accessToken}` },
+    });
+    expect(listRes.statusCode).toBe(200);
+    const listBody = listRes.json() as PaginatedResult<ExternalExecutionItem>;
+    expect(listBody.items.some((item) => item.id === executionId)).toBe(true);
+
+    const detailRes = await app.inject({
+      method: "GET",
+      url: `/api/v1/executions/${executionId}`,
+      headers: { authorization: `Bearer ${tokens.accessToken}` },
+    });
+    expect(detailRes.statusCode).toBe(200);
+    expect((detailRes.json() as ExternalExecutionDetail).id).toBe(executionId);
+
+    const playbooksDenied = await app.inject({
+      method: "GET",
+      url: "/api/v1/playbooks",
+      headers: { authorization: `Bearer ${tokens.accessToken}` },
+    });
+    expect(playbooksDenied.statusCode).toBe(403);
+  });
 });

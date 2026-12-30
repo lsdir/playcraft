@@ -117,10 +117,14 @@ async function exchangeCodeForTokens(params: {
     payload = text;
   }
   if (!response.ok) {
-    const obj =
+    const root =
       payload && typeof payload === "object"
         ? (payload as Record<string, unknown>)
         : {};
+    const obj =
+      root.error && typeof root.error === "object"
+        ? (root.error as Record<string, unknown>)
+        : root;
     throw new PlaycraftApiError({
       status: response.status,
       code: typeof obj.code === "string" ? obj.code : `HTTP_${response.status}`,

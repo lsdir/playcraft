@@ -315,7 +315,10 @@ export function registerExternalPlaybookRoutes(
     "/api/v1/executions",
     async (request, reply): Promise<PaginatedResult<ExternalExecutionItem>> => {
       return withExternalContext(request, reply, "", async ({ principal }) => {
-        gateway.requirePermission(principal, "playbook:read");
+        gateway.requireAnyPermission(principal, [
+          "playbook:read",
+          "playbook_execution:read",
+        ]);
         const status =
           request.query.status &&
           PLAYBOOK_EXECUTION_STATUSES.includes(
@@ -468,7 +471,10 @@ export function registerExternalPlaybookRoutes(
     "/api/v1/executions/:id",
     async (request, reply): Promise<ExternalExecutionDetail> => {
       return withExternalContext(request, reply, "", async ({ principal }) => {
-        gateway.requirePermission(principal, "playbook:read");
+        gateway.requireAnyPermission(principal, [
+          "playbook:read",
+          "playbook_execution:read",
+        ]);
         const detail = await playbookService.getExternalExecution(
           principal.tenantId,
           request.params.id,

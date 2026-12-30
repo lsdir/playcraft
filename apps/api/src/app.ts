@@ -200,6 +200,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
 
   registerCliDistributionRoutes(app, {
     isProduction: options.isProduction ?? false,
+    trustProxy: Boolean(options.trustProxy),
   });
 
   return app;

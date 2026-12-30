@@ -21,6 +21,7 @@ import {
   Empty,
   Form,
   Input,
+  Result,
   Space,
   Table,
   Tabs,
@@ -511,23 +512,39 @@ export function ProfilePage() {
           </Tooltip>
         </div>
       </div>
-      <Table<OAuthTokenSessionItem>
-        rowKey="id"
-        size="middle"
-        loading={oauthTokensQuery.isLoading}
-        dataSource={oauthTokensQuery.data ?? []}
-        columns={tokenColumns}
-        pagination={false}
-        scroll={{ x: 820 }}
-        locale={{
-          emptyText: (
-            <Empty
-              image={Empty.PRESENTED_IMAGE_SIMPLE}
-              description={t("profile.tokens.empty")}
-            />
-          ),
-        }}
-      />
+      {oauthTokensQuery.isError ? (
+        <Result
+          status="error"
+          title={resolveApiErrorMessage(
+            oauthTokensQuery.error,
+            t,
+            "err.REQUEST_FAILED",
+          )}
+          extra={
+            <Button onClick={() => void oauthTokensQuery.refetch()}>
+              {t("common.retry")}
+            </Button>
+          }
+        />
+      ) : (
+        <Table<OAuthTokenSessionItem>
+          rowKey="id"
+          size="middle"
+          loading={oauthTokensQuery.isLoading}
+          dataSource={oauthTokensQuery.data ?? []}
+          columns={tokenColumns}
+          pagination={false}
+          scroll={{ x: 820 }}
+          locale={{
+            emptyText: (
+              <Empty
+                image={Empty.PRESENTED_IMAGE_SIMPLE}
+                description={t("profile.tokens.empty")}
+              />
+            ),
+          }}
+        />
+      )}
     </div>
   );
 
