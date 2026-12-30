@@ -14,6 +14,9 @@ belongs in `apps/runtime/`, and contracts shared across apps belong in
 - `src/` — application entrypoint, Fastify instance assembly, runtime config, and shared HTTP error mapping
   - `src/routes/` — HTTP route handlers, request/response parsing, route-level auth guards, and declarative `config.audit` annotations; no raw SQL or storage internals
   - `src/auth/` — authentication, session management, RBAC service, Redis-backed login rate limiting, password hashing, avatar normalization, built-in admin bootstrap, and auth repositories
+  - `src/oauth/` — OAuth 2.0 Authorization Code + PKCE (`S256`) interactive authorization service, Redis single-use authorization code store, PostgreSQL `oauth_tokens` repository, and refresh-token rotation
+  - `src/app-credential/` — tenant-scoped machine API Keys (`pc_sk_`), explicit playbook whitelist grants, Redis per-credential RPS limiter, and external call audit logs
+  - `src/external/` — unified Bearer authentication and authorization gateway (`ExternalAuthGateway`) supporting both `pc_sk_` app credentials and `pc_oat_` OAuth user tokens across `/api/v1/*`
   - `src/operation-log/` — declarative `config.audit` Fastify hooks, payload redaction, and append-only operation log repositories
   - `src/model/` — tenant-scoped model provider & model management (AES-256-GCM API key encryption, OpenAI/Anthropic/Gemini protocol adapters, metadata sync, unified `ModelService`, and PostgreSQL / in-memory repositories)
   - `src/scheduler/` — distributed scheduled job infrastructure (BullMQ/Redis engine, PostgreSQL repositories, `SchedulerService`, Cron/interval/once validation, and built-in job definitions)

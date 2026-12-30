@@ -1,0 +1,36 @@
+export type {
+  ExternalAuthType,
+  ExternalExecutionDetail,
+  ExternalExecutionItem,
+  ExternalPlaybookDetail,
+  ExternalPlaybookDraft,
+  ExternalPlaybookSummary,
+  ExternalPublishPlaybookRequest,
+  ExternalSubmitExecutionRequest,
+  ExternalSubmitExecutionResponse,
+  ExternalUpdatePlaybookDraftRequest,
+  ExternalVerifyPlaybookRequest,
+  ExternalVerifyPlaybookResponse,
+  ExternalWhoamiResponse,
+  ListExternalExecutionsQuery,
+  OAuthTokenResponse,
+  PaginatedResult,
+  PermissionCode,
+  PlaybookExecutionStatus,
+  PlaybookTestCase,
+  TenantRef,
+} from "@pc/shared";
+export {
+  type ListExternalPlaybooksQuery,
+  PlaycraftClient,
+  type PlaycraftClientOptions,
+  type RequestOptions,
+  type RunPlaybookOptions,
+  type SubmitExecutionOptions,
+  type WaitForExecutionOptions,
+} from "./client.js";
+export {
+  PlaycraftApiError,
+  type PlaycraftApiErrorOptions,
+  PlaycraftTimeoutError,
+} from "./errors.js";

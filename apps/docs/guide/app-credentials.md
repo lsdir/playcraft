@@ -25,17 +25,23 @@ Playcraft 坚持显式白名单授权，支持从两个入口双向维护：
 
 ## 远程调用已发布剧本
 
-使用 `Authorization: Bearer <API_KEY>` 请求头调用：
+使用 `Authorization: Bearer <API_KEY>` 请求头通过异步开放接口提交执行并查询结果：
 
 ```bash
-curl -X POST "https://<your-host>/api/v1/playbooks/<playbook-code>/invoke" \
+# 1. 提交执行（返回 202 Accepted 与 executionId）
+curl -X POST "https://<your-host>/api/v1/playbooks/<playbook-code>/executions" \
   -H "Authorization: Bearer pc_sk_..." \
   -H "Content-Type: application/json" \
   -d '{"input": {}}'
+
+# 2. 轮询执行状态与输出
+curl -X GET "https://<your-host>/api/v1/executions/<execution-id>" \
+  -H "Authorization: Bearer pc_sk_..."
 ```
 
 - 租户自动由 API Key 确定，无需额外传租户参数。
 - 默认执行目标剧本当前线上激活版本；如需调用指定历史已发布版本，可在请求体传入整数 `version`。外部调用不允许运行草稿。
+- 应用凭证仅允许查询和取消由该凭证自身发起的执行记录，响应自动剥离内部执行节点信息与调试日志。
 - 响应头会回传 `x-trace-id`、`X-RateLimit-Limit` 与 `X-RateLimit-Remaining`；触发限流时返回 HTTP `429` 与 `Retry-After`。
 
 ## 查看调用日志
