@@ -27,8 +27,8 @@ import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import {
   type ConnectorDetail,
-  getMockConnector,
-  updateMockConnectorGrants,
+  fetchConnectorDetail,
+  updateConnectorGrants,
 } from "../api/connectors.ts";
 import { useAuth } from "../auth/AuthContext.tsx";
 import {
@@ -38,14 +38,14 @@ import {
   type TestTarget,
 } from "../components/ConnectorDrawers.tsx";
 import { PlaybookIconAvatar } from "../components/PlaybookIconPicker.tsx";
+import {
+  ReadonlySchemaSection,
+  SchemaIcon,
+} from "../components/ReadonlySchemaSection.tsx";
 import { useI18n } from "../preferences/I18nContext.tsx";
 import { type HttpKeyValue, formatCurl } from "../utils/curl.ts";
 import { CODE_FONT_FAMILY } from "../utils/monacoTheme.ts";
 import { withTenantQuery } from "../utils/urlQuery.ts";
-import {
-  ReadonlySchemaSection,
-  SchemaIcon,
-} from "./playbook-detail/ReadonlySchemaSection.tsx";
 
 const { Text, Title } = Typography;
 
@@ -115,7 +115,7 @@ export function ConnectorDetailPage() {
     }
     setLoading(true);
     try {
-      const data = await getMockConnector(id);
+      const data = await fetchConnectorDetail(id);
       if (data.versions.length === 0) {
         navigate(
           withTenantQuery(
@@ -650,7 +650,7 @@ export function ConnectorDetailPage() {
         onClose={() => setGrantsOpen(false)}
         onAddGrant={async (grant) => {
           const next = [...detail.grants, grant];
-          const updated = await updateMockConnectorGrants(detail.id, next);
+          const updated = await updateConnectorGrants(detail.id, next);
           setDetail(updated);
           message.success(t("connectors.toast.grantAdded"));
         }}
@@ -659,7 +659,7 @@ export function ConnectorDetailPage() {
             (g) =>
               !(g.subjectType === subjectType && g.subjectId === subjectId),
           );
-          const updated = await updateMockConnectorGrants(detail.id, next);
+          const updated = await updateConnectorGrants(detail.id, next);
           setDetail(updated);
           message.success(t("connectors.toast.grantRemoved"));
         }}

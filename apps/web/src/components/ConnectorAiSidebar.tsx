@@ -6,7 +6,6 @@ import {
   MenuUnfoldOutlined,
   UserOutlined,
 } from "@ant-design/icons";
-import type { ModelRef } from "@pc/shared";
 import {
   Button,
   Card,
@@ -27,7 +26,6 @@ import {
   syncParamsWithConfig,
 } from "../utils/curl.ts";
 import { AiSparkleIcon } from "./AiSparkleIcon.tsx";
-import { ModelSelector } from "./ModelSelector.tsx";
 
 const { Text } = Typography;
 
@@ -311,7 +309,6 @@ export function ConnectorAiSidebar({
 }: ConnectorAiSidebarProps) {
   const { t } = useI18n();
   const { token } = theme.useToken();
-  const [model, setModel] = useState<ModelRef | undefined>(undefined);
   const [input, setInput] = useState("");
   const [thinking, setThinking] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -662,19 +659,10 @@ export function ConnectorAiSidebar({
           style={{
             display: "flex",
             alignItems: "center",
-            justifyContent: "space-between",
+            justifyContent: "flex-end",
             gap: 8,
           }}
         >
-          <ModelSelector
-            modelType="chat"
-            size="small"
-            variant="borderless"
-            value={model}
-            onChange={setModel}
-            popupMatchSelectWidth={false}
-            style={{ minWidth: 120, maxWidth: 200 }}
-          />
           <Button
             type="primary"
             size="small"

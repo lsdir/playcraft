@@ -14,6 +14,9 @@ import {
 } from "antd";
 import { type ReactNode, useMemo, useRef, useState } from "react";
 import { useI18n } from "../preferences/I18nContext.tsx";
+import { encodeEmojiIcon, parseEmojiIcon } from "../utils/iconCodec.ts";
+
+export { encodeEmojiIcon, parseEmojiIcon };
 
 const { Text } = Typography;
 
@@ -237,25 +240,6 @@ const BG_PRESETS = [
   "#FEFCE8",
   "#F1F5F9",
 ] as const;
-
-export function parseEmojiIcon(
-  iconUrl?: string | null,
-): { emoji: string; bg: string } | null {
-  if (!iconUrl || !iconUrl.startsWith("emoji:")) return null;
-  const body = iconUrl.slice("emoji:".length);
-  const sepIdx = body.lastIndexOf("|");
-  if (sepIdx < 0) {
-    return { emoji: body, bg: BG_PRESETS[0] };
-  }
-  return {
-    emoji: body.slice(0, sepIdx),
-    bg: body.slice(sepIdx + 1) || BG_PRESETS[0],
-  };
-}
-
-export function encodeEmojiIcon(emoji: string, bg: string): string {
-  return `emoji:${emoji}|${bg}`;
-}
 
 export interface PlaybookIconAvatarProps {
   iconUrl?: string | null;

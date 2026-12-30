@@ -48,7 +48,7 @@ import {
 } from "antd";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
-import { listMockConnectors } from "../api/connectors.ts";
+import { fetchConnectors } from "../api/connectors.ts";
 import { resolveApiErrorMessage } from "../api/errorMessage.ts";
 import {
   type CodeVerificationResult,
@@ -69,7 +69,6 @@ import {
   streamCodeWithAiRemote,
   streamSchemaWithAiRemote,
   streamSopWithAiRemote,
-  streamTestsWithAiRemote,
   updatePlaybookDraft,
   verifyPlaybookDraftRemote,
 } from "../api/playbooks.ts";
@@ -369,13 +368,9 @@ export function PlaybookEditorPage() {
   };
   const [aiMessages, setAiMessages] = useState<SopAiMessage[]>([]);
   const [schemaAiMessages, setSchemaAiMessages] = useState<SopAiMessage[]>([]);
-  const [testsAiMessages, setTestsAiMessages] = useState<SopAiMessage[]>([]);
   const [schemaStreamingStatus, setSchemaStreamingStatus] =
     useState<PlaybookAiStreamStatus | null>(null);
-  const [testsStreamingStatus, setTestsStreamingStatus] =
-    useState<PlaybookAiStreamStatus | null>(null);
   const schemaStreamAbortRef = useRef<AbortController | null>(null);
-  const testsStreamAbortRef = useRef<AbortController | null>(null);
   const [aiChatModel, setAiChatModel] = useState<ModelRef | undefined>(
     undefined,
   );
@@ -592,7 +587,6 @@ export function PlaybookEditorPage() {
     if (!id) {
       setAiMessages([]);
       setSchemaAiMessages([]);
-      setTestsAiMessages([]);
       setCodeAiMessages([]);
       return;
     }
@@ -603,7 +597,6 @@ export function PlaybookEditorPage() {
       fetchPlaybookAiMessages(id, "code").catch(() => []),
     ]).then(([sopItems, schemaItems, codeItems]) => {
       if (cancelled) return;
-      const testsItems: typeof sopItems = [];
       setAiMessages(
         sopItems.map((m) => ({
           id: m.id,
@@ -614,14 +607,6 @@ export function PlaybookEditorPage() {
       );
       setSchemaAiMessages(
         schemaItems.map((m) => ({
-          id: m.id,
-          role: m.role,
-          content: m.content,
-          metadata: m.metadata,
-        })),
-      );
-      setTestsAiMessages(
-        testsItems.map((m) => ({
           id: m.id,
           role: m.role,
           content: m.content,
@@ -1310,113 +1295,6 @@ export function PlaybookEditorPage() {
       { id: `schema-user-${Date.now()}`, role: "user", content: prompt },
     ]);
     schemaChatMutation.mutate({ instruction: prompt, mentions });
-  };
-
-  const testsChatMutation = useMutation({
-    mutationFn: async (instruction: string) => {
-      if (!id) throw new Error("Missing playbook id");
-      testsStreamAbortRef.current?.abort();
-      const controller = new AbortController();
-      testsStreamAbortRef.current = controller;
-
-      const assistantMsgId = `tests-ai-${Date.now()}`;
-      let accumulated = "";
-      setTestsStreamingStatus("thinking");
-      try {
-        const done = await streamTestsWithAiRemote(
-          id,
-          {
-            sop,
-            inputSchema: parseJsonObject(inputSchemaText) ?? {},
-            outputSchema: parseJsonObject(outputSchemaText) ?? {},
-            testCases,
-            instruction,
-            model: aiChatModel,
-          },
-          {
-            onStatus: (status) => setTestsStreamingStatus(status),
-            onCompacted: () => message.info(t("playbooks.ai.compacted")),
-            onDelta: (delta) => {
-              accumulated += delta;
-              setTestsAiMessages((prev) => {
-                const idx = prev.findIndex((m) => m.id === assistantMsgId);
-                if (idx === -1) {
-                  return [
-                    ...prev,
-                    {
-                      id: assistantMsgId,
-                      role: "assistant",
-                      content: accumulated,
-                    },
-                  ];
-                }
-                const next = [...prev];
-                next[idx] = {
-                  id: assistantMsgId,
-                  role: "assistant",
-                  content: accumulated,
-                };
-                return next;
-              });
-            },
-            onDocument: (doc) => {
-              try {
-                const parsed = JSON.parse(doc.content) as {
-                  testCases?: PlaybookTestCase[];
-                };
-                if (Array.isArray(parsed.testCases)) {
-                  setTestCases(parsed.testCases);
-                  invalidateDownstreamFrom(2);
-                  message.success(t("playbooks.ai.testsUpdated"));
-                }
-              } catch {
-                // Ignore malformed payload
-              }
-            },
-          },
-          controller.signal,
-        );
-        if (!accumulated.trim() && done.replyText) {
-          setTestsAiMessages((prev) => [
-            ...prev,
-            {
-              id: assistantMsgId,
-              role: "assistant",
-              content: done.replyText,
-              metadata: done.metadata,
-            },
-          ]);
-        } else if (done.metadata) {
-          setTestsAiMessages((prev) =>
-            prev.map((m) =>
-              m.id === assistantMsgId ? { ...m, metadata: done.metadata } : m,
-            ),
-          );
-        }
-        return done;
-      } catch (err) {
-        if (controller.signal.aborted) return null;
-        throw err;
-      } finally {
-        if (testsStreamAbortRef.current === controller) {
-          testsStreamAbortRef.current = null;
-        }
-        setTestsStreamingStatus(null);
-      }
-    },
-    onError(error) {
-      message.error(
-        resolveApiErrorMessage(error, t, "playbooks.ai.generateFailed"),
-      );
-    },
-  });
-
-  const handleSendTestsAiPrompt = (prompt: string) => {
-    setTestsAiMessages((prev) => [
-      ...prev,
-      { id: `tests-user-${Date.now()}`, role: "user", content: prompt },
-    ]);
-    testsChatMutation.mutate(prompt);
   };
 
   const aiExtractSchemasMutation = useMutation({
@@ -2328,7 +2206,7 @@ export function PlaybookEditorPage() {
                       if (needConnectors) {
                         void (async () => {
                           try {
-                            const res = await listMockConnectors({
+                            const res = await fetchConnectors({
                               status: "enabled",
                               usableOnly: true,
                               page: 1,

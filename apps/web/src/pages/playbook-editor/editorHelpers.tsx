@@ -42,15 +42,16 @@ export const OUTLINE_OPEN_STORAGE_KEY = "pc:sop:outline-open:v2";
 export const AI_SIDEBAR_OPEN_STORAGE_KEY = "pc:sop:ai-open";
 export const OUTLINE_WIDTH_STORAGE_KEY = "pc:sop:outline-width";
 export const AI_WIDTH_STORAGE_KEY = "pc:sop:ai-width";
-export const DEFAULT_OUTLINE_WIDTH = 224;
+export {
+  DEFAULT_OUTLINE_WIDTH,
+  PANEL_TRANSITION,
+} from "../../utils/panelTransition.ts";
 export const DEFAULT_AI_WIDTH = 348;
 export const MIN_OUTLINE_WIDTH = 160;
 export const MAX_OUTLINE_WIDTH = 380;
 export const MIN_AI_WIDTH = 280;
 export const MAX_AI_WIDTH = 560;
 export const MIN_SOP_CENTER_WIDTH = 340;
-export const PANEL_TRANSITION =
-  "width 0.24s cubic-bezier(0.22, 1, 0.36, 1), margin 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease, transform 0.24s cubic-bezier(0.22, 1, 0.36, 1)";
 
 export function readStoredBool(key: string, fallback: boolean): boolean {
   try {

@@ -34,7 +34,7 @@ import {
 } from "antd";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { fetchModelOptions } from "../api/admin.ts";
-import { listMockConnectors } from "../api/connectors.ts";
+import { fetchConnectors } from "../api/connectors.ts";
 import { fetchPlaybooks } from "../api/playbooks.ts";
 import { useAuth } from "../auth/AuthContext.tsx";
 import { useI18n } from "../preferences/I18nContext.tsx";
@@ -291,7 +291,7 @@ export function PlaybookAiSidebar({
   const mentionConnectorsQuery = useQuery({
     queryKey: ["ai-mention-connectors"],
     queryFn: () =>
-      listMockConnectors({
+      fetchConnectors({
         status: "enabled",
         usableOnly: true,
         page: 1,

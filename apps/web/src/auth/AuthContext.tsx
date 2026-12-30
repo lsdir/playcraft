@@ -1,6 +1,12 @@
 import { type AuthUser, type PermissionCode, isSystemAdmin } from "@pc/shared";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, createContext, useContext } from "react";
+import {
+  type ReactNode,
+  createContext,
+  useCallback,
+  useContext,
+  useMemo,
+} from "react";
 import {
   fetchCurrentUser,
   logout as logoutApi,
@@ -30,18 +36,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const user = query.data ?? null;
 
-  const value: AuthContextValue = {
-    user,
-    isLoading: query.isLoading,
-    setUser(nextUser) {
+  const setUser = useCallback(
+    (nextUser: AuthUser | null) => {
       queryClient.setQueryData(AUTH_ME_QUERY_KEY, nextUser);
     },
-    hasPermission(code) {
+    [queryClient],
+  );
+
+  const hasPermission = useCallback(
+    (code: PermissionCode) => {
       if (!user) return false;
       if (isSystemAdmin(user.username)) return true;
       return user.permissions.includes(code);
     },
-    async switchTenant(tenantId) {
+    [user],
+  );
+
+  const switchTenant = useCallback(
+    async (tenantId: string) => {
       const { user: nextUser } = await switchTenantApi(tenantId);
       await queryClient.cancelQueries();
       queryClient.setQueryData(AUTH_ME_QUERY_KEY, nextUser);
@@ -50,18 +62,32 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       });
       return nextUser;
     },
-    async logout() {
-      try {
-        await logoutApi();
-      } finally {
-        await queryClient.cancelQueries();
-        queryClient.setQueryData(AUTH_ME_QUERY_KEY, null);
-        queryClient.removeQueries({
-          predicate: (q) => q.queryKey[0] !== "auth",
-        });
-      }
-    },
-  };
+    [queryClient],
+  );
+
+  const logout = useCallback(async () => {
+    try {
+      await logoutApi();
+    } finally {
+      await queryClient.cancelQueries();
+      queryClient.setQueryData(AUTH_ME_QUERY_KEY, null);
+      queryClient.removeQueries({
+        predicate: (q) => q.queryKey[0] !== "auth",
+      });
+    }
+  }, [queryClient]);
+
+  const value = useMemo<AuthContextValue>(
+    () => ({
+      user,
+      isLoading: query.isLoading,
+      setUser,
+      hasPermission,
+      switchTenant,
+      logout,
+    }),
+    [user, query.isLoading, setUser, hasPermission, switchTenant, logout],
+  );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

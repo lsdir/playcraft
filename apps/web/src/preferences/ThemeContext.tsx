@@ -2,8 +2,10 @@ import { theme } from "antd";
 import {
   type ReactNode,
   createContext,
+  useCallback,
   useContext,
   useEffect,
+  useMemo,
   useState,
 } from "react";
 
@@ -42,16 +44,23 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     document.documentElement.dataset.theme = mode;
   }, [mode]);
 
-  const value: ThemeContextValue = {
-    mode,
-    algorithm: mode === "dark" ? theme.darkAlgorithm : theme.defaultAlgorithm,
-    setMode(next) {
-      setModeState(next);
-    },
-    toggleMode() {
-      setModeState((prev) => (prev === "dark" ? "light" : "dark"));
-    },
-  };
+  const setMode = useCallback((next: ThemeMode) => {
+    setModeState(next);
+  }, []);
+
+  const toggleMode = useCallback(() => {
+    setModeState((prev) => (prev === "dark" ? "light" : "dark"));
+  }, []);
+
+  const value = useMemo<ThemeContextValue>(
+    () => ({
+      mode,
+      algorithm: mode === "dark" ? theme.darkAlgorithm : theme.defaultAlgorithm,
+      setMode,
+      toggleMode,
+    }),
+    [mode, setMode, toggleMode],
+  );
 
   return (
     <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>

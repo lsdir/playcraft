@@ -30,8 +30,8 @@ import type {
   ConnectorDetail,
   ConnectorGrantItem,
   ConnectorTestResult,
+  GrantSubjectOption,
   GrantSubjectType,
-  MockSubjectOption,
 } from "../api/connectors.ts";
 import { testConnector } from "../api/connectors.ts";
 import { useI18n } from "../preferences/I18nContext.tsx";
@@ -326,10 +326,10 @@ export function ConnectorHistoryDrawer({
 
 interface GrantsSectionProps {
   subjectType: GrantSubjectType;
-  allOptions: MockSubjectOption[];
+  allOptions: GrantSubjectOption[];
   grants: ConnectorGrantItem[];
   busyKey: string | null;
-  onAdd: (item: MockSubjectOption) => Promise<void>;
+  onAdd: (item: GrantSubjectOption) => Promise<void>;
   onRemove: (subjectId: string) => Promise<void>;
 }
 
@@ -402,7 +402,7 @@ function GrantsSection({
     }
   }, [addOpen]);
 
-  const handleSelectCandidate = async (target: MockSubjectOption) => {
+  const handleSelectCandidate = async (target: GrantSubjectOption) => {
     await onAdd(target);
     setAddQuery("");
     setAddOpen(false);
@@ -635,8 +635,8 @@ export function ConnectorGrantsDrawer({
   const { t } = useI18n();
   const [activeTab, setActiveTab] = useState<GrantSubjectType>("user");
   const [busyKey, setBusyKey] = useState<string | null>(null);
-  const [userOptions, setUserOptions] = useState<MockSubjectOption[]>([]);
-  const [roleOptions, setRoleOptions] = useState<MockSubjectOption[]>([]);
+  const [userOptions, setUserOptions] = useState<GrantSubjectOption[]>([]);
+  const [roleOptions, setRoleOptions] = useState<GrantSubjectOption[]>([]);
 
   useEffect(() => {
     if (!open) return;
@@ -677,7 +677,7 @@ export function ConnectorGrantsDrawer({
 
   const handleAdd = async (
     subjectType: GrantSubjectType,
-    item: MockSubjectOption,
+    item: GrantSubjectOption,
   ) => {
     const key = `${subjectType}:${item.id}`;
     setBusyKey(key);

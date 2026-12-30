@@ -42,6 +42,11 @@ import { useAuth } from "../auth/AuthContext.tsx";
 import { PlaybookAppCredentialsDrawer } from "../components/PlaybookAppCredentialsDrawer.tsx";
 import { PlaybookIconAvatar } from "../components/PlaybookIconPicker.tsx";
 import { PlaybookRunDrawer } from "../components/PlaybookRunDrawer.tsx";
+import {
+  CodeTagIcon,
+  ReadonlySchemaSection,
+  SchemaIcon,
+} from "../components/ReadonlySchemaSection.tsx";
 import { SopMarkdownPreview } from "../components/SopMarkdownPreview.tsx";
 import { SopOutlinePane } from "../components/SopOutlinePane.tsx";
 import { VersionTimeline } from "../components/VersionTimeline.tsx";
@@ -55,17 +60,12 @@ import {
   getPlaycraftMonacoTheme,
   registerPlaycraftMonacoThemes,
 } from "../utils/monacoTheme.ts";
-import { parseEnumParam, withTenantQuery } from "../utils/urlQuery.ts";
-import { ReadonlyDependenciesCards } from "./playbook-detail/ReadonlyDependenciesCards.tsx";
-import {
-  CodeTagIcon,
-  ReadonlySchemaSection,
-  SchemaIcon,
-} from "./playbook-detail/ReadonlySchemaSection.tsx";
 import {
   DEFAULT_OUTLINE_WIDTH,
   PANEL_TRANSITION,
-} from "./playbook-editor/editorHelpers.tsx";
+} from "../utils/panelTransition.ts";
+import { parseEnumParam, withTenantQuery } from "../utils/urlQuery.ts";
+import { ReadonlyDependenciesCards } from "./playbook-detail/ReadonlyDependenciesCards.tsx";
 
 const { Paragraph, Text, Title } = Typography;
 

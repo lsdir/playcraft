@@ -10,15 +10,12 @@ import type {
   PaginatedResult,
   PlaybookIcon,
 } from "@pc/shared";
-import {
-  encodeEmojiIcon,
-  parseEmojiIcon,
-} from "../components/PlaybookIconPicker.tsx";
 import type {
   ConnectorParamDef,
   ConnectorParamType,
   HttpConnectorConfig,
 } from "../utils/curl.ts";
+import { encodeEmojiIcon, parseEmojiIcon } from "../utils/iconCodec.ts";
 import { apiRequest } from "./client.ts";
 
 export type { ConnectorType };
@@ -94,6 +91,12 @@ export interface ConnectorDetail extends ConnectorItem {
   references: ConnectorPlaybookRef[];
 }
 
+export interface GrantSubjectOption {
+  id: string;
+  code: string;
+  label: string;
+}
+
 export interface ConnectorTestResult {
   ok: boolean;
   status?: number;
@@ -103,30 +106,6 @@ export interface ConnectorTestResult {
   message?: string;
   body?: unknown;
 }
-
-export interface MockSubjectOption {
-  id: string;
-  code: string;
-  label: string;
-}
-
-export const MOCK_ROLE_OPTIONS: MockSubjectOption[] = [
-  { id: "r-dev", code: "developer", label: "研发角色" },
-  { id: "r-ops", code: "ops", label: "运维角色" },
-  { id: "r-analyst", code: "analyst", label: "分析角色" },
-  { id: "r-qa", code: "qa_engineer", label: "测试角色" },
-  { id: "r-finance", code: "finance_viewer", label: "财务只读" },
-];
-
-export const MOCK_USER_OPTIONS: MockSubjectOption[] = [
-  { id: "u-zhang", code: "zhangsan", label: "张三" },
-  { id: "u-li", code: "lisi", label: "李四" },
-  { id: "u-wang", code: "wangwu", label: "王五" },
-  { id: "u-zhao", code: "zhaoliu", label: "赵六" },
-  { id: "u-chen", code: "chenqi", label: "陈七" },
-  { id: "u-zhou", code: "zhouba", label: "周八" },
-  { id: "u-wu", code: "wujiu", label: "吴九" },
-];
 
 const ALLOWED_PARAM_TYPES = new Set<ConnectorParamType>([
   "string",
@@ -308,7 +287,7 @@ function toViewDetail(raw: ApiConnectorDetail): ConnectorDetail {
   };
 }
 
-export async function listMockConnectors(query: {
+export async function fetchConnectors(query: {
   keyword?: string;
   type?: ConnectorType;
   status?: "enabled" | "disabled" | "draft";
@@ -332,14 +311,16 @@ export async function listMockConnectors(query: {
   };
 }
 
-export async function getMockConnector(id: string): Promise<ConnectorDetail> {
+export async function fetchConnectorDetail(
+  id: string,
+): Promise<ConnectorDetail> {
   const res = await apiRequest<ApiConnectorDetail>(
     `/api/connectors/${encodeURIComponent(id)}`,
   );
   return toViewDetail(res);
 }
 
-export async function createMockConnector(input: {
+export async function createConnector(input: {
   code: string;
   name: string;
   type: ConnectorType;
@@ -359,7 +340,7 @@ export async function createMockConnector(input: {
   return toViewDetail(res);
 }
 
-export async function updateMockConnectorDraft(
+export async function updateConnectorDraft(
   id: string,
   input: {
     name?: string;
@@ -394,7 +375,7 @@ export async function updateMockConnectorDraft(
   return toViewDetail(res);
 }
 
-export async function publishMockConnector(
+export async function publishConnector(
   id: string,
   changelog: string,
 ): Promise<ConnectorDetail> {
@@ -408,11 +389,11 @@ export async function publishMockConnector(
   return toViewDetail(res);
 }
 
-export async function updateMockConnectorGrants(
+export async function updateConnectorGrants(
   id: string,
   grants: ConnectorGrantItem[],
 ): Promise<ConnectorDetail> {
-  const current = await getMockConnector(id);
+  const current = await fetchConnectorDetail(id);
   const currentKeys = new Set(
     current.grants.map((g) => `${g.subjectType}:${g.subjectId}`),
   );
@@ -420,29 +401,34 @@ export async function updateMockConnectorGrants(
     grants.map((g) => `${g.subjectType}:${g.subjectId}`),
   );
 
-  for (const g of grants) {
-    if (!currentKeys.has(`${g.subjectType}:${g.subjectId}`)) {
-      await apiRequest(`/api/connectors/${encodeURIComponent(id)}/grants`, {
+  const toAdd = grants.filter(
+    (g) => !currentKeys.has(`${g.subjectType}:${g.subjectId}`),
+  );
+  const toRemove = current.grants.filter(
+    (g) => !nextKeys.has(`${g.subjectType}:${g.subjectId}`),
+  );
+
+  await Promise.all([
+    ...toAdd.map((g) =>
+      apiRequest(`/api/connectors/${encodeURIComponent(id)}/grants`, {
         method: "POST",
         body: JSON.stringify({
           subjectType: g.subjectType,
           subjectId: g.subjectId,
         }),
-      });
-    }
-  }
-  for (const g of current.grants) {
-    if (!nextKeys.has(`${g.subjectType}:${g.subjectId}`)) {
-      await apiRequest(
+      }),
+    ),
+    ...toRemove.map((g) =>
+      apiRequest(
         `/api/connectors/${encodeURIComponent(id)}/grants/${encodeURIComponent(g.subjectType)}/${encodeURIComponent(g.subjectId)}`,
         { method: "DELETE" },
-      );
-    }
-  }
-  return getMockConnector(id);
+      ),
+    ),
+  ]);
+  return fetchConnectorDetail(id);
 }
 
-export async function deleteMockConnector(id: string): Promise<void> {
+export async function deleteConnector(id: string): Promise<void> {
   await apiRequest(`/api/connectors/${encodeURIComponent(id)}`, {
     method: "DELETE",
   });

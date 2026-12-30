@@ -1,12 +1,12 @@
 import { Table, Tag, Typography, theme } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { useMemo } from "react";
-import { useI18n } from "../../preferences/I18nContext.tsx";
+import { useI18n } from "../preferences/I18nContext.tsx";
 import {
   type SchemaFieldNode,
   jsonSchemaToFieldNodes,
-} from "../../utils/jsonSchemaTree.ts";
-import { CODE_FONT_FAMILY } from "../../utils/monacoTheme.ts";
+} from "../utils/jsonSchemaTree.ts";
+import { CODE_FONT_FAMILY } from "../utils/monacoTheme.ts";
 
 const { Text } = Typography;
 

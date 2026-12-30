@@ -4,8 +4,10 @@ import zhCN from "antd/locale/zh_CN";
 import {
   type ReactNode,
   createContext,
+  useCallback,
   useContext,
   useEffect,
+  useMemo,
   useState,
 } from "react";
 import { type MessageKey, enUSMessages, zhCNMessages } from "./messages.ts";
@@ -55,13 +57,12 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     document.documentElement.lang = locale;
   }, [locale]);
 
-  const value: I18nContextValue = {
-    locale,
-    antdLocale: ANTD_LOCALES[locale],
-    setLocale(next) {
-      setLocaleState(next);
-    },
-    t(key, params) {
+  const setLocale = useCallback((next: AppLocale) => {
+    setLocaleState(next);
+  }, []);
+
+  const t = useCallback(
+    (key: MessageKey, params?: Record<string, string | number>) => {
       let template = DICTIONARIES[locale][key];
       if (params) {
         for (const [paramKey, paramValue] of Object.entries(params)) {
@@ -70,7 +71,18 @@ export function I18nProvider({ children }: { children: ReactNode }) {
       }
       return template;
     },
-  };
+    [locale],
+  );
+
+  const value = useMemo<I18nContextValue>(
+    () => ({
+      locale,
+      antdLocale: ANTD_LOCALES[locale],
+      setLocale,
+      t,
+    }),
+    [locale, setLocale, t],
+  );
 
   return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
 }

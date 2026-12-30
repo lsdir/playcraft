@@ -2060,7 +2060,7 @@ export const enUSMessages: Record<MessageKey, string> = {
   "playbooks.ai.model": "Chat Model",
   "playbooks.ai.prompt": "Natural Language Intent",
   "playbooks.ai.promptPlaceholder":
-    "Describe what you want the function to do or change, e.g. filter orders by date range and return average order value",
+    "Describe what you want the playbook to do or change, e.g. filter orders by date range and return average order value",
   "playbooks.ai.generate": "Generate / Rewrite",
   "playbooks.ai.selectModelFirst": "Please select a chat model first",
   "playbooks.ai.promptRequired": "Please enter your intent",
@@ -2073,14 +2073,14 @@ export const enUSMessages: Record<MessageKey, string> = {
   "playbooks.ai.apply": "Apply to Draft",
   "playbooks.ai.discard": "Discard",
   "playbooks.ai.applied": "Applied to draft",
-  "playbooks.msg.loadFailed": "Failed to load functions",
-  "playbooks.msg.createSuccess": "Function created",
-  "playbooks.msg.createFailed": "Failed to create function",
+  "playbooks.msg.loadFailed": "Failed to load playbooks",
+  "playbooks.msg.createSuccess": "Playbook created",
+  "playbooks.msg.createFailed": "Failed to create playbook",
   "playbooks.msg.draftSaved": "Draft saved",
   "playbooks.msg.saveFailed": "Failed to save",
   "playbooks.msg.statusUpdated": "Status updated",
-  "playbooks.msg.deleteSuccess": "Function deleted",
-  "playbooks.msg.deleteFailed": "Failed to delete function",
+  "playbooks.msg.deleteSuccess": "Playbook deleted",
+  "playbooks.msg.deleteFailed": "Failed to delete playbook",
   "playbooks.msg.invalidInputSchema":
     "Input Schema must be a valid JSON object",
   "playbooks.msg.invalidOutputSchema":

@@ -20,7 +20,7 @@ import type {
   StaticCheckResult,
   UpdatePlaybookDraftRequest,
 } from "@pc/shared";
-import { apiRequest } from "./client.ts";
+import { apiRequest, apiSseRequest } from "./client.ts";
 
 export const SOP_TEMPLATE = `## 1. 目标
 用一两句话说明这个 Playbook 要解决什么问题。
@@ -64,38 +64,6 @@ export async function execute(
   return {};
 }
 `;
-
-const TENANT_DEFAULT_MODELS_KEY = "pc:tenant:default-models";
-
-export interface TenantDefaultModels {
-  generateModel: ModelRef | null;
-}
-
-export function loadTenantDefaultModels(): TenantDefaultModels {
-  try {
-    const raw = window.localStorage.getItem(TENANT_DEFAULT_MODELS_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as Partial<TenantDefaultModels>;
-      return {
-        generateModel: parsed.generateModel ?? null,
-      };
-    }
-  } catch {
-    // Ignore storage errors
-  }
-  return { generateModel: null };
-}
-
-export function saveTenantDefaultModels(next: TenantDefaultModels): void {
-  try {
-    window.localStorage.setItem(
-      TENANT_DEFAULT_MODELS_KEY,
-      JSON.stringify(next),
-    );
-  } catch {
-    // Ignore storage errors
-  }
-}
 
 function lastAiModelKey(tenantCode?: string): string {
   return `pc:playbook:last-ai-model:${tenantCode?.trim() || "default"}`;
@@ -227,59 +195,6 @@ export async function deletePlaybook(id: string): Promise<void> {
   });
 }
 
-export async function checkPlaybookDraftRemote(
-  id: string,
-  payload: {
-    sourceCode?: string;
-    inputSchema?: Record<string, unknown>;
-    outputSchema?: Record<string, unknown>;
-    testCases?: PlaybookTestCase[];
-  },
-): Promise<StaticCheckResult> {
-  return apiRequest<StaticCheckResult>(
-    `/api/playbooks/${encodeURIComponent(id)}/check`,
-    {
-      method: "POST",
-      body: JSON.stringify(payload),
-    },
-  );
-}
-
-export async function draftSopWithAiRemote(
-  id: string,
-  intent: string,
-  model?: ModelRef | null,
-): Promise<{ content: string; model: ModelRef }> {
-  return apiRequest<{ content: string; model: ModelRef }>(
-    `/api/playbooks/${encodeURIComponent(id)}/ai/sop`,
-    {
-      method: "POST",
-      body: JSON.stringify({ mode: "draft", instruction: intent, model }),
-    },
-  );
-}
-
-export async function refineSopWithAiRemote(
-  id: string,
-  req: RefineSopRequest & { model?: ModelRef | null },
-): Promise<{ content: string; model: ModelRef }> {
-  return apiRequest<{ content: string; model: ModelRef }>(
-    `/api/playbooks/${encodeURIComponent(id)}/ai/sop`,
-    {
-      method: "POST",
-      body: JSON.stringify({
-        mode: "refine",
-        sop: req.sop,
-        instruction: req.instruction,
-        selectedText: req.selectedText,
-        startLine: req.startLine,
-        endLine: req.endLine,
-        model: req.model,
-      }),
-    },
-  );
-}
-
 export async function extractSchemasFromSopWithAiRemote(
   id: string,
   sop: string,
@@ -305,21 +220,6 @@ export async function generateTestCasesWithAiRemote(
   },
 ): Promise<{ testCases: PlaybookTestCase[]; model: ModelRef }> {
   return apiRequest(`/api/playbooks/${encodeURIComponent(id)}/ai/tests`, {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
-}
-
-export async function refineCodeWithAiRemote(
-  id: string,
-  payload: RefineCodeRequest & {
-    sop?: string;
-    inputSchema?: Record<string, unknown>;
-    outputSchema?: Record<string, unknown>;
-    model?: ModelRef | null;
-  },
-): Promise<{ sourceCode: string; model: ModelRef }> {
-  return apiRequest(`/api/playbooks/${encodeURIComponent(id)}/ai/code`, {
     method: "POST",
     body: JSON.stringify(payload),
   });
@@ -515,38 +415,11 @@ async function consumeAiChatSse(
   callbacks: StreamAiChatCallbacks,
   signal?: AbortSignal,
 ): Promise<StreamAiChatDone> {
-  const response = await fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    credentials: "include",
-    body: JSON.stringify(body),
-    signal,
-  });
-  if (!response.ok || !response.body) {
-    throw new Error(`AI 请求失败（HTTP ${response.status}）`);
-  }
-
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
   let doneResult: StreamAiChatDone | null = null;
-
-  const processBuffer = () => {
-    const chunks = buffer.split("\n\n");
-    buffer = chunks.pop() ?? "";
-
-    for (const chunk of chunks) {
-      let eventName = "message";
-      let dataLine = "";
-      for (const line of chunk.split("\n")) {
-        if (line.startsWith("event:")) {
-          eventName = line.slice("event:".length).trim();
-        } else if (line.startsWith("data:")) {
-          dataLine += line.slice("data:".length).trim();
-        }
-      }
-      if (!dataLine) continue;
-      const parsed = JSON.parse(dataLine) as Record<string, unknown>;
+  await apiSseRequest(
+    url,
+    body,
+    (eventName, parsed) => {
       if (eventName === "status" && typeof parsed.status === "string") {
         callbacks.onStatus?.(parsed.status as PlaybookAiStreamStatus);
       } else if (eventName === "compacted") {
@@ -576,23 +449,9 @@ async function consumeAiChatSse(
             : {}),
         };
       }
-    }
-  };
-
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) {
-      buffer += decoder.decode();
-      if (buffer.trim()) {
-        buffer += "\n\n";
-      }
-      processBuffer();
-      break;
-    }
-    buffer += decoder.decode(value, { stream: true });
-    processBuffer();
-  }
-
+    },
+    signal,
+  );
   if (!doneResult) {
     throw new Error("AI 回复流意外中断");
   }
@@ -667,27 +526,6 @@ export async function streamSchemaWithAiRemote(
   );
 }
 
-export async function streamTestsWithAiRemote(
-  id: string,
-  payload: {
-    sop: string;
-    inputSchema: Record<string, unknown>;
-    outputSchema: Record<string, unknown>;
-    testCases: PlaybookTestCase[];
-    instruction: string;
-    model?: ModelRef | null;
-  },
-  callbacks: StreamAiChatCallbacks,
-  signal?: AbortSignal,
-): Promise<StreamAiChatDone> {
-  return consumeAiChatSse(
-    `/api/playbooks/${encodeURIComponent(id)}/ai/tests/stream`,
-    payload,
-    callbacks,
-    signal,
-  );
-}
-
 export async function runAdmissionGenerationRemote(
   id: string,
   payload: {
@@ -699,45 +537,13 @@ export async function runAdmissionGenerationRemote(
   },
   onProgress: (steps: AdmissionGateStep[]) => void,
   onAssistantDelta?: (delta: string) => void,
+  signal?: AbortSignal,
 ): Promise<PlaybookDetail> {
-  const response = await fetch(
-    `/api/playbooks/${encodeURIComponent(id)}/generate`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      credentials: "include",
-      body: JSON.stringify(payload),
-    },
-  );
-  if (!response.ok || !response.body) {
-    throw new Error(`代码生成请求失败（HTTP ${response.status}）`);
-  }
-
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
   let donePlaybook: PlaybookDetail | null = null;
-
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-
-    const chunks = buffer.split("\n\n");
-    buffer = chunks.pop() ?? "";
-
-    for (const chunk of chunks) {
-      let eventName = "message";
-      let dataLine = "";
-      for (const line of chunk.split("\n")) {
-        if (line.startsWith("event:")) {
-          eventName = line.slice("event:".length).trim();
-        } else if (line.startsWith("data:")) {
-          dataLine += line.slice("data:".length).trim();
-        }
-      }
-      if (!dataLine) continue;
-      const parsed = JSON.parse(dataLine) as Record<string, unknown>;
+  await apiSseRequest(
+    `/api/playbooks/${encodeURIComponent(id)}/generate`,
+    payload,
+    (eventName, parsed) => {
       if (eventName === "progress" && Array.isArray(parsed.steps)) {
         onProgress(parsed.steps as AdmissionGateStep[]);
       } else if (
@@ -752,9 +558,9 @@ export async function runAdmissionGenerationRemote(
       } else if (eventName === "done" && parsed.playbook) {
         donePlaybook = parsed.playbook as PlaybookDetail;
       }
-    }
-  }
-
+    },
+    signal,
+  );
   if (!donePlaybook) {
     throw new Error("代码生成流意外中断");
   }
@@ -763,14 +569,6 @@ export async function runAdmissionGenerationRemote(
 
 function formatLogTime(date: Date): string {
   return date.toTimeString().slice(0, 8);
-}
-
-export interface RefineSopRequest {
-  sop: string;
-  instruction: string;
-  selectedText?: string;
-  startLine?: number;
-  endLine?: number;
 }
 
 export interface CodeTestCaseRunResult {
@@ -796,14 +594,6 @@ export interface CodeVerificationResult {
   testResults: CodeTestCaseRunResult[];
   totalDurationMs: number;
   logs: CodeVerificationLogEntry[];
-}
-
-export interface RefineCodeRequest {
-  code: string;
-  instruction: string;
-  selectedText?: string;
-  startLine?: number;
-  endLine?: number;
 }
 
 export interface PlaybookInvokePreviewResult {
