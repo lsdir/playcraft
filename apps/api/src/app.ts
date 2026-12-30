@@ -10,6 +10,7 @@ import type { AuthService } from "./auth/service.ts";
 import type { ConnectorService } from "./connector/service.ts";
 import { sendErrorHandler } from "./errors.ts";
 import type { ModelService } from "./model/service.ts";
+import type { OAuthService } from "./oauth/service.ts";
 import { registerOperationLogHooks } from "./operation-log/plugin.ts";
 import type { OperationLogRepository } from "./operation-log/repository.ts";
 import type { PlaybookExecutionRepository } from "./playbook/execution-repository.ts";
@@ -17,12 +18,14 @@ import type { PlaybookService } from "./playbook/service.ts";
 import { registerAgentBuildRoutes } from "./routes/agent-build.ts";
 import { registerAppCredentialRoutes } from "./routes/app-credentials.ts";
 import { registerAuthRoutes } from "./routes/auth.ts";
+import { registerCliDistributionRoutes } from "./routes/cli-distribution.ts";
 import { registerConnectorRoutes } from "./routes/connectors.ts";
 import { registerExternalPlaybookRoutes } from "./routes/external-playbooks.ts";
 import { registerInternalPlaybookRoutes } from "./routes/internal-playbooks.ts";
 import { registerJobRoutes } from "./routes/jobs.ts";
 import { registerMemberRoutes } from "./routes/members.ts";
 import { registerModelRoutes } from "./routes/models.ts";
+import { registerOAuthRoutes } from "./routes/oauth.ts";
 import { registerOperationLogRoutes } from "./routes/operation-logs.ts";
 import { registerPlaybookExecutionRoutes } from "./routes/playbook-executions.ts";
 import { registerPlaybookRoutes } from "./routes/playbooks.ts";
@@ -44,6 +47,7 @@ export interface BuildAppOptions {
   readonly connectorService?: ConnectorService;
   readonly agentBuildService?: AgentBuildService;
   readonly appCredentialService?: AppCredentialService;
+  readonly oauthService?: OAuthService;
   readonly isProduction?: boolean;
   readonly trustProxy?: boolean | string | string[];
   readonly checkReady?: () => Promise<{ ok: boolean; detail?: string }>;
@@ -174,15 +178,29 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
         guards,
       });
     }
+    if (options.oauthService) {
+      registerOAuthRoutes(app, {
+        oauthService: options.oauthService,
+        guards,
+      });
+    }
   }
 
-  if (options.appCredentialService && options.playbookService) {
+  if (
+    (options.appCredentialService || options.oauthService) &&
+    options.playbookService
+  ) {
     registerExternalPlaybookRoutes(app, {
       appCredentialService: options.appCredentialService,
+      oauthService: options.oauthService,
       playbookService: options.playbookService,
       maxTimeoutMs: options.externalMaxTimeoutMs,
     });
   }
+
+  registerCliDistributionRoutes(app, {
+    isProduction: options.isProduction ?? false,
+  });
 
   return app;
 }

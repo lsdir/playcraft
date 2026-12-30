@@ -190,6 +190,8 @@ export class InMemoryAppCredentialRepository
       return {
         id: cred.id,
         tenantId: cred.tenantId,
+        tenantCode: cred.tenantId,
+        tenantName: cred.tenantId,
         tenantStatus: this.#resolveTenantStatus(cred.tenantId),
         name: cred.name,
         rpsLimit: cred.rpsLimit,

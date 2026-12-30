@@ -16,6 +16,7 @@ import type {
   ModelProtocol,
   ModelRef,
   OperationLogOutcome,
+  PermissionCode,
   PlaybookAiMessageMetadata,
   PlaybookDraft,
   PlaybookExecutionLog,
@@ -415,6 +416,10 @@ export const playbookInvocations = pgTable(
     logs: jsonb("logs").$type<PlaybookExecutionLog[]>().notNull().default([]),
     executor: jsonb("executor").$type<PlaybookExecutorInfo | null>(),
     durationMs: integer("duration_ms"),
+    credentialId: uuid("credential_id").references(
+      (): AnyPgColumn => appCredentials.id,
+      { onDelete: "set null" },
+    ),
     createdBy: varchar("created_by", { length: 64 }).notNull().default(""),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
@@ -440,6 +445,11 @@ export const playbookInvocations = pgTable(
     index("playbook_invocations_tenant_status_idx").on(
       table.tenantId,
       table.status,
+      table.createdAt,
+    ),
+    index("playbook_invocations_tenant_credential_idx").on(
+      table.tenantId,
+      table.credentialId,
       table.createdAt,
     ),
   ],
@@ -749,5 +759,47 @@ export const appCredentialLogs = pgTable(
       table.createdAt,
     ),
     index("app_credential_logs_created_at_idx").on(table.createdAt),
+  ],
+);
+
+export const oauthTokens = pgTable(
+  "oauth_tokens",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    clientId: varchar("client_id", { length: 64 }).notNull(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    permissions: jsonb("permissions")
+      .$type<PermissionCode[]>()
+      .notNull()
+      .default([]),
+    accessTokenHash: varchar("access_token_hash", { length: 64 }).notNull(),
+    refreshTokenHash: varchar("refresh_token_hash", { length: 64 }).notNull(),
+    accessExpiresAt: timestamp("access_expires_at", {
+      withTimezone: true,
+    }).notNull(),
+    refreshExpiresAt: timestamp("refresh_expires_at", {
+      withTimezone: true,
+    }).notNull(),
+    deviceLabel: varchar("device_label", { length: 128 }).notNull().default(""),
+    lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("oauth_tokens_access_token_hash_unique").on(
+      table.accessTokenHash,
+    ),
+    uniqueIndex("oauth_tokens_refresh_token_hash_unique").on(
+      table.refreshTokenHash,
+    ),
+    index("oauth_tokens_user_revoked_idx").on(table.userId, table.revokedAt),
+    index("oauth_tokens_refresh_expires_idx").on(table.refreshExpiresAt),
   ],
 );

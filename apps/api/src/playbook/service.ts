@@ -5,6 +5,13 @@ import {
   type CreatePlaybookRequest,
   DEFAULT_PLAYBOOK_TIMEOUT_MS,
   DEFAULT_RUNTIME_MAX_TIMEOUT_MS,
+  type ExternalPlaybookDetail,
+  type ExternalPlaybookDraft,
+  type ExternalPlaybookSummary,
+  type ExternalPublishPlaybookRequest,
+  type ExternalUpdatePlaybookDraftRequest,
+  type ExternalVerifyPlaybookRequest,
+  type ListExternalExecutionsQuery,
   type ListPlaybooksQuery,
   type ModelRef,
   type PaginatedResult,
@@ -16,6 +23,7 @@ import {
   type PlaybookDetail,
   type PlaybookDraft,
   type PlaybookExecutionDetail,
+  type PlaybookExecutionItem,
   type PlaybookExecutionLog,
   type PlaybookExecutionRequest,
   type PlaybookExecutionResult,
@@ -28,6 +36,8 @@ import {
   type PlaybookRuntimeHealth,
   type PlaybookStatus,
   type PlaybookTestCase,
+  type PlaybookVerifyCaseResult,
+  type PlaybookVerifyResult,
   type PlaybookVersionItem,
   type PublishPlaybookRequest,
   type ResolvedPlaybookDependency,
@@ -196,22 +206,7 @@ function toPlaybookDetail(
   };
 }
 
-export interface PlaybookVerifyCaseResult {
-  id: string;
-  name: string;
-  passed: boolean;
-  durationMs: number;
-  actualOutput?: Record<string, unknown> | null;
-  expectedOutput?: Record<string, unknown>;
-  errorMessage?: string;
-}
-
-export interface PlaybookVerifyResult {
-  ok: boolean;
-  staticCheck: StaticCheckResult;
-  testResults: PlaybookVerifyCaseResult[];
-  logs: PlaybookExecutionLog[];
-}
+export type { PlaybookVerifyCaseResult, PlaybookVerifyResult };
 
 export interface PlaybookCallbackOptions {
   readonly secret: string;
@@ -1934,7 +1929,127 @@ export class PlaybookService {
     };
   }
 
-  async invokePublishedPlaybookByCode(
+  async listExternalPublishedPlaybooks(
+    tenantId: string,
+    query: {
+      keyword?: string;
+      page?: number;
+      pageSize?: number;
+      allowedPlaybookIds?: ReadonlySet<string>;
+    },
+  ): Promise<PaginatedResult<ExternalPlaybookSummary>> {
+    const { page, pageSize } = normalizePagination(query.page, query.pageSize);
+    if (query.allowedPlaybookIds && query.allowedPlaybookIds.size === 0) {
+      return { items: [], total: 0, page, pageSize };
+    }
+
+    // For app credentials with explicit whitelist, filter published items against grants.
+    if (query.allowedPlaybookIds) {
+      const allPublished = await this.#repo.listPage({
+        tenantId,
+        keyword: query.keyword?.trim() || undefined,
+        status: "published",
+        page: 1,
+        pageSize: 500,
+      });
+      const matched = allPublished.items
+        .filter(
+          (row) =>
+            row.activeVersion !== null &&
+            query.allowedPlaybookIds?.has(row.playbook.id),
+        )
+        .map(
+          (row): ExternalPlaybookSummary => ({
+            id: row.playbook.id,
+            code: row.playbook.code,
+            name: row.playbook.name,
+            description: row.playbook.description,
+            activeVersion: row.activeVersion?.version ?? 1,
+            activeVersionId: row.activeVersion?.id ?? "",
+            updatedAt: row.playbook.updatedAt.toISOString(),
+          }),
+        );
+      const start = (page - 1) * pageSize;
+      return {
+        items: matched.slice(start, start + pageSize),
+        total: matched.length,
+        page,
+        pageSize,
+      };
+    }
+
+    const result = await this.#repo.listPage({
+      tenantId,
+      keyword: query.keyword?.trim() || undefined,
+      status: "published",
+      page,
+      pageSize,
+    });
+    const items = result.items
+      .filter((row) => row.activeVersion !== null)
+      .map(
+        (row): ExternalPlaybookSummary => ({
+          id: row.playbook.id,
+          code: row.playbook.code,
+          name: row.playbook.name,
+          description: row.playbook.description,
+          activeVersion: row.activeVersion?.version ?? 1,
+          activeVersionId: row.activeVersion?.id ?? "",
+          updatedAt: row.playbook.updatedAt.toISOString(),
+        }),
+      );
+    return { items, total: result.total, page, pageSize };
+  }
+
+  async getExternalPublishedPlaybookByCode(
+    tenantId: string,
+    code: string,
+    options?: { readonly allowedPlaybookIds?: ReadonlySet<string> },
+  ): Promise<ExternalPlaybookDetail> {
+    const pb = await this.#repo.findByCode(tenantId, code);
+    if (!pb) {
+      throw new AppError(404, "PLAYBOOK_NOT_FOUND", "剧本不存在");
+    }
+    if (options?.allowedPlaybookIds && !options.allowedPlaybookIds.has(pb.id)) {
+      throw new AppError(
+        403,
+        "PLAYBOOK_ACCESS_DENIED",
+        "当前应用凭证无权访问该剧本",
+      );
+    }
+    if (pb.status !== "published" || !pb.activeVersionId) {
+      throw new AppError(
+        409,
+        "PLAYBOOK_NOT_AVAILABLE",
+        "目标剧本未发布或已停用",
+      );
+    }
+    const active = await this.#repo.findVersionById(
+      tenantId,
+      pb.id,
+      pb.activeVersionId,
+    );
+    if (!active) {
+      throw new AppError(
+        409,
+        "PLAYBOOK_NOT_AVAILABLE",
+        "目标剧本未发布或已停用",
+      );
+    }
+    return {
+      id: pb.id,
+      code: pb.code,
+      name: pb.name,
+      description: pb.description,
+      activeVersion: active.version,
+      activeVersionId: active.id,
+      inputSchema: active.schemas.input,
+      outputSchema: active.schemas.output,
+      updatedAt: pb.updatedAt.toISOString(),
+    };
+  }
+
+  async submitPublishedPlaybookByCode(
     tenantId: string,
     code: string,
     payload: {
@@ -1943,14 +2058,15 @@ export class PlaybookService {
       timeoutMs?: number;
       traceId?: string;
       actorUsername: string;
-      allowedPlaybookIds: ReadonlySet<string>;
+      credentialId?: string | null;
+      allowedPlaybookIds?: ReadonlySet<string>;
     },
-  ): Promise<PlaybookExecutionResult> {
+  ): Promise<PlaybookInvocationAccepted> {
     const pb = await this.#repo.findByCode(tenantId, code);
     if (!pb) {
       throw new AppError(404, "PLAYBOOK_NOT_FOUND", "剧本不存在");
     }
-    if (!payload.allowedPlaybookIds.has(pb.id)) {
+    if (payload.allowedPlaybookIds && !payload.allowedPlaybookIds.has(pb.id)) {
       throw new AppError(
         403,
         "PLAYBOOK_ACCESS_DENIED",
@@ -1975,15 +2091,235 @@ export class PlaybookService {
       targetVersionId = matched.id;
     }
 
-    return this.invokePlaybook(tenantId, pb.id, {
+    return this.submitPlaybookInvocation(tenantId, pb.id, {
       input: payload.input,
       versionId: targetVersionId,
       useDraft: false,
       timeoutMs: payload.timeoutMs,
       traceId: payload.traceId,
       actorUsername: payload.actorUsername,
+      credentialId: payload.credentialId ?? null,
       source: "api",
     });
+  }
+
+  async getExternalExecution(
+    tenantId: string,
+    executionId: string,
+    access:
+      | { readonly kind: "app_credential"; readonly credentialId: string }
+      | {
+          readonly kind: "oauth_user";
+          readonly actorUsername: string;
+          readonly canReadAll: boolean;
+        },
+  ): Promise<PlaybookExecutionDetail> {
+    const executionRepo = this.#requireExecutionRepo();
+    const detail = await executionRepo.findById(tenantId, executionId);
+    if (!detail) {
+      throw new AppError(404, "EXECUTION_NOT_FOUND", "执行记录不存在");
+    }
+    if (access.kind === "app_credential") {
+      if (detail.credentialId !== access.credentialId) {
+        throw new AppError(403, "FORBIDDEN", "当前应用凭证无权查看该执行记录");
+      }
+      return { ...detail, executor: null, logs: [] };
+    }
+    if (!access.canReadAll && detail.createdBy !== access.actorUsername) {
+      throw new AppError(403, "FORBIDDEN", "没有查看该执行记录的权限");
+    }
+    return detail;
+  }
+
+  async cancelExternalExecution(
+    tenantId: string,
+    executionId: string,
+    access:
+      | { readonly kind: "app_credential"; readonly credentialId: string }
+      | {
+          readonly kind: "oauth_user";
+          readonly actorUsername: string;
+          readonly canCancelAll: boolean;
+        },
+  ): Promise<PlaybookExecutionDetail> {
+    const executionRepo = this.#requireExecutionRepo();
+    const existing = await executionRepo.findById(tenantId, executionId);
+    if (!existing) {
+      throw new AppError(404, "EXECUTION_NOT_FOUND", "执行记录不存在");
+    }
+    if (access.kind === "app_credential") {
+      if (existing.credentialId !== access.credentialId) {
+        throw new AppError(403, "FORBIDDEN", "当前应用凭证无权取消该执行记录");
+      }
+      const cancelled = await this.cancelExecution(tenantId, executionId, {
+        canCancelAll: true,
+      });
+      return { ...cancelled, executor: null, logs: [] };
+    }
+    return this.cancelExecution(tenantId, executionId, {
+      actorUsername: access.actorUsername,
+      canCancelAll: access.canCancelAll,
+    });
+  }
+
+  async listExternalExecutions(
+    tenantId: string,
+    query: ListExternalExecutionsQuery,
+    access:
+      | { readonly kind: "app_credential"; readonly credentialId: string }
+      | {
+          readonly kind: "oauth_user";
+          readonly actorUsername: string;
+          readonly canReadAll: boolean;
+        },
+  ): Promise<PaginatedResult<PlaybookExecutionItem>> {
+    const executionRepo = this.#requireExecutionRepo();
+    const page =
+      typeof query.page === "number" && Number.isFinite(query.page)
+        ? Math.max(1, Math.trunc(query.page))
+        : 1;
+    const pageSize =
+      typeof query.pageSize === "number" && Number.isFinite(query.pageSize)
+        ? Math.min(100, Math.max(1, Math.trunc(query.pageSize)))
+        : 20;
+
+    let playbookId: string | undefined;
+    const playbookCode = query.playbookCode?.trim();
+    if (playbookCode) {
+      const pb = await this.#repo.findByCode(tenantId, playbookCode);
+      if (!pb) {
+        return { items: [], total: 0, page, pageSize };
+      }
+      playbookId = pb.id;
+    }
+
+    const fromDate = query.from ? new Date(query.from) : undefined;
+    const toDate = query.to ? new Date(query.to) : undefined;
+    const validFrom =
+      fromDate && !Number.isNaN(fromDate.getTime()) ? fromDate : undefined;
+    const validTo =
+      toDate && !Number.isNaN(toDate.getTime()) ? toDate : undefined;
+
+    const result = await executionRepo.listPage({
+      tenantId,
+      page,
+      pageSize,
+      playbookId,
+      traceId: query.traceId?.trim() || undefined,
+      status: query.status,
+      source: query.source,
+      keyword: query.keyword?.trim() || undefined,
+      from: validFrom,
+      to: validTo,
+      ...(access.kind === "app_credential"
+        ? { credentialId: access.credentialId }
+        : access.canReadAll
+          ? {}
+          : { createdBy: access.actorUsername }),
+    });
+
+    if (access.kind === "app_credential") {
+      return {
+        ...result,
+        items: result.items.map((item) => ({ ...item, executor: null })),
+      };
+    }
+    return result;
+  }
+
+  async getExternalPlaybookDraftByCode(
+    tenantId: string,
+    code: string,
+  ): Promise<ExternalPlaybookDraft> {
+    const pb = await this.#repo.findByCode(tenantId, code);
+    if (!pb) {
+      throw new AppError(404, "PLAYBOOK_NOT_FOUND", "剧本不存在");
+    }
+    const active = await this.#repo.findActiveVersion(tenantId, pb.id);
+    const editable = resolveEditableDraft(pb, active);
+    return {
+      id: pb.id,
+      code: pb.code,
+      name: pb.name,
+      description: pb.description,
+      status: pb.status,
+      activeVersion: active?.version ?? null,
+      hasDraft: pb.draft !== null,
+      sop: editable.sop,
+      sourceCode: editable.sourceCode,
+      inputSchema: editable.schemas.input,
+      outputSchema: editable.schemas.output,
+      testCases: editable.testCases,
+      updatedAt: pb.updatedAt.toISOString(),
+    };
+  }
+
+  async updateExternalPlaybookDraftByCode(
+    tenantId: string,
+    code: string,
+    actorUsername: string,
+    payload: ExternalUpdatePlaybookDraftRequest,
+    connectorAccessFilter?: {
+      readonly userId: string;
+      readonly roleIds: readonly string[];
+    },
+  ): Promise<ExternalPlaybookDraft> {
+    const pb = await this.#repo.findByCode(tenantId, code);
+    if (!pb) {
+      throw new AppError(404, "PLAYBOOK_NOT_FOUND", "剧本不存在");
+    }
+    await this.updateDraft(
+      tenantId,
+      pb.id,
+      actorUsername,
+      {
+        name: payload.name,
+        description: payload.description,
+        sop: payload.sop,
+        draftCode: payload.sourceCode,
+        draftInputSchema: payload.inputSchema,
+        draftOutputSchema: payload.outputSchema,
+        testCases: payload.testCases,
+      },
+      connectorAccessFilter,
+    );
+    return this.getExternalPlaybookDraftByCode(tenantId, code);
+  }
+
+  async verifyExternalPlaybookByCode(
+    tenantId: string,
+    code: string,
+    override?: ExternalVerifyPlaybookRequest,
+  ): Promise<PlaybookVerifyResult> {
+    const pb = await this.#repo.findByCode(tenantId, code);
+    if (!pb) {
+      throw new AppError(404, "PLAYBOOK_NOT_FOUND", "剧本不存在");
+    }
+    return this.verifyDraft(tenantId, pb.id, override);
+  }
+
+  async publishExternalPlaybookByCode(
+    tenantId: string,
+    code: string,
+    actorUsername: string,
+    payload: ExternalPublishPlaybookRequest,
+    connectorAccessFilter?: {
+      readonly userId: string;
+      readonly roleIds: readonly string[];
+    },
+  ): Promise<ExternalPlaybookDetail> {
+    const pb = await this.#repo.findByCode(tenantId, code);
+    if (!pb) {
+      throw new AppError(404, "PLAYBOOK_NOT_FOUND", "剧本不存在");
+    }
+    await this.publishPlaybook(
+      tenantId,
+      pb.id,
+      actorUsername,
+      { changelog: payload.changelog },
+      connectorAccessFilter,
+    );
+    return this.getExternalPublishedPlaybookByCode(tenantId, code);
   }
 
   async #prepareInvocation(
@@ -2188,6 +2524,7 @@ export class PlaybookService {
     versionId: string | null;
     source?: PlaybookExecutionSource;
     input: Record<string, unknown>;
+    credentialId?: string | null;
     actorUsername?: string;
   }): Promise<void> {
     if (!this.#executionRepo) return;
@@ -2201,6 +2538,7 @@ export class PlaybookService {
       source: params.source ?? "test_run",
       status: "created",
       input: toRedactedRecord(params.input),
+      credentialId: params.credentialId ?? null,
       createdBy: params.actorUsername ?? "",
     });
   }
@@ -2327,6 +2665,7 @@ export class PlaybookService {
       parentExecutionId?: string;
       callDepth?: number;
       actorUsername?: string;
+      credentialId?: string | null;
       source?: PlaybookExecutionSource;
     },
   ): Promise<PlaybookInvocationAccepted> {
@@ -2352,6 +2691,7 @@ export class PlaybookService {
       versionId: targetVersionId,
       source: payload.source,
       input,
+      credentialId: payload.credentialId ?? null,
       actorUsername: payload.actorUsername,
     });
 
@@ -2394,7 +2734,6 @@ export class PlaybookService {
 
     return {
       executionId: invocationId,
-      invocationId,
       traceId,
       status: "pending",
       createdAt: createdAt.toISOString(),

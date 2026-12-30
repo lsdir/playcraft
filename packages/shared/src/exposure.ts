@@ -1,0 +1,160 @@
+import type { PageQuery } from "./admin.js";
+import type { PermissionCode } from "./permissions.js";
+import type {
+  PlaybookExecutionDetail,
+  PlaybookExecutionItem,
+  PlaybookExecutionSource,
+  PlaybookExecutionStatus,
+  PlaybookInvocationAccepted,
+} from "./playbook-execution.js";
+import type {
+  PlaybookStatus,
+  PlaybookTestCase,
+  PlaybookVerifyResult,
+} from "./playbook.js";
+import type { TenantRef } from "./tenant.js";
+
+export const OAUTH_CLI_CLIENT_ID = "playcraft-cli";
+
+export const OAUTH_ACCESS_TOKEN_PREFIX = "pc_oat_";
+export const OAUTH_REFRESH_TOKEN_PREFIX = "pc_ort_";
+
+export const OAUTH_DEFAULT_CLI_PERMISSIONS: readonly PermissionCode[] = [
+  "playbook:read",
+  "playbook:write",
+  "playbook_execution:read",
+] as const;
+
+export const OAUTH_ALLOWED_PERMISSIONS: readonly PermissionCode[] = [
+  "playbook:read",
+  "playbook:write",
+  "playbook_execution:read",
+] as const;
+
+export interface OAuthAuthorizeRequest {
+  clientId: string;
+  redirectUri: string;
+  state?: string;
+  codeChallenge: string;
+  codeChallengeMethod: "S256";
+  tenantId: string;
+  permissions: PermissionCode[];
+  deviceLabel?: string;
+}
+
+export interface OAuthAuthorizeResponse {
+  redirectUrl: string;
+}
+
+export interface OAuthTokenResponse {
+  tokenType: "Bearer";
+  accessToken: string;
+  refreshToken: string;
+  expiresIn: number;
+  refreshExpiresIn: number;
+  permissions: PermissionCode[];
+  tenant: TenantRef;
+}
+
+export interface OAuthTokenSessionItem {
+  id: string;
+  clientId: string;
+  tenantId: string;
+  tenantCode: string;
+  tenantName: string;
+  permissions: PermissionCode[];
+  deviceLabel: string;
+  lastUsedAt: string | null;
+  accessExpiresAt: string;
+  refreshExpiresAt: string;
+  createdAt: string;
+}
+
+export type ExternalAuthType = "app_credential" | "oauth_user";
+
+export interface ExternalWhoamiResponse {
+  authType: ExternalAuthType;
+  actor: string;
+  tenant: TenantRef;
+  permissions: PermissionCode[];
+  credentialId?: string;
+  credentialName?: string;
+  userId?: string;
+  username?: string;
+}
+
+export interface ExternalPlaybookSummary {
+  id: string;
+  code: string;
+  name: string;
+  description: string;
+  activeVersion: number;
+  activeVersionId: string;
+  updatedAt: string;
+}
+
+export interface ExternalPlaybookDetail extends ExternalPlaybookSummary {
+  inputSchema: Record<string, unknown>;
+  outputSchema: Record<string, unknown>;
+}
+
+export interface ExternalSubmitExecutionRequest {
+  input?: Record<string, unknown>;
+  version?: number;
+  timeoutMs?: number;
+}
+
+export type ExternalSubmitExecutionResponse = PlaybookInvocationAccepted;
+
+export type ExternalExecutionItem = PlaybookExecutionItem;
+
+export type ExternalExecutionDetail = PlaybookExecutionDetail;
+
+export interface ListExternalExecutionsQuery extends PageQuery {
+  playbookCode?: string;
+  traceId?: string;
+  status?: PlaybookExecutionStatus;
+  source?: PlaybookExecutionSource;
+  keyword?: string;
+  from?: string;
+  to?: string;
+}
+
+export interface ExternalPlaybookDraft {
+  id: string;
+  code: string;
+  name: string;
+  description: string;
+  status: PlaybookStatus;
+  activeVersion: number | null;
+  hasDraft: boolean;
+  sop: string;
+  sourceCode: string;
+  inputSchema: Record<string, unknown>;
+  outputSchema: Record<string, unknown>;
+  testCases: PlaybookTestCase[];
+  updatedAt: string;
+}
+
+export interface ExternalUpdatePlaybookDraftRequest {
+  name?: string;
+  description?: string;
+  sop?: string;
+  sourceCode?: string;
+  inputSchema?: Record<string, unknown>;
+  outputSchema?: Record<string, unknown>;
+  testCases?: PlaybookTestCase[];
+}
+
+export interface ExternalVerifyPlaybookRequest {
+  sourceCode?: string;
+  inputSchema?: Record<string, unknown>;
+  outputSchema?: Record<string, unknown>;
+  testCases?: PlaybookTestCase[];
+}
+
+export interface ExternalPublishPlaybookRequest {
+  changelog?: string;
+}
+
+export type ExternalVerifyPlaybookResponse = PlaybookVerifyResult;

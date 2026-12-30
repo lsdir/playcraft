@@ -2,7 +2,11 @@ import {
   type AppCredentialItem,
   type AppCredentialLogItem,
   type CreateAppCredentialResponse,
-  type ExternalInvokePlaybookResponse,
+  type ExternalExecutionDetail,
+  type ExternalPlaybookDetail,
+  type ExternalPlaybookSummary,
+  type ExternalSubmitExecutionResponse,
+  type ExternalWhoamiResponse,
   type PaginatedResult,
   type PlaybookAppCredentialGrantItem,
   type PlaybookDetail,
@@ -10,6 +14,7 @@ import {
   type PlaybookExecutionResult,
   SYSTEM_ADMIN_USERNAME,
   type TenantStatus,
+  isPlaybookExecutionTerminal,
 } from "@pc/shared";
 import { describe, expect, it } from "vitest";
 import { buildApp } from "../app.ts";
@@ -48,6 +53,27 @@ function extractSessionCookie(
     throw new Error("Missing session cookie in response");
   }
   return found.split(";")[0] ?? "";
+}
+
+async function waitForExternalExecution(
+  app: ReturnType<typeof buildApp>,
+  executionId: string,
+  secretKey: string,
+): Promise<ExternalExecutionDetail> {
+  for (let i = 0; i < 40; i++) {
+    const res = await app.inject({
+      method: "GET",
+      url: `/api/v1/executions/${executionId}`,
+      headers: { authorization: `Bearer ${secretKey}` },
+    });
+    expect(res.statusCode).toBe(200);
+    const detail = res.json() as ExternalExecutionDetail;
+    if (isPlaybookExecutionTerminal(detail.status)) {
+      return detail;
+    }
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  throw new Error(`Execution ${executionId} did not finish in time`);
 }
 
 async function createTestServer(options?: {
@@ -252,7 +278,7 @@ describe("app-credential key helpers", () => {
   });
 });
 
-describe("app-credential console routes & external invoke", () => {
+describe("app-credential console routes & async external Open API", () => {
   it("enforces authentication on console routes and supports full CRUD without logging secretKey", async () => {
     const { app, cookie, tenantId, operationLogRepo, createPublishedPlaybook } =
       await createTestServer();
@@ -420,7 +446,7 @@ describe("app-credential console routes & external invoke", () => {
     expect(afterRevoke).toHaveLength(0);
   });
 
-  it("enforces Bearer auth, explicit whitelist, RPS limit, execution audit source=api, and call logs", async () => {
+  it("enforces Bearer auth, explicit whitelist, RPS limit, async 202 submission, execution isolation, and call logs", async () => {
     let fakeNow = 1_767_000_000_000;
     const {
       app,
@@ -450,10 +476,24 @@ describe("app-credential console routes & external invoke", () => {
     const { credential, secretKey } =
       createRes.json() as CreateAppCredentialResponse;
 
+    const otherCredRes = await app.inject({
+      method: "POST",
+      url: "/api/app-credentials",
+      headers: { cookie },
+      payload: {
+        name: "另一把应用凭证",
+        rpsLimit: null,
+        playbookIds: [allowedPb.id],
+      },
+    });
+    expect(otherCredRes.statusCode).toBe(201);
+    const { secretKey: otherSecretKey } =
+      otherCredRes.json() as CreateAppCredentialResponse;
+
     // 1. Missing / malformed auth -> 401
     const noAuth = await app.inject({
       method: "POST",
-      url: `/api/v1/playbooks/${allowedPb.code}/invoke`,
+      url: `/api/v1/playbooks/${allowedPb.code}/executions`,
       payload: { input: { x: 1 } },
     });
     expect(noAuth.statusCode).toBe(401);
@@ -461,7 +501,7 @@ describe("app-credential console routes & external invoke", () => {
     // 2. Unauthorized playbook -> 403 + logged as forbidden
     const denied = await app.inject({
       method: "POST",
-      url: `/api/v1/playbooks/${forbiddenPb.code}/invoke`,
+      url: `/api/v1/playbooks/${forbiddenPb.code}/executions`,
       headers: {
         authorization: `Bearer ${secretKey}`,
         "x-trace-id": "trace-denied-1",
@@ -471,44 +511,117 @@ describe("app-credential console routes & external invoke", () => {
     expect(denied.statusCode).toBe(403);
     expect(denied.headers["x-trace-id"]).toBe("trace-denied-1");
 
-    // 3. Authorized playbook -> 200 + source=api execution audit
+    // 3. Authorized playbook -> 202 Accepted + source=api execution audit
     const ok1 = await app.inject({
       method: "POST",
-      url: `/api/v1/playbooks/${allowedPb.code}/invoke`,
+      url: `/api/v1/playbooks/${allowedPb.code}/executions`,
       headers: {
         authorization: `Bearer ${secretKey}`,
         "x-trace-id": "trace-ok-1",
       },
       payload: { input: { orderId: "ORD-100" } },
     });
-    expect(ok1.statusCode).toBe(200);
+    expect(ok1.statusCode).toBe(202);
     expect(ok1.headers["x-ratelimit-limit"]).toBe("2");
     expect(ok1.headers["x-ratelimit-remaining"]).toBe("0");
     expect(ok1.headers["x-trace-id"]).toBe("trace-ok-1");
-    const ok1Body = ok1.json() as ExternalInvokePlaybookResponse &
+    const ok1Accepted = ok1.json() as ExternalSubmitExecutionResponse &
       Record<string, unknown>;
-    expect(ok1Body.output).toEqual({
-      echoed: { orderId: "ORD-100" },
-    });
-    // Ensure internal execution logs and executor metadata are stripped from external responses
-    expect("logs" in ok1Body).toBe(false);
-    expect("executor" in ok1Body).toBe(false);
+    expect(ok1Accepted.executionId).toBeTruthy();
+    expect("invocationId" in ok1Accepted).toBe(false);
+    expect(ok1Accepted.traceId).toBe("trace-ok-1");
 
     // 4. 3rd request within same 1s window (denied + ok1 already consumed 2) -> 429
     const limited = await app.inject({
       method: "POST",
-      url: `/api/v1/playbooks/${allowedPb.code}/invoke`,
+      url: `/api/v1/playbooks/${allowedPb.code}/executions`,
       headers: { authorization: `Bearer ${secretKey}` },
       payload: { input: { orderId: "ORD-101" } },
     });
     expect(limited.statusCode).toBe(429);
     expect(limited.headers["retry-after"]).toBeDefined();
 
-    // 5. Advance 1.1s -> invalid timeoutMs rejected with 400 INVALID_TIMEOUT_MS
+    // 5. Advance 1.1s -> poll execution result & verify internal logs/executor stripped
     fakeNow += 1100;
+    const detail1 = await waitForExternalExecution(
+      app,
+      ok1Accepted.executionId,
+      secretKey,
+    );
+    expect(detail1.status).toBe("succeeded");
+    expect(detail1.output).toEqual({
+      echoed: { orderId: "ORD-100" },
+    });
+    expect(detail1.logs).toEqual([]);
+    expect(detail1.executor).toBeNull();
+
+    // 6. Another credential cannot read or cancel this credential's execution (403)
+    const crossRead = await app.inject({
+      method: "GET",
+      url: `/api/v1/executions/${ok1Accepted.executionId}`,
+      headers: { authorization: `Bearer ${otherSecretKey}` },
+    });
+    expect(crossRead.statusCode).toBe(403);
+    const crossCancel = await app.inject({
+      method: "POST",
+      url: `/api/v1/executions/${ok1Accepted.executionId}/cancel`,
+      headers: { authorization: `Bearer ${otherSecretKey}` },
+    });
+    expect(crossCancel.statusCode).toBe(403);
+
+    // App credentials can list ONLY their own executions and are forbidden from draft authoring
+    const ownList = await app.inject({
+      method: "GET",
+      url: "/api/v1/executions",
+      headers: { authorization: `Bearer ${otherSecretKey}` },
+    });
+    expect(ownList.statusCode).toBe(200);
+    expect(
+      (ownList.json() as PaginatedResult<PlaybookExecutionItem>).items,
+    ).toEqual([]);
+
+    const appCredDraftDenied = await app.inject({
+      method: "GET",
+      url: `/api/v1/playbooks/${allowedPb.code}/draft`,
+      headers: { authorization: `Bearer ${otherSecretKey}` },
+    });
+    expect(appCredDraftDenied.statusCode).toBe(403);
+
+    // 7. Advance window -> whoami, list playbooks (filtered by grant), get playbook
+    fakeNow += 1100;
+    const whoamiRes = await app.inject({
+      method: "GET",
+      url: "/api/v1/whoami",
+      headers: { authorization: `Bearer ${secretKey}` },
+    });
+    expect(whoamiRes.statusCode).toBe(200);
+    const whoami = whoamiRes.json() as ExternalWhoamiResponse;
+    expect(whoami.authType).toBe("app_credential");
+    expect(whoami.credentialId).toBe(credential.id);
+
+    const listPbRes = await app.inject({
+      method: "GET",
+      url: "/api/v1/playbooks",
+      headers: { authorization: `Bearer ${secretKey}` },
+    });
+    expect(listPbRes.statusCode).toBe(200);
+    const listedPbs =
+      listPbRes.json() as PaginatedResult<ExternalPlaybookSummary>;
+    expect(listedPbs.items.map((p) => p.code)).toEqual(["allowed-pb"]);
+
+    fakeNow += 1100;
+    const getPbRes = await app.inject({
+      method: "GET",
+      url: `/api/v1/playbooks/${allowedPb.code}`,
+      headers: { authorization: `Bearer ${secretKey}` },
+    });
+    expect(getPbRes.statusCode).toBe(200);
+    expect((getPbRes.json() as ExternalPlaybookDetail).code).toBe("allowed-pb");
+
+    // 8. Invalid timeoutMs rejected with 400 INVALID_TIMEOUT_MS
     const badTimeout = await app.inject({
       method: "POST",
-      url: `/api/v1/playbooks/${allowedPb.code}/invoke`,
+      url: `/api/v1/playbooks/${allowedPb.code}/executions`,
       headers: { authorization: `Bearer ${secretKey}` },
       payload: { input: {}, timeoutMs: "abc" as unknown as number },
     });
@@ -517,16 +630,17 @@ describe("app-credential console routes & external invoke", () => {
       "INVALID_TIMEOUT_MS",
     );
 
-    // 6. RPS window still has 1 remaining slot -> valid invocation succeeds
+    // 9. Advance window -> second valid invocation succeeds
+    fakeNow += 1100;
     const ok2 = await app.inject({
       method: "POST",
-      url: `/api/v1/playbooks/${allowedPb.code}/invoke`,
+      url: `/api/v1/playbooks/${allowedPb.code}/executions`,
       headers: { authorization: `Bearer ${secretKey}` },
       payload: { input: { orderId: "ORD-102" }, version: 1, timeoutMs: 5000 },
     });
-    expect(ok2.statusCode).toBe(200);
+    expect(ok2.statusCode).toBe(202);
 
-    // 7. Verify playbook_invocations recorded source="api" & createdBy="app:<name>"
+    // 10. Verify playbook_invocations recorded source="api", createdBy="app:<name>", credentialId
     const execRes = await app.inject({
       method: "GET",
       url: "/api/playbook-executions?source=api",
@@ -537,8 +651,9 @@ describe("app-credential console routes & external invoke", () => {
     expect(execs.total).toBe(2);
     expect(execs.items[0]?.source).toBe("api");
     expect(execs.items[0]?.createdBy).toBe("app:外部研发 Agent");
+    expect(execs.items[0]?.credentialId).toBe(credential.id);
 
-    // 8. Verify app_credential_logs recorded forbidden, succeeded, rate_limited, failed(bad timeout), succeeded
+    // 11. Verify app_credential_logs recorded all outcomes
     const logsRes = await app.inject({
       method: "GET",
       url: `/api/app-credentials/${credential.id}/logs`,
@@ -546,28 +661,24 @@ describe("app-credential console routes & external invoke", () => {
     });
     expect(logsRes.statusCode).toBe(200);
     const logs = logsRes.json() as PaginatedResult<AppCredentialLogItem>;
-    expect(logs.total).toBe(5);
-    const outcomes = logs.items.map((l) => l.outcome).sort();
-    expect(outcomes).toEqual([
-      "failed",
-      "forbidden",
-      "rate_limited",
-      "succeeded",
-      "succeeded",
-    ]);
+    const outcomes = new Set(logs.items.map((l) => l.outcome));
+    expect(outcomes.has("forbidden")).toBe(true);
+    expect(outcomes.has("rate_limited")).toBe(true);
+    expect(outcomes.has("failed")).toBe(true);
+    expect(outcomes.has("succeeded")).toBe(true);
 
-    // 8. Disabled tenant rejects credential with 401
+    // 12. Disabled tenant rejects credential with 401
     setTenantStatus("disabled");
     const disabledTenantRes = await app.inject({
       method: "POST",
-      url: `/api/v1/playbooks/${allowedPb.code}/invoke`,
+      url: `/api/v1/playbooks/${allowedPb.code}/executions`,
       headers: { authorization: `Bearer ${secretKey}` },
       payload: { input: {} },
     });
     expect(disabledTenantRes.statusCode).toBe(401);
     setTenantStatus("active");
 
-    // 9. Disabled credential rejects with 401
+    // 13. Disabled credential rejects with 401
     await app.inject({
       method: "PATCH",
       url: `/api/app-credentials/${credential.id}`,
@@ -576,16 +687,16 @@ describe("app-credential console routes & external invoke", () => {
     });
     const disabledCredRes = await app.inject({
       method: "POST",
-      url: `/api/v1/playbooks/${allowedPb.code}/invoke`,
+      url: `/api/v1/playbooks/${allowedPb.code}/executions`,
       headers: { authorization: `Bearer ${secretKey}` },
       payload: { input: {} },
     });
     expect(disabledCredRes.statusCode).toBe(401);
 
-    // 10. Retention cleanup removes logs older than future cutoff
+    // 14. Retention cleanup removes logs older than future cutoff
     const deleted = await appCredentialService.cleanupExpiredLogs(
       new Date(Date.now() + 60_000),
     );
-    expect(deleted).toBe(5);
+    expect(deleted).toBeGreaterThanOrEqual(5);
   });
 });

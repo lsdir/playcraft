@@ -7,6 +7,7 @@ export * from "./agent-build.js";
 export * from "./app-credential.js";
 export * from "./auth.js";
 export * from "./connector.js";
+export * from "./exposure.js";
 export * from "./model.js";
 export * from "./operation-log.js";
 export * from "./permissions.js";

@@ -1,6 +1,7 @@
 import type { PageQuery } from "./admin.js";
 import type { AgentBuildJobSummary } from "./agent-build.js";
 import type { ConnectorType } from "./connector.js";
+import type { PlaybookExecutionLog } from "./playbook-runtime.js";
 
 export const PLAYBOOK_STATUSES = ["draft", "published", "disabled"] as const;
 export type PlaybookStatus = (typeof PLAYBOOK_STATUSES)[number];
@@ -193,6 +194,23 @@ export interface StaticCheckIssue {
 export interface StaticCheckResult {
   ok: boolean;
   issues: StaticCheckIssue[];
+}
+
+export interface PlaybookVerifyCaseResult {
+  id: string;
+  name: string;
+  passed: boolean;
+  durationMs: number;
+  actualOutput?: Record<string, unknown> | null;
+  expectedOutput?: Record<string, unknown>;
+  errorMessage?: string;
+}
+
+export interface PlaybookVerifyResult {
+  ok: boolean;
+  staticCheck: StaticCheckResult;
+  testResults: PlaybookVerifyCaseResult[];
+  logs: PlaybookExecutionLog[];
 }
 
 export type PlaybookAiScope = "sop" | "schema" | "tests" | "code";
