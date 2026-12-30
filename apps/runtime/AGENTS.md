@@ -12,11 +12,13 @@ belong here.
 ## Layout
 
 - `src/server.ts` — process entrypoint bootstrapping `RuntimeQueueWorker` plus a lightweight `GET /health` probe server (no task-push HTTP endpoints)
+- `src/config.ts` — typed environment configuration loader for `apps/runtime` (`RUNTIME_HEALTH_PORT`, concurrency, timeouts, shutdown grace)
 - `src/queue-worker.ts` — BullMQ pull workers (`pc-runtime-playbooks` and `pc-runtime-interactive`), cancellation Pub/Sub listener, Redis capacity heartbeats, event producer (`pc-runtime-events`), and graceful shutdown
 - `src/capacity.ts` — per-pool concurrency slot manager (`maxConcurrency` / `interactiveMaxConcurrency`), in-flight cancellation tracking, and saturation/draining snapshots
 - `src/executor.ts` — isolated child-process orchestration, stdio RPC routing for `ctx.connector` / `ctx.playbook` / `ctx.model`, and stdout line-buffer bounds
-- `src/worker.ts` — sandboxed execution entrypoint that disables direct network globals and runs with cleared `env` before loading user code
-- `src/connector-executor.ts` — controlled outbound HTTP executor (Origin lock, `redirect: "manual"`, SSRF blocking, context-aware placeholder escaping, response cap, timeout)
+- `src/sandbox-hook.ts` — Node.js `module.registerHooks` resolver enforcing the `ALLOWED_NODE_BUILTINS` allowlist inside sandboxed workers
+- `src/worker.ts` — sandboxed execution entrypoint that disables direct network globals, installs `sandbox-hook.ts`, intercepts `process.stdout.write`, and runs with cleared `env` before loading user code
+- `src/connector-executor.ts` — controlled outbound HTTP executor (Origin lock, `redirect: "manual"`, DNS + IP SSRF blocking, context-aware placeholder escaping, response cap, timeout)
 
 ## Rules
 

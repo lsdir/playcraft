@@ -3,17 +3,19 @@
 ## Purpose
 
 Fastify control plane for **Playcraft**: REST/HTTP APIs, authentication and
-RBAC, object storage access, internal runtime callbacks, and container
-orchestration. UI code belongs in `apps/web/`, container-side execution code
-belongs in `apps/runtime/`, and contracts shared across apps belong in
-`packages/shared/`.
+RBAC, external API credentials, object storage access, internal runtime
+callbacks, and BullMQ async runtime task dispatch. UI code belongs in
+`apps/web/`, isolated execution worker code belongs in `apps/runtime/`, and
+contracts shared across apps belong in `packages/shared/`.
 
 ## Layout
 
 - `drizzle/` — SQL database migrations and Drizzle migration metadata
 - `src/` — application entrypoint, Fastify instance assembly, runtime config, and shared HTTP error mapping
   - `src/routes/` — HTTP route handlers, request/response parsing, route-level auth guards, and declarative `config.audit` annotations; no raw SQL or storage internals
+  - `src/http/` — shared Fastify HTTP utilities (such as SSE streaming helpers)
   - `src/auth/` — authentication, session management, RBAC service, Redis-backed login rate limiting, password hashing, avatar normalization, built-in admin bootstrap, and auth repositories
+  - `src/app-credential/` — external Bearer API Key lifecycle, SHA-256 secret hashing, playbook grant whitelists, per-credential Redis RPS rate limiting, and external call audit logs
   - `src/operation-log/` — declarative `config.audit` Fastify hooks, payload redaction, and append-only operation log repositories
   - `src/model/` — tenant-scoped model provider & model management (AES-256-GCM API key encryption, OpenAI/Anthropic/Gemini protocol adapters, metadata sync, unified `ModelService`, and PostgreSQL / in-memory repositories)
   - `src/scheduler/` — distributed scheduled job infrastructure (BullMQ/Redis engine, PostgreSQL repositories, `SchedulerService`, Cron/interval/once validation, and built-in job definitions)

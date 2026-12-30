@@ -15,9 +15,10 @@ its [skills](.agents/skills/). Where that is necessary, ask the user first.
 Read the `AGENTS.md` inside each directory before working in it.
 
 - [apps/](apps/AGENTS.md) — independently runnable or deployable applications; no shared libraries
-  - [apps/api/](apps/api/AGENTS.md) — Fastify control plane (REST/HTTP API, auth & RBAC, internal callbacks, container orchestration)
+  - [apps/api/](apps/api/AGENTS.md) — Fastify control plane (REST/HTTP API, auth & RBAC, external API credentials, internal callbacks, async BullMQ runtime dispatch)
   - [apps/web/](apps/web/AGENTS.md) — React + Ant Design web console (static SPA)
-  - [apps/runtime/](apps/runtime/AGENTS.md) — container entrypoint for executing function invocations
+  - [apps/runtime/](apps/runtime/AGENTS.md) — isolated BullMQ pull worker for executing playbook invocations and connector tests
+  - `apps/docs/` — VitePress product and user documentation site
 - [packages/](packages/AGENTS.md) — internal libraries shared across multiple apps; no standalone services
 - `e2e/` — Playwright end-to-end tests, mock upstream servers, and database reset helpers; no product code
 - `docs/` — repository-level architecture and design documents; no code or agent skills

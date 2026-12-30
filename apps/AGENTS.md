@@ -7,6 +7,7 @@ Code shared across two or more apps does not belong here; extract it to `package
 
 ## Layout
 
-- [api/](api/AGENTS.md) — Fastify control plane (REST/HTTP API, auth & RBAC, internal callbacks, container orchestration)
+- [api/](api/AGENTS.md) — Fastify control plane (REST/HTTP API, auth & RBAC, external API credentials, internal callbacks, async BullMQ runtime dispatch)
 - [web/](web/AGENTS.md) — React + Ant Design web console (static SPA)
-- [runtime/](runtime/AGENTS.md) — container entrypoint for executing function invocations
+- [runtime/](runtime/AGENTS.md) — isolated BullMQ pull worker for executing playbook invocations and connector tests
+- `docs/` — VitePress product and user documentation site
