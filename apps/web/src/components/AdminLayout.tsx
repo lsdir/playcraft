@@ -6,6 +6,7 @@ import {
   FileSearchOutlined,
   FunctionOutlined,
   HistoryOutlined,
+  KeyOutlined,
   LogoutOutlined,
   SafetyCertificateOutlined,
   ScheduleOutlined,
@@ -186,6 +187,13 @@ export function AdminLayout() {
       path: "/admin/roles",
       name: t("menu.roles"),
       icon: <SafetyCertificateOutlined />,
+    });
+  }
+  if (hasPermission("app_credential:read")) {
+    adminChildren.push({
+      path: "/admin/app-credentials",
+      name: t("menu.appCredentials"),
+      icon: <KeyOutlined />,
     });
   }
   if (hasPermission("job:read")) {

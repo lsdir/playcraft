@@ -8,6 +8,7 @@ import {
   ExperimentOutlined,
   FileTextOutlined,
   HistoryOutlined,
+  KeyOutlined,
   PlayCircleOutlined,
 } from "@ant-design/icons";
 import { PageContainer } from "@ant-design/pro-components";
@@ -42,6 +43,7 @@ import {
   togglePlaybookStatus,
 } from "../api/playbooks.ts";
 import { useAuth } from "../auth/AuthContext.tsx";
+import { PlaybookAppCredentialsDrawer } from "../components/PlaybookAppCredentialsDrawer.tsx";
 import { PlaybookIconAvatar } from "../components/PlaybookIconPicker.tsx";
 import { SopMarkdownPreview } from "../components/SopMarkdownPreview.tsx";
 import { useI18n } from "../preferences/I18nContext.tsx";
@@ -91,6 +93,9 @@ export function PlaybookDetailPage() {
 
   const canWrite = hasPermission("playbook:write");
   const canReadExecutions = hasPermission("playbook_execution:read");
+  const canReadAppCredentials = hasPermission("app_credential:read");
+  const canWriteAppCredentials = hasPermission("app_credential:write");
+  const [appGrantsOpen, setAppGrantsOpen] = useState(false);
   const activeTenantCode = user?.currentTenant?.code ?? "";
   const monacoTheme = getPlaycraftMonacoTheme(mode);
 
@@ -422,6 +427,14 @@ export function PlaybookDetailPage() {
               >
                 {t("playbooks.detail.debug")}
               </Button>
+              {canReadAppCredentials && (
+                <Button
+                  icon={<KeyOutlined />}
+                  onClick={() => setAppGrantsOpen(true)}
+                >
+                  {t("appCredentials.grants.button")}
+                </Button>
+              )}
               {canReadExecutions && (
                 <Button
                   icon={<HistoryOutlined />}
@@ -1459,6 +1472,13 @@ export function PlaybookDetailPage() {
           </div>
         </div>
       </Drawer>
+
+      <PlaybookAppCredentialsDrawer
+        open={appGrantsOpen}
+        playbookId={pb.id}
+        canWrite={canWriteAppCredentials}
+        onClose={() => setAppGrantsOpen(false)}
+      />
     </PageContainer>
   );
 }

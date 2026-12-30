@@ -112,18 +112,22 @@ Development and verification tooling:
 ```
 
 - **Storage**: PostgreSQL is the single source of truth for tenants, users,
-  models, scheduled jobs, playbooks, connectors, `agent_build_jobs`, versions,
-  grants, and execution records, and coordinates notifications via
-  `LISTEN/NOTIFY`. Both `playbooks` and `connectors` point to their live version
-  via `active_version_id` on the parent table (immutable version rows carry no
-  `is_active` flag). Redis backs distributed rate limiting, BullMQ job
+  models, scheduled jobs, playbooks, connectors, `app_credentials` (with
+  explicit `app_credential_playbooks` grants and `app_credential_logs` call
+  audit), `agent_build_jobs`, versions, grants, and execution records, and
+  coordinates notifications via `LISTEN/NOTIFY`. Both `playbooks` and
+  `connectors` point to their live version via `active_version_id` on the parent
+  table (immutable version rows carry no `is_active` flag). Redis backs
+  distributed rate limiting (login and per-credential RPS), BullMQ job
   scheduling, and short-lived shared state.
 - **Control plane domains**: `apps/api/src/` is organized by domain:
-  `auth`, `operation-log`, `model`, `scheduler`, `playbook`, `connector`,
-  `agent-build`, `storage`, and `db`, with thin Fastify route handlers in
-  `src/routes/`.
+  `auth`, `app-credential`, `operation-log`, `model`, `scheduler`, `playbook`,
+  `connector`, `agent-build`, `storage`, and `db`, with thin Fastify route
+  handlers in `src/routes/`.
 - **Exposure**: The control plane exposes REST/HTTP APIs (and SSE streams for
-  AI-assisted playbook authoring) to the web console and external callers.
+  AI-assisted playbook authoring) to the web console, plus Bearer API Key
+  authenticated external invocation (`POST /api/v1/playbooks/:code/invoke`)
+  for agents and integrations.
 - **Isolation & execution**: Invocations are dispatched from the control plane
   to `apps/runtime` (`POST /invoke` and `POST /connector-test`), which executes
   code via an isolated worker with global network APIs disabled and forwards

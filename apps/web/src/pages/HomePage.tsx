@@ -44,6 +44,10 @@ export function HomePage({ scope = "all" }: HomePageProps) {
       return <Navigate to={`/admin/roles${suffix}`} replace />;
     }
 
+    if (hasPermission("app_credential:read")) {
+      return <Navigate to={`/admin/app-credentials${suffix}`} replace />;
+    }
+
     if (hasPermission("job:read")) {
       return <Navigate to={`/admin/jobs${suffix}`} replace />;
     }
