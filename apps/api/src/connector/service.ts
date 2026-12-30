@@ -440,17 +440,44 @@ export class ConnectorService {
     tenantId: string,
     bindings: readonly PlaybookConnectorBinding[],
   ): Promise<ResolvedPlaybookConnector[]> {
+    if (bindings.length === 0) return [];
+    const uniqueVersionIds = [
+      ...new Set(bindings.map((b) => b.connectorVersionId)),
+    ];
+    const versionEntries = await Promise.all(
+      uniqueVersionIds.map(
+        async (versionId) =>
+          [
+            versionId,
+            await this.#repo.findVersionById(tenantId, versionId),
+          ] as const,
+      ),
+    );
+    const versionMap = new Map(versionEntries);
+
+    const uniqueConnectorIds = [
+      ...new Set(
+        versionEntries
+          .map(([, v]) => v?.connectorId)
+          .filter((cid): cid is string => Boolean(cid)),
+      ),
+    ];
+    const connectorEntries = await Promise.all(
+      uniqueConnectorIds.map(
+        async (connectorId) =>
+          [
+            connectorId,
+            await this.#repo.findById(tenantId, connectorId),
+          ] as const,
+      ),
+    );
+    const connectorMap = new Map(connectorEntries);
+
     const resolved: ResolvedPlaybookConnector[] = [];
     for (const binding of bindings) {
-      const version = await this.#repo.findVersionById(
-        tenantId,
-        binding.connectorVersionId,
-      );
+      const version = versionMap.get(binding.connectorVersionId);
       if (!version) continue;
-      const connector = await this.#repo.findById(
-        tenantId,
-        version.connectorId,
-      );
+      const connector = connectorMap.get(version.connectorId);
       if (!connector || connector.status === "disabled") continue;
       resolved.push({
         alias: binding.alias,

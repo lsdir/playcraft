@@ -14,10 +14,11 @@ The project uses **TypeScript** throughout on **Node.js 24 LTS**, organized as a
 ```text
 apps/
   api/          Control plane (REST/HTTP API, internal callback, async queue dispatch)
-  web/          Web console (static SPA)
+  web/          Web console (static SPA with route-level code splitting)
   runtime/      Isolated playbook/function execution worker (BullMQ pull worker + health probe)
+  docs/         VitePress product & user documentation site
 packages/
-  shared/       Shared TypeScript types and contracts
+  shared/       Shared TypeScript types, SSRF/sandbox constants, and contracts
 e2e/            Playwright end-to-end tests, mock upstreams, and E2E helpers
 ```
 
@@ -79,8 +80,8 @@ Development and verification tooling:
   (`ctx.model("<modelId>@<providerCode>").chat(...)`) call back to the control
   plane (`POST /api/internal/playbooks/invoke` and
   `POST /api/internal/playbooks/llm`) with stateless HMAC tokens whose TTL
-  scales with the execution timeout. The control plane also retains the
-  **`dockerode`** dependency for Docker Engine API container orchestration.
+  scales with the execution timeout. The control plane exposes `GET /health`
+  (liveness) and `GET /ready` (PostgreSQL + Redis readiness) probes.
 
 ### Web console (`apps/web`)
 
@@ -110,7 +111,7 @@ Development and verification tooling:
   caller / web console
           │  REST/HTTP API (202 async submit + poll/cancel)
           ▼
-  ┌────────────────────────────┐       SQL + LISTEN/NOTIFY       ┌────────────┐
+  ┌────────────────────────────┐              SQL                ┌────────────┐
   │ Control Plane (Fastify)    │ ◀─────────────────────────────▶ │ PostgreSQL │
   └───────▲───────────┬────────┘                                 └────────────┘
           │           │  Redis / BullMQ (queues, events, cancel, heartbeats)
@@ -129,13 +130,12 @@ Development and verification tooling:
 - **Storage**: PostgreSQL is the single source of truth for tenants, users,
   models, scheduled jobs, playbooks, connectors, `app_credentials` (with
   explicit `app_credential_playbooks` grants and `app_credential_logs` call
-  audit), `agent_build_jobs`, versions, grants, and execution records, and
-  coordinates notifications via `LISTEN/NOTIFY`. Both `playbooks` and
-  `connectors` point to their live version via `active_version_id` on the parent
-  table (immutable version rows carry no `is_active` flag). Redis backs
-  distributed rate limiting (login and per-credential RPS), BullMQ job
-  scheduling, decoupled API-Runtime task/event queues, cancellation pub/sub,
-  and runtime node heartbeats.
+  audit), `agent_build_jobs`, versions, grants, and execution records. Both
+  `playbooks` and `connectors` point to their live version via
+  `active_version_id` on the parent table (immutable version rows carry no
+  `is_active` flag). Redis backs distributed rate limiting (login and
+  per-credential RPS), BullMQ job scheduling, decoupled API-Runtime task/event
+  queues, cancellation pub/sub, and runtime node heartbeats.
 - **Control plane domains**: `apps/api/src/` is organized by domain:
   `auth`, `app-credential`, `operation-log`, `model`, `scheduler`, `playbook`,
   `connector`, `agent-build`, `storage`, and `db`, with thin Fastify route

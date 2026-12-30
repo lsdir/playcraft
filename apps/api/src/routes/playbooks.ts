@@ -21,7 +21,7 @@ import {
   resolveConnectorAccessFilter,
 } from "../auth/guards.ts";
 import { AppError } from "../errors.ts";
-import { extractStreamErrorMessage } from "../playbook/ai-assistant-helpers.ts";
+import { runSseStream } from "../http/sse.ts";
 import type { PlaybookService } from "../playbook/service.ts";
 import { parseStatusFilter } from "../playbook/validation.ts";
 
@@ -463,30 +463,10 @@ export function registerPlaybookRoutes(
     async (request, reply) => {
       const tenantId = requireTenantId(request);
       const username = request.authUser?.username ?? "unknown";
-      const abortController = new AbortController();
-      const onClose = () => {
-        if (!reply.raw.writableEnded) {
-          abortController.abort();
-        }
-      };
-      request.raw.on("close", onClose);
-
-      reply.raw.writeHead(200, {
-        "Content-Type": "text/event-stream; charset=utf-8",
-        "Cache-Control": "no-cache, no-transform",
-        Connection: "keep-alive",
-      });
-
-      const writeEvent = (event: string, data: unknown) => {
-        if (!reply.raw.writableEnded) {
-          reply.raw.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
-        }
-      };
-
-      try {
-        const connectorAccessFilter = resolveConnectorAccessFilter(
-          request.authUser,
-        );
+      const connectorAccessFilter = resolveConnectorAccessFilter(
+        request.authUser,
+      );
+      await runSseStream(request, reply, async ({ signal, writeEvent }) => {
         const result = await playbookService.aiSopStream(
           tenantId,
           request.params.id,
@@ -494,7 +474,7 @@ export function registerPlaybookRoutes(
           {
             ...request.body,
             ...(connectorAccessFilter ? { connectorAccessFilter } : {}),
-            abortSignal: abortController.signal,
+            abortSignal: signal,
           },
           {
             onStatus: (status) => writeEvent("status", { status }),
@@ -503,7 +483,7 @@ export function registerPlaybookRoutes(
             onCompacted: () => writeEvent("compacted", {}),
           },
         );
-        if (!abortController.signal.aborted) {
+        if (!signal.aborted) {
           writeEvent("done", {
             replyText: result.replyText,
             hasDocumentUpdate: Boolean(result.updatedDocument),
@@ -511,22 +491,7 @@ export function registerPlaybookRoutes(
             metadata: result.metadata,
           });
         }
-      } catch (error) {
-        if (!abortController.signal.aborted) {
-          const message =
-            error instanceof AppError
-              ? error.message
-              : extractStreamErrorMessage(error);
-          const code =
-            error instanceof AppError ? error.code : "INTERNAL_ERROR";
-          writeEvent("error", { code, message });
-        }
-      } finally {
-        request.raw.off("close", onClose);
-        if (!reply.raw.writableEnded) {
-          reply.raw.end();
-        }
-      }
+      });
     },
   );
 
@@ -550,30 +515,10 @@ export function registerPlaybookRoutes(
     async (request, reply) => {
       const tenantId = requireTenantId(request);
       const username = request.authUser?.username ?? "unknown";
-      const abortController = new AbortController();
-      const onClose = () => {
-        if (!reply.raw.writableEnded) {
-          abortController.abort();
-        }
-      };
-      request.raw.on("close", onClose);
-
-      reply.raw.writeHead(200, {
-        "Content-Type": "text/event-stream; charset=utf-8",
-        "Cache-Control": "no-cache, no-transform",
-        Connection: "keep-alive",
-      });
-
-      const writeEvent = (event: string, data: unknown) => {
-        if (!reply.raw.writableEnded) {
-          reply.raw.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
-        }
-      };
-
-      try {
-        const connectorAccessFilter = resolveConnectorAccessFilter(
-          request.authUser,
-        );
+      const connectorAccessFilter = resolveConnectorAccessFilter(
+        request.authUser,
+      );
+      await runSseStream(request, reply, async ({ signal, writeEvent }) => {
         const result = await playbookService.aiCodeStream(
           tenantId,
           request.params.id,
@@ -581,7 +526,7 @@ export function registerPlaybookRoutes(
           {
             ...request.body,
             ...(connectorAccessFilter ? { connectorAccessFilter } : {}),
-            abortSignal: abortController.signal,
+            abortSignal: signal,
           },
           {
             onStatus: (status) => writeEvent("status", { status }),
@@ -590,7 +535,7 @@ export function registerPlaybookRoutes(
             onCompacted: () => writeEvent("compacted", {}),
           },
         );
-        if (!abortController.signal.aborted) {
+        if (!signal.aborted) {
           writeEvent("done", {
             replyText: result.replyText,
             hasDocumentUpdate: Boolean(result.updatedDocument),
@@ -598,22 +543,7 @@ export function registerPlaybookRoutes(
             metadata: result.metadata,
           });
         }
-      } catch (error) {
-        if (!abortController.signal.aborted) {
-          const message =
-            error instanceof AppError
-              ? error.message
-              : extractStreamErrorMessage(error);
-          const code =
-            error instanceof AppError ? error.code : "INTERNAL_ERROR";
-          writeEvent("error", { code, message });
-        }
-      } finally {
-        request.raw.off("close", onClose);
-        if (!reply.raw.writableEnded) {
-          reply.raw.end();
-        }
-      }
+      });
     },
   );
 
@@ -633,30 +563,10 @@ export function registerPlaybookRoutes(
     async (request, reply) => {
       const tenantId = requireTenantId(request);
       const username = request.authUser?.username ?? "unknown";
-      const abortController = new AbortController();
-      const onClose = () => {
-        if (!reply.raw.writableEnded) {
-          abortController.abort();
-        }
-      };
-      request.raw.on("close", onClose);
-
-      reply.raw.writeHead(200, {
-        "Content-Type": "text/event-stream; charset=utf-8",
-        "Cache-Control": "no-cache, no-transform",
-        Connection: "keep-alive",
-      });
-
-      const writeEvent = (event: string, data: unknown) => {
-        if (!reply.raw.writableEnded) {
-          reply.raw.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
-        }
-      };
-
-      try {
-        const connectorAccessFilter = resolveConnectorAccessFilter(
-          request.authUser,
-        );
+      const connectorAccessFilter = resolveConnectorAccessFilter(
+        request.authUser,
+      );
+      await runSseStream(request, reply, async ({ signal, writeEvent }) => {
         const result = await playbookService.aiSchemaStream(
           tenantId,
           request.params.id,
@@ -664,7 +574,7 @@ export function registerPlaybookRoutes(
           {
             ...request.body,
             ...(connectorAccessFilter ? { connectorAccessFilter } : {}),
-            abortSignal: abortController.signal,
+            abortSignal: signal,
           },
           {
             onStatus: (status) => writeEvent("status", { status }),
@@ -673,7 +583,7 @@ export function registerPlaybookRoutes(
             onCompacted: () => writeEvent("compacted", {}),
           },
         );
-        if (!abortController.signal.aborted) {
+        if (!signal.aborted) {
           writeEvent("done", {
             replyText: result.replyText,
             hasDocumentUpdate: Boolean(result.updatedDocument),
@@ -681,22 +591,7 @@ export function registerPlaybookRoutes(
             metadata: result.metadata,
           });
         }
-      } catch (error) {
-        if (!abortController.signal.aborted) {
-          const message =
-            error instanceof AppError
-              ? error.message
-              : extractStreamErrorMessage(error);
-          const code =
-            error instanceof AppError ? error.code : "INTERNAL_ERROR";
-          writeEvent("error", { code, message });
-        }
-      } finally {
-        request.raw.off("close", onClose);
-        if (!reply.raw.writableEnded) {
-          reply.raw.end();
-        }
-      }
+      });
     },
   );
 
@@ -716,32 +611,12 @@ export function registerPlaybookRoutes(
     async (request, reply) => {
       const tenantId = requireTenantId(request);
       const username = request.authUser?.username ?? "unknown";
-      const abortController = new AbortController();
-      const onClose = () => {
-        if (!reply.raw.writableEnded) {
-          abortController.abort();
-        }
-      };
-      request.raw.on("close", onClose);
-
-      reply.raw.writeHead(200, {
-        "Content-Type": "text/event-stream; charset=utf-8",
-        "Cache-Control": "no-cache, no-transform",
-        Connection: "keep-alive",
-      });
-
-      const writeEvent = (event: string, data: unknown) => {
-        if (!reply.raw.writableEnded) {
-          reply.raw.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
-        }
-      };
-
-      try {
+      await runSseStream(request, reply, async ({ signal, writeEvent }) => {
         const result = await playbookService.aiTestsStream(
           tenantId,
           request.params.id,
           username,
-          { ...request.body, abortSignal: abortController.signal },
+          { ...request.body, abortSignal: signal },
           {
             onStatus: (status) => writeEvent("status", { status }),
             onTextDelta: (delta) => writeEvent("delta", { delta }),
@@ -749,7 +624,7 @@ export function registerPlaybookRoutes(
             onCompacted: () => writeEvent("compacted", {}),
           },
         );
-        if (!abortController.signal.aborted) {
+        if (!signal.aborted) {
           writeEvent("done", {
             replyText: result.replyText,
             hasDocumentUpdate: Boolean(result.updatedDocument),
@@ -757,22 +632,7 @@ export function registerPlaybookRoutes(
             metadata: result.metadata,
           });
         }
-      } catch (error) {
-        if (!abortController.signal.aborted) {
-          const message =
-            error instanceof AppError
-              ? error.message
-              : extractStreamErrorMessage(error);
-          const code =
-            error instanceof AppError ? error.code : "INTERNAL_ERROR";
-          writeEvent("error", { code, message });
-        }
-      } finally {
-        request.raw.off("close", onClose);
-        if (!reply.raw.writableEnded) {
-          reply.raw.end();
-        }
-      }
+      });
     },
   );
 
@@ -893,18 +753,7 @@ export function registerPlaybookRoutes(
     async (request, reply) => {
       const tenantId = requireTenantId(request);
       const username = request.authUser?.username ?? "unknown";
-
-      reply.raw.writeHead(200, {
-        "Content-Type": "text/event-stream; charset=utf-8",
-        "Cache-Control": "no-cache, no-transform",
-        Connection: "keep-alive",
-      });
-
-      const writeEvent = (event: string, data: unknown) => {
-        reply.raw.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
-      };
-
-      try {
+      await runSseStream(request, reply, async ({ signal, writeEvent }) => {
         const playbook = await playbookService.generateWithGate(
           tenantId,
           request.params.id,
@@ -913,17 +762,10 @@ export function registerPlaybookRoutes(
           (steps) => writeEvent("progress", { steps }),
           (delta) => writeEvent("assistant_delta", { delta }),
         );
-        writeEvent("done", { playbook });
-      } catch (error) {
-        const message =
-          error instanceof AppError
-            ? error.message
-            : extractStreamErrorMessage(error);
-        const code = error instanceof AppError ? error.code : "INTERNAL_ERROR";
-        writeEvent("error", { code, message });
-      } finally {
-        reply.raw.end();
-      }
+        if (!signal.aborted) {
+          writeEvent("done", { playbook });
+        }
+      });
     },
   );
 }

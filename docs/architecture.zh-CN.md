@@ -13,10 +13,11 @@
 ```text
 apps/
   api/          控制面服务（REST/HTTP 接口、内部回调、异步队列调度）
-  web/          Web 控制台（纯静态 SPA）
+  web/          Web 控制台（支持路由级代码分割的纯静态 SPA）
   runtime/      隔离执行剧本/函数的运行时 Worker（BullMQ 主动拉取 + 健康探针）
+  docs/         VitePress 产品与使用文档站
 packages/
-  shared/       前后端共享的 TypeScript 类型与契约
+  shared/       前后端共享的 TypeScript 类型、SSRF/沙箱常量与契约
 e2e/            Playwright 端到端测试、本地 Mock 上游服务与辅助脚本
 ```
 
@@ -65,8 +66,9 @@ e2e/            Playwright 端到端测试、本地 Mock 上游服务与辅助�
   占位符转义），或通过带动态 TTL 无状态 HMAC 令牌的内部回调调用已绑定的子剧本
   （`ctx.playbook(alias).call(input)` → `POST /api/internal/playbooks/invoke`）
   与租户对话模型（`ctx.model("<modelId>@<providerCode>").chat(...)` →
-  `POST /api/internal/playbooks/llm`），确保模型密钥不进入沙箱。控制面同时保留
-  **`dockerode`** 依赖用于 Docker Engine API 容器编排。
+  `POST /api/internal/playbooks/llm`），确保模型密钥不进入沙箱；子进程同时通过
+  Node.js 模块解析 Hook（`sandbox-hook.ts`）强制按白名单拦截 `node:*` 联网与
+  文件系统模块。控制面提供 `GET /health`（存活）与 `GET /ready`（DB + Redis 就绪）探针。
 
 ### Web 控制台（`apps/web`）
 
@@ -94,7 +96,7 @@ e2e/            Playwright 端到端测试、本地 Mock 上游服务与辅助�
   调用方 / Web 控制台
           │  REST/HTTP API（202 异步提交 + 轮询/取消）
           ▼
-  ┌────────────────────────────┐       SQL + LISTEN/NOTIFY       ┌────────────┐
+  ┌────────────────────────────┐               SQL               ┌────────────┐
   │ 控制面（Fastify）           │ ◀─────────────────────────────▶ │ PostgreSQL │
   └───────▲───────────┬────────┘                                 └────────────┘
           │           │  Redis / BullMQ（任务队列、结果事件、取消广播、节点心跳）
@@ -112,11 +114,10 @@ e2e/            Playwright 端到端测试、本地 Mock 上游服务与辅助�
 
 - **数据存储**：PostgreSQL 作为租户、用户、模型、定时任务、剧本、连接器、
   `app_credentials`（含显式白名单 `app_credential_playbooks` 与调用审计表
-  `app_credential_logs`）、`agent_build_jobs`、版本、授权与执行记录的唯一真相源，
-  并通过 `LISTEN/NOTIFY` 完成通知协作。`playbooks` 与 `connectors` 均通过主表
-  `active_version_id` 指向当前激活版本（不可变版本表不设 `is_active`）。Redis
-  承载分布式限流（登录与凭证级 RPS）、BullMQ 定时任务调度、API-Runtime 异步解耦
-  任务/事件队列、取消广播与 Runtime 节点心跳。
+  `app_credential_logs`）、`agent_build_jobs`、版本、授权与执行记录的唯一真相源。
+  `playbooks` 与 `connectors` 均通过主表 `active_version_id` 指向当前激活版本
+  （不可变版本表不设 `is_active`）。Redis 承载分布式限流（登录与凭证级 RPS）、
+  BullMQ 定时任务调度、API-Runtime 异步解耦任务/事件队列、取消广播与 Runtime 节点心跳。
 - **控制面领域划分**：`apps/api/src/` 按领域组织为 `auth`、`app-credential`、
   `operation-log`、`model`、`scheduler`、`playbook`、`connector`、`agent-build`、
   `storage` 与 `db`，HTTP 路由层（`src/routes/`）保持轻量。

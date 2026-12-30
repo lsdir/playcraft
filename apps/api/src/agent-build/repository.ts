@@ -155,7 +155,7 @@ export class DrizzleAgentBuildJobRepository implements AgentBuildJobRepository {
     const result = new Map<string, AgentBuildJobRecord>();
     if (targetIds.length === 0) return result;
     const rows = await this.#db
-      .select()
+      .selectDistinctOn([agentBuildJobs.targetId])
       .from(agentBuildJobs)
       .where(
         and(
@@ -164,11 +164,9 @@ export class DrizzleAgentBuildJobRepository implements AgentBuildJobRepository {
           inArray(agentBuildJobs.targetId, targetIds),
         ),
       )
-      .orderBy(desc(agentBuildJobs.createdAt));
+      .orderBy(agentBuildJobs.targetId, desc(agentBuildJobs.createdAt));
     for (const row of rows) {
-      if (!result.has(row.targetId)) {
-        result.set(row.targetId, toRecord(row));
-      }
+      result.set(row.targetId, toRecord(row));
     }
     return result;
   }
