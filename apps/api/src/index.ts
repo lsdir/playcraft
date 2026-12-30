@@ -2,6 +2,9 @@ import { createHmac } from "node:crypto";
 import { Redis } from "ioredis";
 import { DrizzleAgentBuildJobRepository } from "./agent-build/repository.ts";
 import { AgentBuildService } from "./agent-build/service.ts";
+import { RedisAppCredentialRateLimiter } from "./app-credential/rate-limit.ts";
+import { DrizzleAppCredentialRepository } from "./app-credential/repository.ts";
+import { AppCredentialService } from "./app-credential/service.ts";
 import { buildApp } from "./app.ts";
 import { bootstrapAuthData } from "./auth/bootstrap.ts";
 import { RedisLoginRateLimiter } from "./auth/rate-limit.ts";
@@ -66,6 +69,18 @@ const scheduledJobRepository = new PgScheduledJobRepository(db);
 const modelProviderRepository = new PgModelProviderRepository(db);
 const playbookRepository = new PgPlaybookRepository(db);
 const playbookExecutionRepository = new DrizzlePlaybookExecutionRepository(db);
+const appCredentialRepository = new DrizzleAppCredentialRepository(db);
+const appCredentialRateLimiter = new RedisAppCredentialRateLimiter(redis, {
+  onError(error) {
+    loggerRef.warn?.({ err: error }, "Redis app credential rate limiter error");
+  },
+});
+const appCredentialService = new AppCredentialService(appCredentialRepository, {
+  rateLimiter: appCredentialRateLimiter,
+  onLogError(error) {
+    loggerRef.warn?.({ err: error }, "Failed to record app credential log");
+  },
+});
 const objectStorage = new S3ObjectStorage(config.s3);
 
 await bootstrapAuthData(authRepository);
@@ -86,7 +101,12 @@ const schedulerService = new SchedulerService(
   scheduledJobRepository,
   jobScheduler,
 );
-registerBuiltinJobs(schedulerService, authService, playbookExecutionRepository);
+registerBuiltinJobs(
+  schedulerService,
+  authService,
+  playbookExecutionRepository,
+  appCredentialService,
+);
 
 const modelService = new ModelService(
   modelProviderRepository,
@@ -168,6 +188,7 @@ const app = buildApp({
   playbookCallbackSecret: callbackSecret,
   connectorService,
   agentBuildService,
+  appCredentialService,
   isProduction: config.isProduction,
 });
 

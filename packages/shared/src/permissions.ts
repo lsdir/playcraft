@@ -49,6 +49,22 @@ export const PERMISSION_CATALOG = [
     description: "在当前租户内创建、编辑、删除角色并分配权限点",
   },
   {
+    code: "app_credential:read",
+    scope: "tenant",
+    group: "app_credential",
+    groupLabel: "应用凭证",
+    label: "查看应用凭证",
+    description: "查看当前租户的应用凭证列表、剧本授权与调用日志",
+  },
+  {
+    code: "app_credential:write",
+    scope: "tenant",
+    group: "app_credential",
+    groupLabel: "应用凭证",
+    label: "管理应用凭证",
+    description: "创建、编辑、启停、删除应用凭证并配置剧本授权",
+  },
+  {
     code: "operation_log:read",
     scope: "tenant",
     group: "operation_log",

@@ -1,3 +1,4 @@
+import type { AppCredentialService } from "../app-credential/service.ts";
 import type { AuthService } from "../auth/service.ts";
 import type { PlaybookExecutionRepository } from "../playbook/execution-repository.ts";
 import type { SchedulerService } from "./service.ts";
@@ -6,12 +7,15 @@ import { DEFAULT_TIMEZONE } from "./validation.ts";
 export const SESSION_CLEANUP_JOB_CODE = "session.cleanup";
 export const PLAYBOOK_INVOCATION_CLEANUP_JOB_CODE =
   "playbook_invocation.cleanup";
+export const APP_CREDENTIAL_LOG_CLEANUP_JOB_CODE = "app_credential_log.cleanup";
 const DEFAULT_EXECUTION_RETENTION_DAYS = 30;
+const DEFAULT_CREDENTIAL_LOG_RETENTION_DAYS = 30;
 
 export function registerBuiltinJobs(
   scheduler: SchedulerService,
   authService: AuthService,
   playbookExecutionRepository?: PlaybookExecutionRepository,
+  appCredentialService?: AppCredentialService,
 ): void {
   scheduler.register({
     code: SESSION_CLEANUP_JOB_CODE,
@@ -49,6 +53,32 @@ export function registerBuiltinJobs(
         return {
           deletedExecutions,
           retentionDays: DEFAULT_EXECUTION_RETENTION_DAYS,
+        };
+      },
+    });
+  }
+
+  if (appCredentialService) {
+    scheduler.register({
+      code: APP_CREDENTIAL_LOG_CLEANUP_JOB_CODE,
+      name: "清理过期应用凭证调用日志",
+      description: `定期清理超过 ${DEFAULT_CREDENTIAL_LOG_RETENTION_DAYS} 天的应用凭证调用审计日志`,
+      scheduleType: "cron",
+      scheduleConfig: {
+        pattern: "30 3 * * *",
+        timezone: DEFAULT_TIMEZONE,
+      },
+      enabled: true,
+      async handler() {
+        const cutoff = new Date(
+          Date.now() -
+            DEFAULT_CREDENTIAL_LOG_RETENTION_DAYS * 24 * 60 * 60 * 1000,
+        );
+        const deletedLogs =
+          await appCredentialService.cleanupExpiredLogs(cutoff);
+        return {
+          deletedLogs,
+          retentionDays: DEFAULT_CREDENTIAL_LOG_RETENTION_DAYS,
         };
       },
     });

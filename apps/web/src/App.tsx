@@ -5,6 +5,7 @@ import {
   RequirePermission,
 } from "./auth/RouteGuards.tsx";
 import { AdminLayout } from "./components/AdminLayout.tsx";
+import { AppCredentialsPage } from "./pages/AppCredentialsPage.tsx";
 import { ChangePasswordPage } from "./pages/ChangePasswordPage.tsx";
 import { ConnectorDetailPage } from "./pages/ConnectorDetailPage.tsx";
 import { ConnectorEditorPage } from "./pages/ConnectorEditorPage.tsx";
@@ -161,6 +162,14 @@ export function App() {
           element={
             <RequirePermission permission="role:read">
               <RolesPage />
+            </RequirePermission>
+          }
+        />
+        <Route
+          path="admin/app-credentials"
+          element={
+            <RequirePermission permission="app_credential:read">
+              <AppCredentialsPage />
             </RequirePermission>
           }
         />

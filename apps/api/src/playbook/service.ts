@@ -1895,6 +1895,58 @@ export class PlaybookService {
     };
   }
 
+  async invokePublishedPlaybookByCode(
+    tenantId: string,
+    code: string,
+    payload: {
+      input?: Record<string, unknown>;
+      version?: number;
+      timeoutMs?: number;
+      traceId?: string;
+      actorUsername: string;
+      allowedPlaybookIds: ReadonlySet<string>;
+    },
+  ): Promise<PlaybookExecutionResult> {
+    const pb = await this.#repo.findByCode(tenantId, code);
+    if (!pb) {
+      throw new AppError(404, "PLAYBOOK_NOT_FOUND", "剧本不存在");
+    }
+    if (!payload.allowedPlaybookIds.has(pb.id)) {
+      throw new AppError(
+        403,
+        "PLAYBOOK_ACCESS_DENIED",
+        "当前应用凭证无权调用该剧本",
+      );
+    }
+    if (pb.status !== "published" || !pb.activeVersionId) {
+      throw new AppError(
+        409,
+        "PLAYBOOK_NOT_AVAILABLE",
+        "目标剧本未发布或已停用",
+      );
+    }
+
+    let targetVersionId = pb.activeVersionId;
+    if (payload.version !== undefined) {
+      const versions = await this.#repo.listVersions(tenantId, pb.id);
+      const matched = versions.find((v) => v.version === payload.version);
+      if (!matched) {
+        throw new AppError(404, "PLAYBOOK_VERSION_NOT_FOUND", "目标版本不存在");
+      }
+      targetVersionId = matched.id;
+    }
+
+    return this.invokePlaybook(tenantId, pb.id, {
+      input: payload.input,
+      versionId: targetVersionId,
+      useDraft: false,
+      timeoutMs: payload.timeoutMs,
+      traceId: payload.traceId,
+      actorUsername: payload.actorUsername,
+      source: "api",
+    });
+  }
+
   async #prepareInvocation(
     tenantId: string,
     id: string,

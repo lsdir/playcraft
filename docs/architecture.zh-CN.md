@@ -111,15 +111,18 @@ e2e/            Playwright 端到端测试、本地 Mock 上游服务与辅助�
 ```
 
 - **数据存储**：PostgreSQL 作为租户、用户、模型、定时任务、剧本、连接器、
-  `agent_build_jobs`、版本、授权与执行记录的唯一真相源，并通过 `LISTEN/NOTIFY`
-  完成通知协作。`playbooks` 与 `connectors` 均通过主表 `active_version_id` 指向
-  当前激活版本（不可变版本表不设 `is_active`）。Redis 承载分布式限流、BullMQ
-  定时任务调度、API-Runtime 异步解耦任务/事件队列、取消广播与 Runtime 节点心跳。
-- **控制面领域划分**：`apps/api/src/` 按领域组织为 `auth`、`operation-log`、
-  `model`、`scheduler`、`playbook`、`connector`、`agent-build`、`storage` 与
-  `db`，HTTP 路由层（`src/routes/`）保持轻量。
-- **对外暴露**：控制面向 Web 控制台和外部调用方提供 REST/HTTP API（以及用于
-  AI 辅助编写剧本的 SSE 流式接口）。
+  `app_credentials`（含显式白名单 `app_credential_playbooks` 与调用审计表
+  `app_credential_logs`）、`agent_build_jobs`、版本、授权与执行记录的唯一真相源，
+  并通过 `LISTEN/NOTIFY` 完成通知协作。`playbooks` 与 `connectors` 均通过主表
+  `active_version_id` 指向当前激活版本（不可变版本表不设 `is_active`）。Redis
+  承载分布式限流（登录与凭证级 RPS）、BullMQ 定时任务调度、API-Runtime 异步解耦
+  任务/事件队列、取消广播与 Runtime 节点心跳。
+- **控制面领域划分**：`apps/api/src/` 按领域组织为 `auth`、`app-credential`、
+  `operation-log`、`model`、`scheduler`、`playbook`、`connector`、`agent-build`、
+  `storage` 与 `db`，HTTP 路由层（`src/routes/`）保持轻量。
+- **对外暴露**：控制面向 Web 控制台提供 REST/HTTP 与 SSE 流式接口，并向外部
+  Agent 与集成方提供基于 Bearer API Key 鉴权的剧本调用接口
+  （`POST /api/v1/playbooks/:code/invoke`）。
 - **隔离与执行**：控制面不再直接向 `apps/runtime` 推送 HTTP 请求，而是由
   `apps/runtime` 在自身容量上限内主动从 Redis/BullMQ 拉取任务，在禁用全局网络
   API 的隔离子进程（`env: {}`）中执行，仅放行已绑定的

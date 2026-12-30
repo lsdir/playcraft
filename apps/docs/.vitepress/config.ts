@@ -20,6 +20,7 @@ export default defineConfig({
         text: "核心功能",
         items: [
           { text: "多租户与权限", link: "/guide/tenants-and-rbac" },
+          { text: "应用凭证", link: "/guide/app-credentials" },
           { text: "模型管理", link: "/guide/models" },
           { text: "连接器管理", link: "/guide/connectors" },
           { text: "剧本管理", link: "/guide/playbooks" },
