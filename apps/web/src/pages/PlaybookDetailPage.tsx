@@ -33,8 +33,7 @@ import {
   Typography,
   theme,
 } from "antd";
-import type { ColumnsType } from "antd/es/table";
-import { useEffect, useMemo, useState } from "react";
+import { type ComponentProps, useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { resolveApiErrorMessage } from "../api/errorMessage.ts";
 import { fetchPlaybookDetail, togglePlaybookStatus } from "../api/playbooks.ts";
@@ -71,6 +70,35 @@ const STATUS_TAG_COLOR: Record<PlaybookStatus, string> = {
   draft: "default",
   published: "success",
   disabled: "error",
+};
+
+type MonacoEditorOptions = NonNullable<
+  ComponentProps<typeof Editor>["options"]
+>;
+
+const READONLY_CODE_EDITOR_OPTIONS: MonacoEditorOptions = {
+  readOnly: true,
+  contextmenu: false,
+  fixedOverflowWidgets: true,
+  minimap: { enabled: false },
+  ...MONACO_GUTTER_OPTIONS,
+  fontFamily: CODE_FONT_FAMILY,
+  fontSize: 13,
+  lineHeight: 22,
+  tabSize: 2,
+  padding: { top: 12, bottom: 12 },
+  unicodeHighlight: {
+    ambiguousCharacters: false,
+    invisibleCharacters: false,
+  },
+  scrollBeyondLastLine: false,
+  scrollbar: { alwaysConsumeMouseWheel: false },
+  automaticLayout: true,
+};
+
+const READONLY_TEST_CASE_EDITOR_OPTIONS: MonacoEditorOptions = {
+  ...READONLY_CODE_EDITOR_OPTIONS,
+  padding: { top: 10, bottom: 10 },
 };
 
 export function PlaybookDetailPage() {
@@ -271,57 +299,54 @@ export function PlaybookDetailPage() {
       label: t("playbooks.detail.historyVersions"),
       onClick: () => setVersionsOpen(true),
     },
-    ...(canReadExecutions
-      ? [
-          {
-            key: "executions",
-            icon: <FileSearchOutlined />,
-            label: t("executions.title"),
-            onClick: () =>
-              navigate(
-                withTenantQuery(
-                  `/workspace/executions?playbookId=${encodeURIComponent(pb.id)}`,
-                  activeTenantCode,
-                ),
-              ),
-          },
-        ]
-      : []),
-    ...(canWrite && pb.status === "published"
-      ? [
-          { type: "divider" as const },
-          {
-            key: "disable",
-            icon: <StopOutlined />,
-            label: t("playbooks.action.disable"),
-            danger: true,
-            disabled: toggleStatusMutation.isPending,
-            onClick: () => {
-              modal.confirm({
-                title: t("playbooks.action.disable"),
-                content: t("playbooks.confirm.disable", {
-                  name: pb.name,
-                }),
-                okButtonProps: { danger: true },
-                onOk: () => toggleStatusMutation.mutateAsync("disabled"),
-              });
-            },
-          },
-        ]
-      : []),
-    ...(canWrite && pb.status === "disabled" && pb.publishedVersionId
-      ? [
-          { type: "divider" as const },
-          {
-            key: "enable",
-            icon: <CheckCircleOutlined />,
-            label: t("playbooks.action.enable"),
-            disabled: toggleStatusMutation.isPending,
-            onClick: () => toggleStatusMutation.mutate("published"),
-          },
-        ]
-      : []),
   ];
+  if (canReadExecutions) {
+    headerMoreItems.push({
+      key: "executions",
+      icon: <FileSearchOutlined />,
+      label: t("executions.title"),
+      onClick: () =>
+        navigate(
+          withTenantQuery(
+            `/workspace/executions?playbookId=${encodeURIComponent(pb.id)}`,
+            activeTenantCode,
+          ),
+        ),
+    });
+  }
+  if (canWrite && pb.status === "published") {
+    headerMoreItems.push(
+      { type: "divider" },
+      {
+        key: "disable",
+        icon: <StopOutlined />,
+        label: t("playbooks.action.disable"),
+        danger: true,
+        disabled: toggleStatusMutation.isPending,
+        onClick: () => {
+          modal.confirm({
+            title: t("playbooks.action.disable"),
+            content: t("playbooks.confirm.disable", {
+              name: pb.name,
+            }),
+            okButtonProps: { danger: true },
+            onOk: () => toggleStatusMutation.mutateAsync("disabled"),
+          });
+        },
+      },
+    );
+  } else if (canWrite && pb.status === "disabled" && pb.publishedVersionId) {
+    headerMoreItems.push(
+      { type: "divider" },
+      {
+        key: "enable",
+        icon: <CheckCircleOutlined />,
+        label: t("playbooks.action.enable"),
+        disabled: toggleStatusMutation.isPending,
+        onClick: () => toggleStatusMutation.mutate("published"),
+      },
+    );
+  }
 
   return (
     <PageContainer title={false}>
@@ -835,104 +860,64 @@ export function PlaybookDetailPage() {
                           prev === record.id ? null : record.id,
                         );
                       },
-                      expandedRowRender: (record) => (
-                        <div
-                          style={{
-                            display: "grid",
-                            gridTemplateColumns: "1fr 1fr",
-                            margin: "-12px -16px",
-                            background: token.colorBgContainer,
-                          }}
-                        >
+                      expandedRowRender: (record) => {
+                        const panes = [
+                          {
+                            key: "input",
+                            title: t("playbooks.schema.inputTitle"),
+                            value: record.input,
+                            withRightBorder: true,
+                          },
+                          {
+                            key: "expected",
+                            title: t("playbooks.tests.col.expected"),
+                            value: record.expectedOutput,
+                            withRightBorder: false,
+                          },
+                        ];
+                        return (
                           <div
                             style={{
-                              minWidth: 0,
-                              borderRight: `1px solid ${token.colorBorderSecondary}`,
+                              display: "grid",
+                              gridTemplateColumns: "1fr 1fr",
+                              margin: "-12px -16px",
+                              background: token.colorBgContainer,
                             }}
                           >
-                            <div
-                              style={{
-                                padding: "6px 14px",
-                                background: token.colorFillAlter,
-                                borderBottom: `1px solid ${token.colorBorderSecondary}`,
-                              }}
-                            >
-                              <Text strong style={{ fontSize: 12 }}>
-                                {t("playbooks.schema.inputTitle")}
-                              </Text>
-                            </div>
-                            <Editor
-                              height="200px"
-                              language="json"
-                              theme={monacoTheme}
-                              beforeMount={registerPlaycraftMonacoThemes}
-                              value={JSON.stringify(record.input, null, 2)}
-                              options={{
-                                readOnly: true,
-                                contextmenu: false,
-                                fixedOverflowWidgets: true,
-                                minimap: { enabled: false },
-                                ...MONACO_GUTTER_OPTIONS,
-                                fontFamily: CODE_FONT_FAMILY,
-                                fontSize: 13,
-                                lineHeight: 22,
-                                tabSize: 2,
-                                padding: { top: 10, bottom: 10 },
-                                unicodeHighlight: {
-                                  ambiguousCharacters: false,
-                                  invisibleCharacters: false,
-                                },
-                                scrollBeyondLastLine: false,
-                                scrollbar: { alwaysConsumeMouseWheel: false },
-                                automaticLayout: true,
-                              }}
-                            />
+                            {panes.map((pane) => (
+                              <div
+                                key={pane.key}
+                                style={{
+                                  minWidth: 0,
+                                  borderRight: pane.withRightBorder
+                                    ? `1px solid ${token.colorBorderSecondary}`
+                                    : undefined,
+                                }}
+                              >
+                                <div
+                                  style={{
+                                    padding: "6px 14px",
+                                    background: token.colorFillAlter,
+                                    borderBottom: `1px solid ${token.colorBorderSecondary}`,
+                                  }}
+                                >
+                                  <Text strong style={{ fontSize: 12 }}>
+                                    {pane.title}
+                                  </Text>
+                                </div>
+                                <Editor
+                                  height="200px"
+                                  language="json"
+                                  theme={monacoTheme}
+                                  beforeMount={registerPlaycraftMonacoThemes}
+                                  value={JSON.stringify(pane.value, null, 2)}
+                                  options={READONLY_TEST_CASE_EDITOR_OPTIONS}
+                                />
+                              </div>
+                            ))}
                           </div>
-                          <div style={{ minWidth: 0 }}>
-                            <div
-                              style={{
-                                padding: "6px 14px",
-                                background: token.colorFillAlter,
-                                borderBottom: `1px solid ${token.colorBorderSecondary}`,
-                              }}
-                            >
-                              <Text strong style={{ fontSize: 12 }}>
-                                {t("playbooks.tests.col.expected")}
-                              </Text>
-                            </div>
-                            <Editor
-                              height="200px"
-                              language="json"
-                              theme={monacoTheme}
-                              beforeMount={registerPlaycraftMonacoThemes}
-                              value={JSON.stringify(
-                                record.expectedOutput,
-                                null,
-                                2,
-                              )}
-                              options={{
-                                readOnly: true,
-                                contextmenu: false,
-                                fixedOverflowWidgets: true,
-                                minimap: { enabled: false },
-                                ...MONACO_GUTTER_OPTIONS,
-                                fontFamily: CODE_FONT_FAMILY,
-                                fontSize: 13,
-                                lineHeight: 22,
-                                tabSize: 2,
-                                padding: { top: 10, bottom: 10 },
-                                unicodeHighlight: {
-                                  ambiguousCharacters: false,
-                                  invisibleCharacters: false,
-                                },
-                                scrollBeyondLastLine: false,
-                                scrollbar: { alwaysConsumeMouseWheel: false },
-                                automaticLayout: true,
-                              }}
-                            />
-                          </div>
-                        </div>
-                      ),
+                        );
+                      },
                     }}
                   />
                 )}
@@ -998,25 +983,7 @@ export function PlaybookDetailPage() {
                 theme={monacoTheme}
                 beforeMount={registerPlaycraftMonacoThemes}
                 value={inspectedCode}
-                options={{
-                  readOnly: true,
-                  contextmenu: false,
-                  fixedOverflowWidgets: true,
-                  minimap: { enabled: false },
-                  ...MONACO_GUTTER_OPTIONS,
-                  fontFamily: CODE_FONT_FAMILY,
-                  fontSize: 13,
-                  lineHeight: 22,
-                  tabSize: 2,
-                  padding: { top: 12, bottom: 12 },
-                  unicodeHighlight: {
-                    ambiguousCharacters: false,
-                    invisibleCharacters: false,
-                  },
-                  scrollBeyondLastLine: false,
-                  scrollbar: { alwaysConsumeMouseWheel: false },
-                  automaticLayout: true,
-                }}
+                options={READONLY_CODE_EDITOR_OPTIONS}
               />
             </Card>
           )}

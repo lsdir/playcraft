@@ -18,7 +18,7 @@ import {
   Typography,
   theme,
 } from "antd";
-import { useEffect, useMemo, useState } from "react";
+import { type ComponentProps, useEffect, useMemo, useState } from "react";
 import { resolveApiErrorMessage } from "../api/errorMessage.ts";
 import {
   type PlaybookInvokePreviewResult,
@@ -38,6 +38,46 @@ import {
 import { SchemaViewIcon } from "./SchemaPanelCard.tsx";
 
 const { Text } = Typography;
+
+type MonacoEditorOptions = NonNullable<
+  ComponentProps<typeof Editor>["options"]
+>;
+
+const JSON_EDITOR_OPTIONS: MonacoEditorOptions = {
+  contextmenu: false,
+  fixedOverflowWidgets: true,
+  minimap: { enabled: false },
+  ...MONACO_GUTTER_OPTIONS,
+  fontFamily: CODE_FONT_FAMILY,
+  fontSize: 13,
+  lineHeight: 22,
+  tabSize: 2,
+  padding: { top: 12, bottom: 12 },
+  unicodeHighlight: {
+    ambiguousCharacters: false,
+    invisibleCharacters: false,
+  },
+  scrollBeyondLastLine: false,
+  scrollbar: { alwaysConsumeMouseWheel: false },
+  automaticLayout: true,
+};
+
+const READONLY_JSON_EDITOR_OPTIONS: MonacoEditorOptions = {
+  ...JSON_EDITOR_OPTIONS,
+  readOnly: true,
+};
+
+function parseJsonObject(text: string): Record<string, unknown> | null {
+  try {
+    const parsed: unknown = JSON.parse(text);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+  } catch {
+    // invalid JSON
+  }
+  return null;
+}
 
 export interface PlaybookRunDrawerProps {
   readonly open: boolean;
@@ -112,19 +152,11 @@ export function PlaybookRunDrawer({
   const invokeMutation = useMutation({
     mutationFn: async () => {
       if (!playbookId) throw new Error("Missing playbook");
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(inputText);
-      } catch {
+      const parsed = parseJsonObject(inputText);
+      if (!parsed) {
         throw new Error("__INVALID_JSON__");
       }
-      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-        throw new Error("__INVALID_JSON__");
-      }
-      return invokePlaybookRemote(
-        playbookId,
-        parsed as Record<string, unknown>,
-      );
+      return invokePlaybookRemote(playbookId, parsed);
     },
     onSuccess(res) {
       setResult(res);
@@ -142,17 +174,20 @@ export function PlaybookRunDrawer({
     },
   });
 
-  const parsedFormValue = useMemo(() => {
-    try {
-      const parsed = JSON.parse(inputText);
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        return parsed as Record<string, unknown>;
-      }
-    } catch {
-      // fall back to empty object
-    }
-    return {};
-  }, [inputText]);
+  const parsedFormValue = useMemo(
+    () => parseJsonObject(inputText) ?? {},
+    [inputText],
+  );
+
+  const inputModeToggleLabel =
+    inputMode === "form" ? "JSON" : t("playbooks.detail.inputModeForm");
+
+  const logLevelStyles = {
+    error: { color: token.colorError, tag: "error" },
+    warn: { color: token.colorWarning, tag: "warning" },
+    success: { color: token.colorSuccess, tag: "success" },
+    info: { color: token.colorText, tag: "blue" },
+  } as const;
 
   return (
     <Drawer
@@ -210,21 +245,11 @@ export function PlaybookRunDrawer({
                 {t("connectors.test.inputTitle")}
               </Text>
               <Space size={8}>
-                <Tooltip
-                  title={
-                    inputMode === "form"
-                      ? "JSON"
-                      : t("playbooks.detail.inputModeForm")
-                  }
-                >
+                <Tooltip title={inputModeToggleLabel}>
                   <Button
                     type="text"
                     size="small"
-                    aria-label={
-                      inputMode === "form"
-                        ? "JSON"
-                        : t("playbooks.detail.inputModeForm")
-                    }
+                    aria-label={inputModeToggleLabel}
                     icon={
                       <SchemaViewIcon
                         mode={inputMode === "form" ? "json" : "visual"}
@@ -265,24 +290,7 @@ export function PlaybookRunDrawer({
                   beforeMount={registerPlaycraftMonacoThemes}
                   value={inputText}
                   onChange={(val) => setInputText(val ?? "")}
-                  options={{
-                    contextmenu: false,
-                    fixedOverflowWidgets: true,
-                    minimap: { enabled: false },
-                    ...MONACO_GUTTER_OPTIONS,
-                    fontFamily: CODE_FONT_FAMILY,
-                    fontSize: 13,
-                    lineHeight: 22,
-                    tabSize: 2,
-                    padding: { top: 12, bottom: 12 },
-                    unicodeHighlight: {
-                      ambiguousCharacters: false,
-                      invisibleCharacters: false,
-                    },
-                    scrollBeyondLastLine: false,
-                    scrollbar: { alwaysConsumeMouseWheel: false },
-                    automaticLayout: true,
-                  }}
+                  options={JSON_EDITOR_OPTIONS}
                 />
               )}
             </div>
@@ -422,25 +430,7 @@ export function PlaybookRunDrawer({
                       theme={monacoTheme}
                       beforeMount={registerPlaycraftMonacoThemes}
                       value={JSON.stringify(result.output ?? {}, null, 2)}
-                      options={{
-                        readOnly: true,
-                        contextmenu: false,
-                        fixedOverflowWidgets: true,
-                        minimap: { enabled: false },
-                        ...MONACO_GUTTER_OPTIONS,
-                        fontFamily: CODE_FONT_FAMILY,
-                        fontSize: 13,
-                        lineHeight: 22,
-                        tabSize: 2,
-                        padding: { top: 12, bottom: 12 },
-                        unicodeHighlight: {
-                          ambiguousCharacters: false,
-                          invisibleCharacters: false,
-                        },
-                        scrollBeyondLastLine: false,
-                        scrollbar: { alwaysConsumeMouseWheel: false },
-                        automaticLayout: true,
-                      }}
+                      options={READONLY_JSON_EDITOR_OPTIONS}
                     />
                   ) : (
                     <div style={{ padding: 20 }}>
@@ -459,17 +449,7 @@ export function PlaybookRunDrawer({
                     }}
                   >
                     {result.logs.map((entry, idx) => {
-                      const levelStyle = (
-                        {
-                          error: { color: token.colorError, tag: "error" },
-                          warn: { color: token.colorWarning, tag: "warning" },
-                          success: {
-                            color: token.colorSuccess,
-                            tag: "success",
-                          },
-                          info: { color: token.colorText, tag: "blue" },
-                        } as const
-                      )[entry.level];
+                      const levelStyle = logLevelStyles[entry.level];
                       return (
                         <div
                           key={`${entry.timestamp}-${idx}`}

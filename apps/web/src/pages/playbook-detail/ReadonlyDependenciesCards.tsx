@@ -9,11 +9,71 @@ import type {
   PlaybookModelBinding,
 } from "@pc/shared";
 import { Card, Space, Table, Tag, Typography, theme } from "antd";
-import type { ColumnsType } from "antd/es/table";
+import type { ColumnsType, TableProps } from "antd/es/table";
+import type { ReactNode } from "react";
 import { useI18n } from "../../preferences/I18nContext.tsx";
 import { CODE_FONT_FAMILY } from "../../utils/monacoTheme.ts";
 
 const { Text } = Typography;
+
+function renderVersionTag(version?: number) {
+  return version !== undefined ? (
+    <Tag style={{ marginInlineEnd: 0 }}>v{version}</Tag>
+  ) : (
+    "—"
+  );
+}
+
+interface DependencyCardProps<T extends object> {
+  readonly icon: ReactNode;
+  readonly title: string;
+  readonly rowKey: TableProps<T>["rowKey"];
+  readonly dataSource: T[];
+  readonly columns: ColumnsType<T>;
+}
+
+function DependencyCard<T extends object>({
+  icon,
+  title,
+  rowKey,
+  dataSource,
+  columns,
+}: DependencyCardProps<T>) {
+  const { token } = theme.useToken();
+  if (dataSource.length === 0) return null;
+
+  return (
+    <Card
+      title={
+        <Space size={6}>
+          {icon}
+          <span>{title}</span>
+        </Space>
+      }
+      style={{
+        borderRadius: token.borderRadiusLG,
+        overflow: "hidden",
+      }}
+      styles={{
+        header: {
+          minHeight: 48,
+          padding: "0 20px",
+          marginBottom: 0,
+        },
+        body: { padding: 0 },
+      }}
+    >
+      <Table<T>
+        rowKey={rowKey}
+        size="small"
+        pagination={false}
+        scroll={{ x: "max-content" }}
+        dataSource={dataSource}
+        columns={columns}
+      />
+    </Card>
+  );
+}
 
 export interface ReadonlyDependenciesCardsProps {
   readonly connectors: PlaybookConnectorBinding[];
@@ -55,12 +115,7 @@ export function ReadonlyDependenciesCards({
       title: t("connectors.col.version"),
       dataIndex: "connectorVersion",
       width: 140,
-      render: (_val, record) =>
-        record.connectorVersion !== undefined ? (
-          <Tag style={{ marginInlineEnd: 0 }}>v{record.connectorVersion}</Tag>
-        ) : (
-          "—"
-        ),
+      render: (_val, record) => renderVersionTag(record.connectorVersion),
     },
   ];
 
@@ -90,12 +145,7 @@ export function ReadonlyDependenciesCards({
       title: t("playbooks.deps.colVersion"),
       dataIndex: "playbookVersion",
       width: 140,
-      render: (_val, record) =>
-        record.playbookVersion !== undefined ? (
-          <Tag style={{ marginInlineEnd: 0 }}>v{record.playbookVersion}</Tag>
-        ) : (
-          "—"
-        ),
+      render: (_val, record) => renderVersionTag(record.playbookVersion),
     },
   ];
 
@@ -137,92 +187,33 @@ export function ReadonlyDependenciesCards({
     },
   ];
 
-  const cardStyle = {
-    borderRadius: token.borderRadiusLG,
-    overflow: "hidden" as const,
-  };
-  const cardStyles = {
-    header: {
-      minHeight: 48,
-      padding: "0 20px",
-      marginBottom: 0,
-    },
-    body: { padding: 0 },
-  };
+  const iconStyle = { fontSize: 13, color: token.colorTextSecondary };
 
   return (
     <>
-      {connectors.length > 0 && (
-        <Card
-          title={
-            <Space size={6}>
-              <ApiOutlined
-                style={{ fontSize: 13, color: token.colorTextSecondary }}
-              />
-              <span>{t("menu.connectors")}</span>
-            </Space>
-          }
-          style={cardStyle}
-          styles={cardStyles}
-        >
-          <Table<PlaybookConnectorBinding>
-            rowKey={(r) => `${r.connectorId}:${r.alias}`}
-            size="small"
-            pagination={false}
-            scroll={{ x: "max-content" }}
-            dataSource={connectors}
-            columns={connectorColumns}
-          />
-        </Card>
-      )}
+      <DependencyCard
+        icon={<ApiOutlined style={iconStyle} />}
+        title={t("menu.connectors")}
+        rowKey={(r) => `${r.connectorId}:${r.alias}`}
+        dataSource={connectors}
+        columns={connectorColumns}
+      />
 
-      {playbooks.length > 0 && (
-        <Card
-          title={
-            <Space size={6}>
-              <FunctionOutlined
-                style={{ fontSize: 13, color: token.colorTextSecondary }}
-              />
-              <span>{t("playbooks.deps.title")}</span>
-            </Space>
-          }
-          style={cardStyle}
-          styles={cardStyles}
-        >
-          <Table<PlaybookDependencyBinding>
-            rowKey={(r) => `${r.playbookId}:${r.alias}`}
-            size="small"
-            pagination={false}
-            scroll={{ x: "max-content" }}
-            dataSource={playbooks}
-            columns={playbookColumns}
-          />
-        </Card>
-      )}
+      <DependencyCard
+        icon={<FunctionOutlined style={iconStyle} />}
+        title={t("playbooks.deps.title")}
+        rowKey={(r) => `${r.playbookId}:${r.alias}`}
+        dataSource={playbooks}
+        columns={playbookColumns}
+      />
 
-      {models.length > 0 && (
-        <Card
-          title={
-            <Space size={6}>
-              <ThunderboltOutlined
-                style={{ fontSize: 13, color: token.colorTextSecondary }}
-              />
-              <span>{t("playbooks.models.title")}</span>
-            </Space>
-          }
-          style={cardStyle}
-          styles={cardStyles}
-        >
-          <Table<PlaybookModelBinding>
-            rowKey="alias"
-            size="small"
-            pagination={false}
-            scroll={{ x: "max-content" }}
-            dataSource={models}
-            columns={modelColumns}
-          />
-        </Card>
-      )}
+      <DependencyCard
+        icon={<ThunderboltOutlined style={iconStyle} />}
+        title={t("playbooks.models.title")}
+        rowKey="alias"
+        dataSource={models}
+        columns={modelColumns}
+      />
     </>
   );
 }
