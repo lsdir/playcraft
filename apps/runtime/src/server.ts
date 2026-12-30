@@ -141,6 +141,7 @@ if (
     shuttingDown = true;
     process.stdout.write("Playcraft runtime shutting down gracefully...\n");
     await worker.close();
+    server.closeIdleConnections?.();
     await new Promise<void>((resolveClose) =>
       server.close(() => resolveClose()),
     );

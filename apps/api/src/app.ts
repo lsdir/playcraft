@@ -45,6 +45,7 @@ export interface BuildAppOptions {
   readonly appCredentialService?: AppCredentialService;
   readonly isProduction?: boolean;
   readonly trustProxy?: boolean | string | string[];
+  readonly checkReady?: () => Promise<{ ok: boolean; detail?: string }>;
   readonly logger?: boolean;
 }
 
@@ -73,6 +74,20 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   }
 
   app.get("/health", async (): Promise<HealthResponse> => {
+    return { status: "ok" };
+  });
+
+  app.get("/ready", async (_request, reply) => {
+    if (!options.checkReady) {
+      return { status: "ok" };
+    }
+    const status = await options.checkReady();
+    if (!status.ok) {
+      return reply.code(503).send({
+        status: "not_ready",
+        ...(status.detail ? { detail: status.detail } : {}),
+      });
+    }
     return { status: "ok" };
   });
 

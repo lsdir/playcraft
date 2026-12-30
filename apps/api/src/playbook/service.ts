@@ -2372,7 +2372,11 @@ export class PlaybookService {
           pool,
         );
       }
-    } catch {
+    } catch (error) {
+      console.warn(
+        `[playbook] failed to enqueue invocation ${invocationId}:`,
+        error instanceof Error ? error.message : String(error),
+      );
       await this.#finishEmptyExecution({
         id: invocationId,
         tenantId,
@@ -2469,8 +2473,23 @@ export class PlaybookService {
       }
     } else {
       // status === "running" | "cancelling"
-      await executionRepo.markCancelling(tenantId, executionId);
-      await runner?.cancel?.(executionId);
+      const outcome = runner?.cancel
+        ? await runner.cancel(executionId)
+        : "not_found";
+      if (outcome === "already_completed") {
+        // Job already finished on Runtime; let pc-runtime-events persist the true result.
+      } else if (outcome === "not_found" || outcome === "removed") {
+        await this.#finishEmptyExecution({
+          id: executionId,
+          tenantId,
+          status: "cancelled",
+          errorCode: "ABORTED",
+          errorMessage: "执行已取消",
+          durationMs: 0,
+        });
+      } else {
+        await executionRepo.markCancelling(tenantId, executionId);
+      }
     }
 
     return (await executionRepo.findById(tenantId, executionId)) ?? existing;

@@ -169,6 +169,7 @@ const agentBuildService = new AgentBuildService({
   playbookService,
   playbookAi: playbookAiAssistant,
   connectorService,
+  redis,
 });
 
 const loginRateLimiter = new RedisLoginRateLimiter(redis, {
@@ -191,6 +192,18 @@ const app = buildApp({
   appCredentialService,
   isProduction: config.isProduction,
   trustProxy: config.trustProxy,
+  checkReady: async () => {
+    try {
+      await pool.query("SELECT 1");
+      await redis.ping();
+      return { ok: true };
+    } catch (error) {
+      return {
+        ok: false,
+        detail: error instanceof Error ? error.message : String(error),
+      };
+    }
+  },
 });
 
 loggerRef.warn = (obj, msg) => app.log.warn(obj, msg);
@@ -223,19 +236,32 @@ try {
   );
 }
 
-const shutdown = async () => {
-  await app.close();
-  await queuePlaybookRunner.close();
-  await schedulerService.close();
-  redis.disconnect();
-  await pool.end();
+let shuttingDown = false;
+const shutdown = async (): Promise<number> => {
+  if (shuttingDown) return 0;
+  shuttingDown = true;
+  let exitCode = 0;
+  try {
+    await app.close();
+    await agentBuildService.close();
+    await queuePlaybookRunner.close();
+    await schedulerService.close();
+    await redis.quit().catch(() => {
+      redis.disconnect();
+    });
+    await pool.end();
+  } catch (error) {
+    app.log.error({ err: error }, "Error during graceful shutdown");
+    exitCode = 1;
+  }
+  return exitCode;
 };
 
 process.on("SIGINT", () => {
-  void shutdown().finally(() => process.exit(0));
+  void shutdown().then((code) => process.exit(code));
 });
 process.on("SIGTERM", () => {
-  void shutdown().finally(() => process.exit(0));
+  void shutdown().then((code) => process.exit(code));
 });
 
 await app.listen({ host: config.host, port: config.port });

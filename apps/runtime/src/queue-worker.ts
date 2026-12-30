@@ -30,10 +30,10 @@ const DEFAULT_STALLED_INTERVAL_MS = 30_000;
 const DEFAULT_SHUTDOWN_GRACE_MS = 30_000;
 const CONTROL_COMMAND_TIMEOUT_MS = 5_000;
 const EVENT_JOB_OPTS = {
-  attempts: 3,
-  backoff: { type: "exponential" as const, delay: 1_000 },
+  attempts: 10,
+  backoff: { type: "exponential" as const, delay: 2_000 },
   removeOnComplete: true,
-  removeOnFail: { age: 300, count: 50 },
+  removeOnFail: { count: 500 },
 };
 
 export interface RuntimeQueueNamesConfig {
@@ -188,7 +188,8 @@ export class RuntimeQueueWorker {
   }
 
   snapshot(): RuntimeNodeSnapshot {
-    return this.capacity.snapshot();
+    const snap = this.capacity.snapshot();
+    return this.#closing ? { ...snap, status: "draining" } : snap;
   }
 
   isRedisReady(): boolean {
@@ -492,19 +493,18 @@ export class RuntimeQueueWorker {
     ]);
     void this.#publishHeartbeat("draining").catch(() => {});
 
-    let graceTimer: NodeJS.Timeout | undefined;
-    if (this.capacity.totalActiveCount > 0) {
-      graceTimer = setTimeout(() => {
+    const graceTimer = setTimeout(() => {
+      if (this.capacity.totalActiveCount > 0) {
         this.#onLog?.("warn", "Shutdown grace elapsed; aborting active tasks", {
           activeCount: this.capacity.totalActiveCount,
         });
         this.capacity.abortAll();
-      }, this.#shutdownGraceMs);
-      graceTimer.unref();
-    }
+      }
+    }, this.#shutdownGraceMs);
+    graceTimer.unref();
 
     await workerClosePromise;
-    if (graceTimer) clearTimeout(graceTimer);
+    clearTimeout(graceTimer);
     this.capacity.beginDrain();
 
     if (this.#controlConn) {

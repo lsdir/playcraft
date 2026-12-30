@@ -22,6 +22,7 @@ import type {
 } from "@pc/shared";
 import { formatPlaybookModelAlias } from "@pc/shared";
 import { generateText, stepCountIs, tool } from "ai";
+import type { Redis } from "ioredis";
 import { z } from "zod";
 import type { ConnectorService } from "../connector/service.ts";
 import { validateConnectorDraft } from "../connector/validation.ts";
@@ -126,12 +127,16 @@ function hasUnresolvedPlaceholders(config: HttpConnectorConfig): boolean {
   return false;
 }
 
+const AGENT_BUILD_CANCEL_CHANNEL = "pc:agent-build:cancel";
+
 export class AgentBuildService {
   readonly #repo: AgentBuildJobRepository;
   readonly #modelService: ModelService;
   readonly #playbookService: PlaybookService;
   readonly #playbookAi: PlaybookAiAssistant;
   readonly #connectorService: ConnectorService;
+  readonly #redis?: Redis;
+  #cancelSub?: Redis;
   readonly #activeControllers = new Map<string, AbortController>();
 
   constructor(options: {
@@ -140,12 +145,44 @@ export class AgentBuildService {
     playbookService: PlaybookService;
     playbookAi: PlaybookAiAssistant;
     connectorService: ConnectorService;
+    redis?: Redis;
   }) {
     this.#repo = options.repo;
     this.#modelService = options.modelService;
     this.#playbookService = options.playbookService;
     this.#playbookAi = options.playbookAi;
     this.#connectorService = options.connectorService;
+    this.#redis = options.redis;
+    if (this.#redis) {
+      const sub = this.#redis.duplicate();
+      sub.on("error", () => {
+        // Ignore transient Redis disconnect errors; cancel falls back to DB check
+      });
+      sub.on("message", (channel, message) => {
+        if (channel !== AGENT_BUILD_CANCEL_CHANNEL) return;
+        const controller = this.#activeControllers.get(message);
+        if (controller) {
+          controller.abort();
+          this.#activeControllers.delete(message);
+        }
+      });
+      void sub.subscribe(AGENT_BUILD_CANCEL_CHANNEL).catch(() => {});
+      this.#cancelSub = sub;
+    }
+  }
+
+  async close(): Promise<void> {
+    for (const controller of this.#activeControllers.values()) {
+      controller.abort();
+    }
+    this.#activeControllers.clear();
+    if (this.#cancelSub) {
+      await this.#cancelSub
+        .unsubscribe(AGENT_BUILD_CANCEL_CHANNEL)
+        .catch(() => {});
+      this.#cancelSub.disconnect();
+      this.#cancelSub = undefined;
+    }
   }
 
   async #resolveModel(
@@ -526,6 +563,11 @@ ${formatClarificationsText(history)}`;
       controller.abort();
       this.#activeControllers.delete(jobId);
     }
+    if (this.#redis) {
+      await this.#redis
+        .publish(AGENT_BUILD_CANCEL_CHANNEL, jobId)
+        .catch(() => {});
+    }
     if (job.status === "queued" || job.status === "running") {
       const stages = structuredClone(job.stages);
       const running = stages.find((s) => s.status === "running");
@@ -559,6 +601,15 @@ ${formatClarificationsText(history)}`;
       throw new AppError(404, "AGENT_BUILD_JOB_NOT_FOUND", "构建任务不存在");
     }
     if (prev.status === "queued" || prev.status === "running") {
+      throw new AppError(409, "JOB_STILL_RUNNING", "构建任务仍在运行中");
+    }
+    const latestMap = await this.#repo.listLatestByTargets(
+      tenantId,
+      prev.targetType,
+      [prev.targetId],
+    );
+    const latest = latestMap.get(prev.targetId);
+    if (latest && (latest.status === "queued" || latest.status === "running")) {
       throw new AppError(409, "JOB_STILL_RUNNING", "构建任务仍在运行中");
     }
     const meta =
@@ -648,9 +699,16 @@ ${formatClarificationsText(history)}`;
       job.targetType === "playbook"
         ? this.#runPlaybookJob(job, meta, controller.signal)
         : this.#runConnectorJob(job, meta, controller.signal);
-    void task.finally(() => {
-      this.#activeControllers.delete(job.id);
-    });
+    void task
+      .catch((error) => {
+        console.warn(
+          `[agent-build] unhandled error in background job ${job.id}:`,
+          error instanceof Error ? error.message : String(error),
+        );
+      })
+      .finally(() => {
+        this.#activeControllers.delete(job.id);
+      });
   }
 
   #createStageUpdater(job: AgentBuildJobRecord, signal: AbortSignal) {
@@ -711,6 +769,7 @@ ${formatClarificationsText(history)}`;
     targetLabel: string,
     meta: { name: string; description: string },
     errorText: string,
+    signal?: AbortSignal,
   ): Promise<string> {
     try {
       const { languageModel } = await this.#modelService.resolveLanguageModel(
@@ -720,6 +779,7 @@ ${formatClarificationsText(history)}`;
       );
       const res = await generateText({
         model: languageModel,
+        ...(signal ? { abortSignal: signal } : {}),
         system:
           "你是 Playcraft 助手。请用 2-3 句简明、直白的中文总结本次构建失败的原因以及用户重试时可以补充哪些信息。不要使用套话，不要输出标题。",
         prompt: `${targetLabel}名称：${meta.name}\n描述：${meta.description || "（未填写）"}\n失败详情：${errorText}`,
@@ -1082,6 +1142,7 @@ ${formatClarificationsText(history)}`;
           : "当前剧本未依赖任何外部连接器、子剧本或模型。";
       const codeGen = await generateText({
         model: languageModel,
+        abortSignal: signal,
         system: `你是 Playcraft 的 TypeScript 剧本代码生成专家。
 必须严格遵守以下运行契约：
 1. 唯一入口函数：\`export async function execute(input, ctx)\`（禁止写成 run）
@@ -1184,6 +1245,7 @@ ${PLAYBOOK_CONTEXT_CONTRACT}`,
           try {
             const triageRes = await generateText({
               model: languageModel,
+              abortSignal: signal,
               system: `你是 Playcraft 的校验失败归因助手。请严格判断本次失败的根因，只输出合法 JSON 对象（不要 Markdown 围栏）：
 { "action": "fix_code" | "revise_test", "reason": "不超过 40 字的简短原因" }
 判定标准：
@@ -1306,6 +1368,7 @@ ${PLAYBOOK_CONTEXT_CONTRACT}`,
       try {
         const sumRes = await generateText({
           model: languageModel,
+          abortSignal: signal,
           system:
             "你是 Playcraft 助手。请用 2-3 句简明、口语化的中文总结刚刚构建并发布的剧本：它能解决什么问题、需要传入什么、会输出什么。不要使用套话，不要输出标题。",
           prompt: `剧本名称：${meta.name}\n描述：${meta.description || "（未填写）"}\n流程说明：\n${sop.slice(0, 1200)}\n输入 Schema：${JSON.stringify(schemaRes.inputSchema)}\n输出 Schema：${JSON.stringify(schemaRes.outputSchema)}`,
@@ -1346,6 +1409,7 @@ ${PLAYBOOK_CONTEXT_CONTRACT}`,
             "剧本",
             meta,
             msg,
+            signal,
           );
           runningStage.output = { type: "markdown", content: failSummary };
         }
@@ -1427,6 +1491,7 @@ ${PLAYBOOK_CONTEXT_CONTRACT}`,
 
       const genRes = await generateText({
         model: languageModel,
+        abortSignal: signal,
         system,
         prompt,
       });
@@ -1518,6 +1583,7 @@ ${PLAYBOOK_CONTEXT_CONTRACT}`,
         const hasPlaceholder = hasUnresolvedPlaceholders(draft.config);
         const sumRes = await generateText({
           model: languageModel,
+          abortSignal: signal,
           system:
             "你是 Playcraft 助手。请用 2-3 句简明、口语化的中文总结刚刚构建并启用的连接器：它接入什么接口、需要传入哪些参数，以及如果有待填鉴权占位符请顺带提醒。不要使用套话，不要输出标题。",
           prompt: `连接器名称：${meta.name}\n描述：${meta.description || "（未填写）"}\n配置：${JSON.stringify(draft.config)}\n输入 Schema：${JSON.stringify(draft.schemas.input)}\n存在待填占位符：${hasPlaceholder ? "是" : "否"}`,
