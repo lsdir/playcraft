@@ -255,7 +255,7 @@ export function ConnectorEditorPage() {
 
   const loadConnector = useCallback(async () => {
     if (!id) {
-      navigate(withTenantQuery("/ai/connectors", activeTenantCode), {
+      navigate(withTenantQuery("/integrations/connectors", activeTenantCode), {
         replace: true,
       });
       return;
@@ -304,7 +304,7 @@ export function ConnectorEditorPage() {
       );
     } catch {
       message.error(t("connectors.error.notFound"));
-      navigate(withTenantQuery("/ai/connectors", activeTenantCode), {
+      navigate(withTenantQuery("/integrations/connectors", activeTenantCode), {
         replace: true,
       });
     } finally {
@@ -426,7 +426,7 @@ export function ConnectorEditorPage() {
       );
       navigate(
         withTenantQuery(
-          `/ai/connectors/detail?id=${encodeURIComponent(published.id)}`,
+          `/integrations/connectors/detail?id=${encodeURIComponent(published.id)}`,
           activeTenantCode,
         ),
       );
@@ -629,7 +629,7 @@ export function ConnectorEditorPage() {
         </Space>
       }
       onBack={() =>
-        navigate(withTenantQuery("/ai/connectors", activeTenantCode))
+        navigate(withTenantQuery("/integrations/connectors", activeTenantCode))
       }
       extra={[
         <Button

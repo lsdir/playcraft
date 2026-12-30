@@ -1,4 +1,4 @@
-import { DownOutlined, PlusOutlined } from "@ant-design/icons";
+import { DeleteOutlined, DownOutlined, PlusOutlined } from "@ant-design/icons";
 import {
   type ActionType,
   PageContainer,
@@ -257,6 +257,7 @@ export function RolesPage() {
         const moreItems: MenuProps["items"] = [
           {
             key: "delete",
+            icon: <DeleteOutlined />,
             label: t("roles.action.delete"),
             danger: true,
             onClick: () => {

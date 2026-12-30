@@ -1,4 +1,10 @@
-import { DownOutlined } from "@ant-design/icons";
+import {
+  CheckCircleOutlined,
+  DownOutlined,
+  EditOutlined,
+  PauseCircleOutlined,
+  PlayCircleOutlined,
+} from "@ant-design/icons";
 import {
   type ActionType,
   PageContainer,
@@ -380,6 +386,7 @@ export function JobsPage() {
         const moreItems: MenuProps["items"] = [
           {
             key: "trigger",
+            icon: <PlayCircleOutlined />,
             label: t("jobs.action.trigger"),
             onClick: () => {
               modal.confirm({
@@ -390,12 +397,18 @@ export function JobsPage() {
           },
           {
             key: "edit",
+            icon: <EditOutlined />,
             label: t("jobs.action.edit"),
             onClick: () => openEditModal(record),
           },
           { type: "divider" },
           {
             key: "toggle",
+            icon: record.enabled ? (
+              <PauseCircleOutlined />
+            ) : (
+              <CheckCircleOutlined />
+            ),
             label: record.enabled
               ? t("jobs.action.pause")
               : t("jobs.action.enable"),

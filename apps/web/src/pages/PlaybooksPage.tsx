@@ -1,10 +1,16 @@
 import {
   AppstoreOutlined,
+  CheckCircleOutlined,
+  DeleteOutlined,
+  EditOutlined,
+  EyeOutlined,
   FilterOutlined,
   LoadingOutlined,
   MoreOutlined,
+  PlayCircleOutlined,
   PlusOutlined,
   SearchOutlined,
+  StopOutlined,
 } from "@ant-design/icons";
 import { PageContainer } from "@ant-design/pro-components";
 import {
@@ -46,6 +52,7 @@ import {
 } from "../components/AgentBuildModal.tsx";
 import { AgentBuildProgressDrawer } from "../components/AgentBuildProgressDrawer.tsx";
 import { PlaybookIconAvatar } from "../components/PlaybookIconPicker.tsx";
+import { PlaybookRunDrawer } from "../components/PlaybookRunDrawer.tsx";
 import { useI18n } from "../preferences/I18nContext.tsx";
 import type { MessageKey } from "../preferences/messages.ts";
 import {
@@ -162,6 +169,7 @@ export function PlaybooksPage() {
   );
 
   const [searchInput, setSearchInput] = useState(urlQuery.keyword ?? "");
+  const [runTarget, setRunTarget] = useState<PlaybookItem | null>(null);
 
   useEffect(() => {
     setSearchInput(urlQuery.keyword ?? "");
@@ -208,7 +216,7 @@ export function PlaybooksPage() {
       invalidateList();
       navigate(
         withTenantQuery(
-          `/ai/playbooks/edit?id=${encodeURIComponent(created.id)}&step=sop`,
+          `/workspace/playbooks/edit?id=${encodeURIComponent(created.id)}&step=sop`,
           activeTenantCode,
         ),
       );
@@ -255,7 +263,7 @@ export function PlaybooksPage() {
   const openDetail = (record: PlaybookItem) => {
     navigate(
       withTenantQuery(
-        `/ai/playbooks/detail?id=${encodeURIComponent(record.id)}&tab=overview`,
+        `/workspace/playbooks/detail?id=${encodeURIComponent(record.id)}`,
         activeTenantCode,
       ),
     );
@@ -264,86 +272,97 @@ export function PlaybooksPage() {
   const openWorkbench = (record: PlaybookItem) => {
     navigate(
       withTenantQuery(
-        `/ai/playbooks/edit?id=${encodeURIComponent(record.id)}`,
+        `/workspace/playbooks/edit?id=${encodeURIComponent(record.id)}`,
         activeTenantCode,
       ),
     );
   };
 
   const buildCardMenu = (record: PlaybookItem): MenuProps["items"] => {
-    if (!canWrite) return [];
-    return [
-      ...(record.publishedVersionId
-        ? [
-            {
-              key: "view",
-              label: t("playbooks.action.view"),
-              onClick: ({ domEvent }: { domEvent: React.SyntheticEvent }) => {
-                domEvent.stopPropagation();
-                openDetail(record);
-              },
-            },
-          ]
-        : []),
-      {
-        key: "edit",
-        label: t("playbooks.action.edit"),
+    const items: NonNullable<MenuProps["items"]> = [];
+    if (record.publishedVersionId) {
+      items.push(
+        {
+          key: "view",
+          icon: <EyeOutlined />,
+          label: t("playbooks.action.view"),
+          onClick: ({ domEvent }) => {
+            domEvent.stopPropagation();
+            openDetail(record);
+          },
+        },
+        {
+          key: "run",
+          icon: <PlayCircleOutlined />,
+          label: t("playbooks.detail.debug"),
+          onClick: ({ domEvent }) => {
+            domEvent.stopPropagation();
+            setRunTarget(record);
+          },
+        },
+      );
+    }
+    if (!canWrite) return items;
+
+    items.push({
+      key: "edit",
+      icon: <EditOutlined />,
+      label: t("playbooks.action.edit"),
+      onClick: ({ domEvent }) => {
+        domEvent.stopPropagation();
+        openWorkbench(record);
+      },
+    });
+    if (record.status === "disabled" && record.publishedVersionId) {
+      items.push({
+        key: "enable",
+        icon: <CheckCircleOutlined />,
+        label: t("playbooks.action.enable"),
         onClick: ({ domEvent }) => {
           domEvent.stopPropagation();
-          openWorkbench(record);
+          toggleStatusMutation.mutate({
+            id: record.id,
+            status: "published",
+          });
         },
-      },
-      ...(record.status === "disabled" && record.publishedVersionId
-        ? [
-            {
-              key: "enable",
-              label: t("playbooks.action.enable"),
-              onClick: ({ domEvent }: { domEvent: React.SyntheticEvent }) => {
-                domEvent.stopPropagation();
-                toggleStatusMutation.mutate({
-                  id: record.id,
-                  status: "published",
-                });
-              },
-            },
-          ]
-        : []),
-      { type: "divider" as const },
-      ...(record.status === "published"
-        ? [
-            {
-              key: "disable",
-              label: t("playbooks.action.disable"),
-              danger: true,
-              onClick: ({ domEvent }: { domEvent: React.SyntheticEvent }) => {
-                domEvent.stopPropagation();
-                modal.confirm({
-                  title: t("playbooks.confirm.disable", { name: record.name }),
-                  okButtonProps: { danger: true },
-                  onOk: () =>
-                    toggleStatusMutation.mutateAsync({
-                      id: record.id,
-                      status: "disabled",
-                    }),
-                });
-              },
-            },
-          ]
-        : []),
-      {
-        key: "delete",
-        label: t("playbooks.action.delete"),
+      });
+    }
+    items.push({ type: "divider" as const });
+    if (record.status === "published") {
+      items.push({
+        key: "disable",
+        icon: <StopOutlined />,
+        label: t("playbooks.action.disable"),
         danger: true,
         onClick: ({ domEvent }) => {
           domEvent.stopPropagation();
           modal.confirm({
-            title: t("playbooks.confirm.delete", { name: record.name }),
+            title: t("playbooks.confirm.disable", { name: record.name }),
             okButtonProps: { danger: true },
-            onOk: () => deleteMutation.mutateAsync(record.id),
+            onOk: () =>
+              toggleStatusMutation.mutateAsync({
+                id: record.id,
+                status: "disabled",
+              }),
           });
         },
+      });
+    }
+    items.push({
+      key: "delete",
+      icon: <DeleteOutlined />,
+      label: t("playbooks.action.delete"),
+      danger: true,
+      onClick: ({ domEvent }) => {
+        domEvent.stopPropagation();
+        modal.confirm({
+          title: t("playbooks.confirm.delete", { name: record.name }),
+          okButtonProps: { danger: true },
+          onOk: () => deleteMutation.mutateAsync(record.id),
+        });
       },
-    ];
+    });
+    return items;
   };
 
   const items = listQuery.data?.items ?? [];
@@ -762,7 +781,7 @@ export function PlaybooksPage() {
                             )}
                           </Tag>
                         )}
-                        {canWrite && (
+                        {menuItems && menuItems.length > 0 && (
                           <Dropdown
                             menu={{ items: menuItems }}
                             trigger={["click"]}
@@ -933,12 +952,19 @@ export function PlaybooksPage() {
           } else {
             navigate(
               withTenantQuery(
-                `/ai/playbooks/edit?id=${encodeURIComponent(entityId)}&step=sop`,
+                `/workspace/playbooks/edit?id=${encodeURIComponent(entityId)}&step=sop`,
                 activeTenantCode,
               ),
             );
           }
         }}
+      />
+
+      <PlaybookRunDrawer
+        open={Boolean(runTarget)}
+        playbookId={runTarget?.id ?? null}
+        title={runTarget?.name}
+        onClose={() => setRunTarget(null)}
       />
     </PageContainer>
   );

@@ -1,11 +1,16 @@
 import {
   ApiOutlined,
   AppstoreOutlined,
+  CheckCircleOutlined,
+  DeleteOutlined,
+  EditOutlined,
   FilterOutlined,
   LoadingOutlined,
   MoreOutlined,
   PlusOutlined,
+  SafetyOutlined,
   SearchOutlined,
+  StopOutlined,
 } from "@ant-design/icons";
 import { PageContainer } from "@ant-design/pro-components";
 import type { AgentBuildJobDetail } from "@pc/shared";
@@ -198,15 +203,15 @@ export function ConnectorsPage() {
   const openConnector = (record: ConnectorItem) => {
     const path =
       record.activeVersion === null
-        ? `/ai/connectors/edit?id=${encodeURIComponent(record.id)}`
-        : `/ai/connectors/detail?id=${encodeURIComponent(record.id)}`;
+        ? `/integrations/connectors/edit?id=${encodeURIComponent(record.id)}`
+        : `/integrations/connectors/detail?id=${encodeURIComponent(record.id)}`;
     navigate(withTenantQuery(path, activeTenantCode));
   };
 
   const openEditor = (record: ConnectorItem) => {
     navigate(
       withTenantQuery(
-        `/ai/connectors/edit?id=${encodeURIComponent(record.id)}`,
+        `/integrations/connectors/edit?id=${encodeURIComponent(record.id)}`,
         activeTenantCode,
       ),
     );
@@ -288,7 +293,7 @@ export function ConnectorsPage() {
       setCreateOpen(false);
       navigate(
         withTenantQuery(
-          `/ai/connectors/edit?id=${encodeURIComponent(created.id)}`,
+          `/integrations/connectors/edit?id=${encodeURIComponent(created.id)}`,
           activeTenantCode,
         ),
       );
@@ -304,6 +309,7 @@ export function ConnectorsPage() {
       ? [
           {
             key: "edit",
+            icon: <EditOutlined />,
             label: t("connectors.action.edit"),
             onClick: () => openEditor(record),
           },
@@ -311,6 +317,7 @@ export function ConnectorsPage() {
       : []),
     {
       key: "grants",
+      icon: <SafetyOutlined />,
       label: t("connectors.action.grants"),
       onClick: () => void handleOpenGrants(record),
     },
@@ -318,6 +325,7 @@ export function ConnectorsPage() {
       ? [
           {
             key: "toggle",
+            icon: record.enabled ? <StopOutlined /> : <CheckCircleOutlined />,
             label: record.enabled
               ? t("connectors.action.disable")
               : t("connectors.action.enable"),
@@ -328,6 +336,7 @@ export function ConnectorsPage() {
     { type: "divider" as const },
     {
       key: "delete",
+      icon: <DeleteOutlined />,
       label: t("connectors.action.delete"),
       danger: true,
       onClick: () => void handleDelete(record),
@@ -984,7 +993,7 @@ export function ConnectorsPage() {
           } else {
             navigate(
               withTenantQuery(
-                `/ai/connectors/edit?id=${encodeURIComponent(entityId)}`,
+                `/integrations/connectors/edit?id=${encodeURIComponent(entityId)}`,
                 activeTenantCode,
               ),
             );

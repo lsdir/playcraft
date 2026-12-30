@@ -1,8 +1,10 @@
 import {
   ApiOutlined,
   CopyOutlined,
+  DownOutlined,
   EditOutlined,
   HistoryOutlined,
+  MoreOutlined,
   PlayCircleOutlined,
   SafetyOutlined,
 } from "@ant-design/icons";
@@ -11,10 +13,13 @@ import {
   App as AntdApp,
   Button,
   Card,
+  Dropdown,
+  type MenuProps,
   Space,
   Spin,
   Table,
   Tag,
+  Tooltip,
   Typography,
   theme,
 } from "antd";
@@ -103,7 +108,7 @@ export function ConnectorDetailPage() {
 
   const loadDetail = useCallback(async () => {
     if (!id) {
-      navigate(withTenantQuery("/ai/connectors", activeTenantCode), {
+      navigate(withTenantQuery("/integrations/connectors", activeTenantCode), {
         replace: true,
       });
       return;
@@ -114,7 +119,7 @@ export function ConnectorDetailPage() {
       if (data.versions.length === 0) {
         navigate(
           withTenantQuery(
-            `/ai/connectors/edit?id=${encodeURIComponent(data.id)}`,
+            `/integrations/connectors/edit?id=${encodeURIComponent(data.id)}`,
             activeTenantCode,
           ),
           { replace: true },
@@ -132,7 +137,7 @@ export function ConnectorDetailPage() {
       });
     } catch {
       message.error(t("connectors.error.notFound"));
-      navigate(withTenantQuery("/ai/connectors", activeTenantCode), {
+      navigate(withTenantQuery("/integrations/connectors", activeTenantCode), {
         replace: true,
       });
     } finally {
@@ -278,9 +283,33 @@ export function ConnectorDetailPage() {
                     {detail.name}
                   </Title>
                   <Tag style={{ marginInlineEnd: 0 }}>HTTP</Tag>
-                  <Tag color="blue" style={{ marginInlineEnd: 0 }}>
-                    v{version.version}
-                  </Tag>
+                  <Tooltip title={t("connectors.action.history")}>
+                    <button
+                      type="button"
+                      onClick={() => setHistoryOpen(true)}
+                      style={{
+                        padding: 0,
+                        border: "none",
+                        background: "transparent",
+                        cursor: "pointer",
+                        display: "inline-flex",
+                      }}
+                    >
+                      <Tag
+                        color="blue"
+                        style={{
+                          marginInlineEnd: 0,
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: 4,
+                          fontFamily: CODE_FONT_FAMILY,
+                        }}
+                      >
+                        <span>v{version.version}</span>
+                        <DownOutlined style={{ fontSize: 10 }} />
+                      </Tag>
+                    </button>
+                  </Tooltip>
                   <Tag
                     color={detail.enabled ? "success" : "error"}
                     style={{ marginInlineEnd: 0 }}
@@ -353,18 +382,6 @@ export function ConnectorDetailPage() {
 
             <Space size={8} wrap>
               <Button
-                icon={<SafetyOutlined />}
-                onClick={() => setGrantsOpen(true)}
-              >
-                {t("connectors.action.grants")}
-              </Button>
-              <Button
-                icon={<HistoryOutlined />}
-                onClick={() => setHistoryOpen(true)}
-              >
-                {t("connectors.action.history")}
-              </Button>
-              <Button
                 icon={<PlayCircleOutlined />}
                 onClick={() =>
                   setTestTarget({
@@ -383,7 +400,7 @@ export function ConnectorDetailPage() {
                 onClick={() =>
                   navigate(
                     withTenantQuery(
-                      `/ai/connectors/edit?id=${encodeURIComponent(detail.id)}`,
+                      `/integrations/connectors/edit?id=${encodeURIComponent(detail.id)}`,
                       activeTenantCode,
                     ),
                   )
@@ -391,6 +408,28 @@ export function ConnectorDetailPage() {
               >
                 {t("connectors.action.edit")}
               </Button>
+              <Dropdown
+                menu={{
+                  items: [
+                    {
+                      key: "history",
+                      icon: <HistoryOutlined />,
+                      label: t("connectors.action.history"),
+                      onClick: () => setHistoryOpen(true),
+                    },
+                    {
+                      key: "grants",
+                      icon: <SafetyOutlined />,
+                      label: t("connectors.action.grants"),
+                      onClick: () => setGrantsOpen(true),
+                    },
+                  ] satisfies MenuProps["items"],
+                }}
+                trigger={["click"]}
+                placement="bottomRight"
+              >
+                <Button icon={<MoreOutlined />} aria-label={t("common.more")} />
+              </Dropdown>
             </Space>
           </div>
         </Card>

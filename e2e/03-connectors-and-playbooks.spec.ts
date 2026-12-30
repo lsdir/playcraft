@@ -203,7 +203,7 @@ test.describe("connectors, playbook chaining, ctx.model, and @ mentions", () => 
     expect(patchParentRes.ok()).toBe(true);
 
     // 5. Open editor Spec step: verify ModelBindingsCard displays enriched fields & NO executeModel dropdown.
-    await page.goto(`/ai/playbooks/edit?id=${parent.id}&step=spec`);
+    await page.goto(`/workspace/playbooks/edit?id=${parent.id}&step=spec`);
     await expect(page.getByText("模型依赖")).toBeVisible();
     await expect(page.getByText("mock-chat@mock-openai")).toBeVisible();
     await expect(page.getByText("Mock OpenAI")).toBeVisible();
@@ -267,7 +267,7 @@ test.describe("connectors, playbook chaining, ctx.model, and @ mentions", () => 
     ]);
 
     // 8. Run trial test from the real PlaybookDetailPage UI.
-    await page.goto(`/ai/playbooks/detail?id=${parent.id}`);
+    await page.goto(`/workspace/playbooks/detail?id=${parent.id}`);
     await page.getByRole("button", { name: "试运行" }).first().click();
     const drawer = page.locator(".ant-drawer-open");
     await expect(drawer).toBeVisible();

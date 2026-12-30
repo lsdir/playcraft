@@ -3,11 +3,14 @@ import {
   CloseCircleOutlined,
   CloudDownloadOutlined,
   CopyOutlined,
+  DeleteOutlined,
+  DeploymentUnitOutlined,
   DownOutlined,
+  EditOutlined,
+  EyeOutlined,
   PlusOutlined,
   SearchOutlined,
-  SettingOutlined,
-  ThunderboltOutlined,
+  StopOutlined,
 } from "@ant-design/icons";
 import {
   type ActionType,
@@ -62,13 +65,7 @@ import {
   updateModelProvider,
 } from "../api/admin.ts";
 import { resolveApiErrorMessage } from "../api/errorMessage.ts";
-import {
-  type TenantDefaultModels,
-  loadTenantDefaultModels,
-  saveTenantDefaultModels,
-} from "../api/playbooks.ts";
 import { useAuth } from "../auth/AuthContext.tsx";
-import { ModelSelector } from "../components/ModelSelector.tsx";
 import { useI18n } from "../preferences/I18nContext.tsx";
 import type { MessageKey } from "../preferences/messages.ts";
 import {
@@ -505,12 +502,10 @@ export function ModelsPage() {
   const canWrite = hasPermission("model:write");
 
   const [createOpen, setCreateOpen] = useState(false);
-  const [defaultsOpen, setDefaultsOpen] = useState(false);
-  const [defaultsForm] = Form.useForm<TenantDefaultModels>();
   const [selectedPresetKey, setSelectedPresetKey] = useState("openai");
   const [editingProvider, setEditingProvider] =
     useState<ModelProviderItem | null>(null);
-  const [modelsProvider, setModelsProvider] =
+  const [activeModelsProvider, setActiveModelsProvider] =
     useState<ModelProviderItem | null>(null);
   const [modelModalOpen, setModelModalOpen] = useState(false);
   const [editingModel, setEditingModel] = useState<ModelDefinition | null>(
@@ -521,7 +516,7 @@ export function ModelsPage() {
   const [remoteModels, setRemoteModels] = useState<RemoteModelItem[]>([]);
   const [selectedRemoteIds, setSelectedRemoteIds] = useState<string[]>([]);
   const [remoteFilter, setRemoteFilter] = useState("");
-  const [testingModelId, setTestingModelId] = useState<string | null>(null);
+  const [testingModelKey, setTestingModelKey] = useState<string | null>(null);
   const [testResults, setTestResults] = useState<
     Record<string, TestModelResponse>
   >({});
@@ -617,7 +612,9 @@ export function ModelsPage() {
         message.success(t("models.msg.saveSuccess"));
       }
       setEditingProvider((prev) => (prev?.id === updated.id ? null : prev));
-      setModelsProvider((prev) => (prev?.id === updated.id ? updated : prev));
+      setActiveModelsProvider((prev) =>
+        prev?.id === updated.id ? updated : prev,
+      );
       refreshTable();
     },
     onError(error) {
@@ -629,7 +626,7 @@ export function ModelsPage() {
     mutationFn: deleteModelProvider,
     onSuccess(_, deletedId) {
       message.success(t("models.msg.deleteSuccess"));
-      setModelsProvider((prev) => (prev?.id === deletedId ? null : prev));
+      setActiveModelsProvider((prev) => (prev?.id === deletedId ? null : prev));
       refreshTable();
     },
     onError(error) {
@@ -678,16 +675,18 @@ export function ModelsPage() {
     });
   };
 
-  const handleSaveModels = (nextModels: ModelDefinition[]) => {
-    if (!modelsProvider) return;
+  const handleSaveModels = (
+    provider: ModelProviderItem,
+    nextModels: ModelDefinition[],
+  ) => {
     updateMutation.mutate({
-      id: modelsProvider.id,
+      id: provider.id,
       payload: { models: nextModels },
     });
   };
 
   const handleModelFormSubmit = (values: ModelFormValues) => {
-    if (!modelsProvider) return;
+    if (!activeModelsProvider) return;
     const trimmedId = values.id.trim();
     const nextItem: ModelDefinition = {
       id: trimmedId,
@@ -698,14 +697,14 @@ export function ModelsPage() {
     };
 
     const nextModels = editingModel
-      ? modelsProvider.models.map((m) =>
+      ? activeModelsProvider.models.map((m) =>
           m.id === editingModel.id ? nextItem : m,
         )
-      : [...modelsProvider.models, nextItem];
+      : [...activeModelsProvider.models, nextItem];
 
     updateMutation.mutate(
       {
-        id: modelsProvider.id,
+        id: activeModelsProvider.id,
         payload: { models: nextModels },
       },
       {
@@ -718,13 +717,13 @@ export function ModelsPage() {
   };
 
   const handleImportRemoteModels = () => {
-    if (!modelsProvider || selectedRemoteIds.length === 0) return;
+    if (!activeModelsProvider || selectedRemoteIds.length === 0) return;
     const selectedSet = new Set(selectedRemoteIds);
     const remoteById = new Map(remoteModels.map((item) => [item.id, item]));
-    const existingIds = new Set(modelsProvider.models.map((m) => m.id));
+    const existingIds = new Set(activeModelsProvider.models.map((m) => m.id));
 
     let syncedCount = 0;
-    const updatedExisting = modelsProvider.models.map((existing) => {
+    const updatedExisting = activeModelsProvider.models.map((existing) => {
       if (!selectedSet.has(existing.id)) return existing;
       const remote = remoteById.get(existing.id);
       if (!remote) return existing;
@@ -754,7 +753,7 @@ export function ModelsPage() {
     const totalChanged = toAdd.length + syncedCount;
     updateMutation.mutate(
       {
-        id: modelsProvider.id,
+        id: activeModelsProvider.id,
         payload: { models: [...updatedExisting, ...toAdd] },
       },
       {
@@ -770,12 +769,12 @@ export function ModelsPage() {
     );
   };
 
-  const handleTestModel = async (modelId: string) => {
-    if (!modelsProvider) return;
-    setTestingModelId(modelId);
+  const handleTestModel = async (providerId: string, modelId: string) => {
+    const resultKey = `${providerId}:${modelId}`;
+    setTestingModelKey(resultKey);
     try {
-      const result = await testModelProvider(modelsProvider.id, modelId);
-      setTestResults((prev) => ({ ...prev, [modelId]: result }));
+      const result = await testModelProvider(providerId, modelId);
+      setTestResults((prev) => ({ ...prev, [resultKey]: result }));
       if (result.ok) {
         message.success(
           t("models.msg.testSuccess", { latency: result.latencyMs }),
@@ -787,11 +786,11 @@ export function ModelsPage() {
       const msg = resolveApiErrorMessage(error, t, "err.REQUEST_FAILED");
       setTestResults((prev) => ({
         ...prev,
-        [modelId]: { ok: false, latencyMs: 0, message: msg },
+        [resultKey]: { ok: false, latencyMs: 0, message: msg },
       }));
       message.error(t("models.msg.testFailed", { reason: msg }));
     } finally {
-      setTestingModelId(null);
+      setTestingModelKey(null);
     }
   };
 
@@ -805,8 +804,8 @@ export function ModelsPage() {
   );
 
   const existingModelIdSet = useMemo(
-    () => new Set((modelsProvider?.models ?? []).map((m) => m.id)),
-    [modelsProvider?.models],
+    () => new Set((activeModelsProvider?.models ?? []).map((m) => m.id)),
+    [activeModelsProvider?.models],
   );
 
   const visibleRemoteModels = useMemo(() => {
@@ -915,34 +914,35 @@ export function ModelsPage() {
     },
     {
       title: t("models.col.actions"),
-      valueType: "option",
+      valueType: "option" as const,
       key: "option",
-      fixed: "right",
+      fixed: "right" as const,
       width: canWrite ? 140 : 80,
-      render: (_, record) => {
-        const modelsBtn = (
-          <Button
-            key="models"
-            type="link"
-            size="small"
-            onClick={() => {
-              setModelsProvider(record);
-              setTestResults({});
-            }}
-          >
-            {t("models.action.models")}
-          </Button>
-        );
-
+      render: (_: unknown, record: ModelProviderItem) => {
         if (!canWrite) {
-          return [modelsBtn];
+          return [
+            <Button
+              key="models"
+              type="link"
+              size="small"
+              style={{ paddingInline: 0 }}
+              onClick={() => {
+                setActiveModelsProvider(record);
+                setTestResults({});
+              }}
+            >
+              {t("models.action.models")}
+            </Button>,
+          ];
         }
 
-        const moreItems: MenuProps["items"] = [
-          {
-            key: "edit",
-            label: t("models.action.edit"),
-            onClick: () => {
+        const editBtn = (
+          <Button
+            key="edit"
+            type="link"
+            size="small"
+            style={{ paddingInline: 0 }}
+            onClick={() => {
               setEditingProvider(record);
               editForm.setFieldsValue({
                 code: record.code,
@@ -952,12 +952,27 @@ export function ModelsPage() {
                 apiKey: "",
                 description: record.description,
               });
+            }}
+          >
+            {t("models.action.edit")}
+          </Button>
+        );
+
+        const moreItems: MenuProps["items"] = [
+          {
+            key: "models",
+            icon: <DeploymentUnitOutlined />,
+            label: t("models.action.models"),
+            onClick: () => {
+              setActiveModelsProvider(record);
+              setTestResults({});
             },
           },
           ...(!record.enabled
             ? [
                 {
                   key: "enable",
+                  icon: <CheckCircleOutlined />,
                   label: t("models.action.enable"),
                   onClick: () => {
                     updateMutation.mutate({
@@ -973,6 +988,7 @@ export function ModelsPage() {
             ? [
                 {
                   key: "disable",
+                  icon: <StopOutlined />,
                   label: t("models.action.disable"),
                   danger: true,
                   onClick: () => {
@@ -993,6 +1009,7 @@ export function ModelsPage() {
             : []),
           {
             key: "delete",
+            icon: <DeleteOutlined />,
             label: t("models.action.delete"),
             danger: true,
             onClick: () => {
@@ -1008,9 +1025,9 @@ export function ModelsPage() {
         ];
 
         return [
-          modelsBtn,
+          editBtn,
           <Dropdown key="more" menu={{ items: moreItems }} trigger={["click"]}>
-            <Button type="link" size="small">
+            <Button type="link" size="small" style={{ paddingInline: 0 }}>
               <Space size={4}>
                 <span>{t("common.more")}</span>
                 <DownOutlined />
@@ -1117,19 +1134,6 @@ export function ModelsPage() {
         toolBarRender={() =>
           canWrite
             ? [
-                <Button
-                  key="defaults"
-                  icon={<SettingOutlined />}
-                  onClick={() => {
-                    const current = loadTenantDefaultModels();
-                    defaultsForm.setFieldsValue({
-                      generateModel: current.generateModel ?? undefined,
-                    });
-                    setDefaultsOpen(true);
-                  }}
-                >
-                  {t("models.defaults.button")}
-                </Button>,
                 <Button
                   key="create"
                   type="primary"
@@ -1267,22 +1271,26 @@ export function ModelsPage() {
       {/* Models Drawer */}
       <Drawer
         title={
-          modelsProvider
-            ? t("models.drawer.modelsTitle", { name: modelsProvider.name })
+          activeModelsProvider
+            ? t("models.drawer.modelsTitle", {
+                name: activeModelsProvider.name,
+              })
             : ""
         }
-        open={Boolean(modelsProvider)}
-        onClose={() => setModelsProvider(null)}
+        open={Boolean(activeModelsProvider)}
+        onClose={() => setActiveModelsProvider(null)}
         width={840}
         destroyOnHidden
         extra={
           canWrite &&
-          modelsProvider && (
+          activeModelsProvider && (
             <Space size={8}>
               <Button
                 icon={<CloudDownloadOutlined />}
                 loading={fetchRemoteMutation.isPending}
-                onClick={() => fetchRemoteMutation.mutate(modelsProvider.id)}
+                onClick={() =>
+                  fetchRemoteMutation.mutate(activeModelsProvider.id)
+                }
               >
                 {t("models.list.fetch")}
               </Button>
@@ -1306,46 +1314,53 @@ export function ModelsPage() {
           )
         }
       >
-        {modelsProvider && (
+        {activeModelsProvider && (
           <Table<ModelDefinition>
             rowKey="id"
             size="middle"
             pagination={false}
             scroll={{ x: "max-content" }}
             locale={{ emptyText: t("models.list.empty") }}
-            dataSource={modelsProvider.models}
+            dataSource={activeModelsProvider.models}
             columns={[
               {
                 title: t("models.col.id"),
                 dataIndex: "id",
-                render: (value: string) => (
-                  <Space size={8}>
-                    <Text code style={{ whiteSpace: "nowrap" }}>
-                      {value}
-                    </Text>
-                    {testResults[value] && (
-                      <Tooltip title={testResults[value].message}>
-                        {testResults[value].ok ? (
-                          <Tag
-                            color="success"
-                            icon={<CheckCircleOutlined />}
-                            style={{ marginInlineEnd: 0 }}
-                          >
-                            {testResults[value].latencyMs} ms
-                          </Tag>
-                        ) : (
-                          <Tag
-                            color="error"
-                            icon={<CloseCircleOutlined />}
-                            style={{ marginInlineEnd: 0 }}
-                          >
-                            ERR
-                          </Tag>
-                        )}
-                      </Tooltip>
-                    )}
-                  </Space>
-                ),
+                render: (value: string) => {
+                  const resultKey = `${activeModelsProvider.id}:${value}`;
+                  const testRes = testResults[resultKey];
+                  return (
+                    <Space size={8}>
+                      <Text
+                        code
+                        style={{ marginInline: 0, whiteSpace: "nowrap" }}
+                      >
+                        {value}
+                      </Text>
+                      {testRes && (
+                        <Tooltip title={testRes.message}>
+                          {testRes.ok ? (
+                            <Tag
+                              color="success"
+                              icon={<CheckCircleOutlined />}
+                              style={{ marginInlineEnd: 0 }}
+                            >
+                              {testRes.latencyMs} ms
+                            </Tag>
+                          ) : (
+                            <Tag
+                              color="error"
+                              icon={<CloseCircleOutlined />}
+                              style={{ marginInlineEnd: 0 }}
+                            >
+                              ERR
+                            </Tag>
+                          )}
+                        </Tooltip>
+                      )}
+                    </Space>
+                  );
+                },
               },
               {
                 title: t("models.col.name"),
@@ -1369,10 +1384,10 @@ export function ModelsPage() {
                     checked={checked}
                     disabled={!canWrite}
                     onChange={(nextChecked) => {
-                      const nextModels = modelsProvider.models.map((m) =>
+                      const nextModels = activeModelsProvider.models.map((m) =>
                         m.id === record.id ? { ...m, enabled: nextChecked } : m,
                       );
-                      handleSaveModels(nextModels);
+                      handleSaveModels(activeModelsProvider, nextModels);
                     }}
                   />
                 ),
@@ -1388,6 +1403,7 @@ export function ModelsPage() {
                       <Button
                         type="link"
                         size="small"
+                        style={{ paddingInline: 0 }}
                         onClick={() => setDetailModel(record)}
                       >
                         {t("models.action.detail")}
@@ -1395,14 +1411,17 @@ export function ModelsPage() {
                     );
                   }
 
+                  const resultKey = `${activeModelsProvider.id}:${record.id}`;
                   const moreItems: MenuProps["items"] = [
                     {
                       key: "detail",
+                      icon: <EyeOutlined />,
                       label: t("models.action.detail"),
                       onClick: () => setDetailModel(record),
                     },
                     {
                       key: "edit",
+                      icon: <EditOutlined />,
                       label: t("models.action.edit"),
                       onClick: () => {
                         setEditingModel(record);
@@ -1413,10 +1432,11 @@ export function ModelsPage() {
                     { type: "divider" },
                     {
                       key: "delete",
+                      icon: <DeleteOutlined />,
                       label: t("models.action.delete"),
                       danger: true,
                       onClick: () => {
-                        const nextModels = modelsProvider.models.filter(
+                        const nextModels = activeModelsProvider.models.filter(
                           (m) => m.id !== record.id,
                         );
                         modal.confirm({
@@ -1426,7 +1446,7 @@ export function ModelsPage() {
                           okButtonProps: { danger: true },
                           onOk: () =>
                             updateMutation.mutateAsync({
-                              id: modelsProvider.id,
+                              id: activeModelsProvider.id,
                               payload: { models: nextModels },
                             }),
                         });
@@ -1435,18 +1455,27 @@ export function ModelsPage() {
                   ];
 
                   return (
-                    <Space size={4}>
+                    <Space size={12}>
                       <Button
                         type="link"
                         size="small"
-                        icon={<ThunderboltOutlined />}
-                        loading={testingModelId === record.id}
-                        onClick={() => void handleTestModel(record.id)}
+                        style={{ paddingInline: 0 }}
+                        loading={testingModelKey === resultKey}
+                        onClick={() =>
+                          void handleTestModel(
+                            activeModelsProvider.id,
+                            record.id,
+                          )
+                        }
                       >
                         {t("models.action.test")}
                       </Button>
                       <Dropdown menu={{ items: moreItems }} trigger={["click"]}>
-                        <Button type="link" size="small">
+                        <Button
+                          type="link"
+                          size="small"
+                          style={{ paddingInline: 0 }}
+                        >
                           <Space size={4}>
                             <span>{t("common.more")}</span>
                             <DownOutlined />
@@ -1619,33 +1648,6 @@ export function ModelsPage() {
         token={token}
         onCopied={() => message.success(t("models.detail.copied"))}
       />
-
-      <Modal
-        title={t("models.defaults.title")}
-        open={defaultsOpen}
-        onCancel={() => setDefaultsOpen(false)}
-        onOk={() => defaultsForm.submit()}
-        destroyOnHidden
-      >
-        <Form<TenantDefaultModels>
-          form={defaultsForm}
-          layout="vertical"
-          onFinish={(values) => {
-            saveTenantDefaultModels({
-              generateModel: values.generateModel ?? null,
-            });
-            setDefaultsOpen(false);
-            message.success(t("models.defaults.saved"));
-          }}
-        >
-          <Form.Item
-            label={t("models.defaults.generateModel")}
-            name="generateModel"
-          >
-            <ModelSelector modelType="chat" style={{ width: "100%" }} />
-          </Form.Item>
-        </Form>
-      </Modal>
     </PageContainer>
   );
 }

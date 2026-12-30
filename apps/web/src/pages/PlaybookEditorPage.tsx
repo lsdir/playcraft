@@ -98,6 +98,7 @@ import {
   SopViewModeSwitcher,
 } from "../components/SopViewModeSwitcher.tsx";
 import { TestSuiteCard } from "../components/TestSuiteCard.tsx";
+import { VersionTimeline } from "../components/VersionTimeline.tsx";
 import { useI18n } from "../preferences/I18nContext.tsx";
 import { useThemeMode } from "../preferences/ThemeContext.tsx";
 import type { MessageKey } from "../preferences/messages.ts";
@@ -1540,7 +1541,7 @@ export function PlaybookEditorPage() {
       void queryClient.invalidateQueries({ queryKey: ["playbooks-list"] });
       navigate(
         withTenantQuery(
-          `/ai/playbooks/detail?id=${encodeURIComponent(updated.id)}&tab=overview`,
+          `/workspace/playbooks/detail?id=${encodeURIComponent(updated.id)}`,
           activeTenantCode,
         ),
         { replace: true },
@@ -2152,7 +2153,9 @@ export function PlaybookEditorPage() {
             <Button
               type="primary"
               onClick={() =>
-                navigate(withTenantQuery("/ai/playbooks", activeTenantCode))
+                navigate(
+                  withTenantQuery("/workspace/playbooks", activeTenantCode),
+                )
               }
             >
               {t("playbooks.backToList")}
@@ -2192,7 +2195,7 @@ export function PlaybookEditorPage() {
         </Space>
       }
       onBack={() =>
-        navigate(withTenantQuery("/ai/playbooks", activeTenantCode))
+        navigate(withTenantQuery("/workspace/playbooks", activeTenantCode))
       }
       extra={[
         <Button
@@ -3291,69 +3294,32 @@ export function PlaybookEditorPage() {
       <Drawer
         title={t("playbooks.tab.versions")}
         open={versionsOpen}
-        width={760}
+        width={460}
         onClose={() => setVersionsOpen(false)}
         destroyOnHidden
       >
-        <Table<PlaybookVersionItem>
-          rowKey="id"
-          size="middle"
-          pagination={false}
-          scroll={{ x: "max-content" }}
-          locale={{
-            emptyText: (
-              <Empty
-                image={Empty.PRESENTED_IMAGE_SIMPLE}
-                description={t("playbooks.versions.empty")}
-              />
-            ),
-          }}
-          dataSource={fn.versions}
-          columns={[
-            {
-              title: t("playbooks.col.version"),
-              dataIndex: "versionNumber",
-              width: 130,
-              render: (num: number, record) => (
-                <Space size={6}>
-                  <Tag color="blue" style={{ marginInlineEnd: 0 }}>
-                    v{num}
-                  </Tag>
-                  {record.id === fn.publishedVersionId && (
-                    <Tag color="success" style={{ marginInlineEnd: 0 }}>
-                      {t("playbooks.versions.active")}
-                    </Tag>
-                  )}
-                </Space>
-              ),
-            },
-            {
-              title: t("playbooks.versions.changelog"),
-              dataIndex: "changelog",
-              ellipsis: true,
-            },
-            {
-              title: t("playbooks.versions.createdBy"),
-              dataIndex: "createdBy",
-              width: 100,
-            },
-            {
-              title: t("playbooks.versions.createdAt"),
-              dataIndex: "createdAt",
-              width: 170,
-              render: (v: string) => new Date(v).toLocaleString(),
-            },
-            {
-              title: t("playbooks.col.actions"),
-              key: "actions",
-              fixed: "right",
-              width: canWrite ? 140 : 90,
-              render: (_, record) => {
-                const diffBtn = (
+        <VersionTimeline
+          items={fn.versions.map((v) => ({
+            id: v.id,
+            versionNumber: v.versionNumber,
+            changelog: v.changelog,
+            createdBy: v.createdBy,
+            createdAt: v.createdAt,
+            isCurrent: v.id === fn.publishedVersionId,
+          }))}
+          emptyDescription={t("playbooks.versions.empty")}
+          renderActions={(item) => {
+            const record = fn.versions.find((v) => v.id === item.id);
+            if (!record) return null;
+            const isCurrent = record.id === fn.publishedVersionId;
+            return (
+              <>
+                <Space size={12}>
                   <Button
                     type="link"
                     size="small"
                     icon={<DiffOutlined />}
+                    style={{ paddingInline: 0 }}
                     onClick={() =>
                       setDiffModal({
                         title: t("playbooks.versions.diffTitle", {
@@ -3367,63 +3333,51 @@ export function PlaybookEditorPage() {
                   >
                     {t("playbooks.versions.diff")}
                   </Button>
-                );
-
-                if (!canWrite) return diffBtn;
-
-                const isCurrent = record.id === fn.publishedVersionId;
-                const moreItems: MenuProps["items"] = [
-                  {
-                    key: "restore",
-                    label: t("playbooks.versions.restoreDraft"),
-                    onClick: () => {
+                  {canWrite && (
+                    <Button
+                      type="link"
+                      size="small"
+                      style={{
+                        paddingInline: 0,
+                        color: token.colorTextSecondary,
+                      }}
+                      onClick={() => {
+                        modal.confirm({
+                          title: t("playbooks.versions.confirmRestore", {
+                            version: record.versionNumber,
+                          }),
+                          onOk: () =>
+                            restoreDraftMutation.mutateAsync(record.id),
+                        });
+                      }}
+                    >
+                      {t("playbooks.versions.restoreDraft")}
+                    </Button>
+                  )}
+                </Space>
+                {canWrite && !isCurrent && (
+                  <Button
+                    type="link"
+                    size="small"
+                    danger
+                    icon={<RollbackOutlined />}
+                    style={{ paddingInline: 0 }}
+                    onClick={() => {
                       modal.confirm({
-                        title: t("playbooks.versions.confirmRestore", {
+                        title: t("playbooks.versions.confirmRollback", {
                           version: record.versionNumber,
                         }),
-                        onOk: () => restoreDraftMutation.mutateAsync(record.id),
+                        okButtonProps: { danger: true },
+                        onOk: () => rollbackMutation.mutateAsync(record.id),
                       });
-                    },
-                  },
-                  ...(!isCurrent
-                    ? [
-                        { type: "divider" as const },
-                        {
-                          key: "rollback",
-                          label: t("playbooks.versions.rollback"),
-                          danger: true,
-                          icon: <RollbackOutlined />,
-                          onClick: () => {
-                            modal.confirm({
-                              title: t("playbooks.versions.confirmRollback", {
-                                version: record.versionNumber,
-                              }),
-                              okButtonProps: { danger: true },
-                              onOk: () =>
-                                rollbackMutation.mutateAsync(record.id),
-                            });
-                          },
-                        },
-                      ]
-                    : []),
-                ];
-
-                return (
-                  <Space size={4}>
-                    {diffBtn}
-                    <Dropdown menu={{ items: moreItems }} trigger={["click"]}>
-                      <Button type="link" size="small">
-                        <Space size={4}>
-                          <span>{t("common.more")}</span>
-                          <DownOutlined />
-                        </Space>
-                      </Button>
-                    </Dropdown>
-                  </Space>
-                );
-              },
-            },
-          ]}
+                    }}
+                  >
+                    {t("playbooks.versions.rollback")}
+                  </Button>
+                )}
+              </>
+            );
+          }}
         />
       </Drawer>
 

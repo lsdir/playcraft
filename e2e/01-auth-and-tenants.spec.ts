@@ -27,7 +27,7 @@ test.describe("auth and tenants", () => {
     }
 
     // Create a new tenant through the admin UI.
-    await page.goto("/admin/tenants");
+    await page.goto("/access/tenants");
     await expect(page.getByText("default")).toBeVisible();
 
     const createBtn = page

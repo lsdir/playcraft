@@ -1,4 +1,11 @@
-import { CopyOutlined, DownOutlined, PlusOutlined } from "@ant-design/icons";
+import {
+  CheckCircleOutlined,
+  CopyOutlined,
+  DownOutlined,
+  KeyOutlined,
+  PlusOutlined,
+  StopOutlined,
+} from "@ant-design/icons";
 import {
   type ActionType,
   PageContainer,
@@ -247,6 +254,7 @@ export function UsersPage() {
         const moreItems: MenuProps["items"] = [
           {
             key: "reset",
+            icon: <KeyOutlined />,
             label: t("users.action.resetPassword"),
             onClick: () => {
               modal.confirm({
@@ -268,6 +276,7 @@ export function UsersPage() {
             { type: "divider" },
             {
               key: "status",
+              icon: isActive ? <StopOutlined /> : <CheckCircleOutlined />,
               label: isActive
                 ? t("users.action.disable")
                 : t("users.action.enable"),
