@@ -4,6 +4,8 @@ import { hostname, networkInterfaces, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  DEFAULT_PLAYBOOK_TIMEOUT_MS,
+  DEFAULT_RUNTIME_MAX_TIMEOUT_MS,
   MAX_PLAYBOOK_CALLS,
   type PlaybookExecutionErrorCode,
   type PlaybookExecutionLog,
@@ -21,13 +23,12 @@ import { executeHttpConnector } from "./connector-executor.ts";
 const RESULT_PREFIX = "__PC_RUNTIME_RESULT__:";
 const RPC_PREFIX = "__PC_RUNTIME_RPC__:";
 const MAX_CONNECTOR_CALLS = 50;
-const DEFAULT_TIMEOUT_MS = 30_000;
 const DEFAULT_MEMORY_MB = 256;
 const MAX_OUTPUT_BYTES = 2 * 1024 * 1024;
 const MAX_LINE_BUFFER_BYTES = 1024 * 1024;
 const MAX_TRACE_SUMMARY_CHARS = 512;
 
-function resolveExecutorInfo(): PlaybookExecutorInfo {
+export function resolveExecutorInfo(): PlaybookExecutorInfo {
   const host = hostname();
   const nets = networkInterfaces();
   let ip: string | undefined;
@@ -44,7 +45,7 @@ function resolveExecutorInfo(): PlaybookExecutorInfo {
   return ip ? { hostname: host, ip } : { hostname: host };
 }
 
-const EXECUTOR_INFO = resolveExecutorInfo();
+export const EXECUTOR_INFO = resolveExecutorInfo();
 
 function summarizeTracePayload(value: unknown, depth = 0): unknown {
   if (value === undefined || value === null) return value;
@@ -109,6 +110,10 @@ function parseWorkerResult(stdout: string): WorkerResultPayload | null {
   }
 }
 
+export interface ExecutePlaybookOptions {
+  readonly maxTimeoutMs?: number;
+}
+
 /**
  * Executes a single Playbook invocation inside a short-lived, restricted
  * Node.js 24 child process with cleared environment, fs read scoped to the
@@ -117,11 +122,19 @@ function parseWorkerResult(stdout: string): WorkerResultPayload | null {
 export async function executePlaybookIsolated(
   request: PlaybookExecutionRequest,
   abortSignal?: AbortSignal,
+  options: ExecutePlaybookOptions = {},
 ): Promise<PlaybookExecutionResult> {
   const started = Date.now();
+  const maxTimeoutMs = Math.max(
+    1_000,
+    Math.trunc(options.maxTimeoutMs ?? DEFAULT_RUNTIME_MAX_TIMEOUT_MS),
+  );
   const timeoutMs = Math.max(
     100,
-    Math.min(120_000, Math.trunc(request.timeoutMs || DEFAULT_TIMEOUT_MS)),
+    Math.min(
+      maxTimeoutMs,
+      Math.trunc(request.timeoutMs || DEFAULT_PLAYBOOK_TIMEOUT_MS),
+    ),
   );
   const memoryMb = Math.max(
     64,
