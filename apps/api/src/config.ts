@@ -15,6 +15,7 @@ export interface ApiConfig {
   readonly redisUrl: string;
   readonly host: string;
   readonly port: number;
+  readonly trustProxy: boolean | string | string[];
   readonly isProduction: boolean;
   readonly sessionTtlDays: number;
   readonly secretEncryptionKey: string;
@@ -126,6 +127,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     redisUrl,
     host: env.HOST ?? defaults.host,
     port,
+    trustProxy: parseTrustProxy(env.TRUST_PROXY),
     isProduction,
     sessionTtlDays,
     secretEncryptionKey,
@@ -141,6 +143,19 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
           : defaults.s3ForcePathStyle,
     },
   };
+}
+
+function parseTrustProxy(raw: string | undefined): boolean | string | string[] {
+  const trimmed = raw?.trim();
+  if (!trimmed || trimmed === "false") return false;
+  if (trimmed === "true") return true;
+  if (trimmed.includes(",")) {
+    return trimmed
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+  }
+  return trimmed;
 }
 
 function resolveSetting(

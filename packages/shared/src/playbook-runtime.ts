@@ -25,6 +25,23 @@ export interface PlaybookExecutionLog {
 
 export const MAX_PLAYBOOK_CALL_DEPTH = 12;
 export const MAX_PLAYBOOK_CALLS = 50;
+export const MAX_CONNECTOR_CALLS = 50;
+
+export const ALLOWED_NODE_BUILTINS = [
+  "node:assert",
+  "node:assert/strict",
+  "node:buffer",
+  "node:crypto",
+  "node:path",
+  "node:querystring",
+  "node:stream",
+  "node:string_decoder",
+  "node:timers",
+  "node:timers/promises",
+  "node:url",
+  "node:util",
+  "node:zlib",
+] as const;
 
 export type PlaybookExecutionErrorCode =
   | "TIMEOUT"

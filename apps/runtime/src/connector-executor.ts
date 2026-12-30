@@ -1,4 +1,10 @@
-import type { HttpConnectorConfig } from "@pc/shared";
+import { lookup } from "node:dns/promises";
+import {
+  type HttpConnectorConfig,
+  isBlockedHostname,
+  isMetadataHostOrIp,
+  isPrivateOrReservedIp,
+} from "@pc/shared";
 
 const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 const PLACEHOLDER_RE = /\{\{\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*\}\}/g;
@@ -28,27 +34,43 @@ function resolveTemplateValue(
   return params[name];
 }
 
-function isBlockedTargetHost(hostname: string): boolean {
-  const host = hostname.toLowerCase().replace(/^\[|\]$/g, "");
-  // Always block cloud metadata endpoints
-  if (host === "169.254.169.254" || host.startsWith("169.254.")) return true;
-  if (
+function shouldBlockPrivateHosts(): boolean {
+  return (
     process.env.NODE_ENV === "production" &&
     process.env.ALLOW_PRIVATE_CONNECTOR_HOSTS !== "true"
-  ) {
-    if (host === "localhost" || host === "127.0.0.1" || host === "::1") {
-      return true;
-    }
+  );
+}
+
+function isBlockedTargetHost(hostname: string): boolean {
+  return isBlockedHostname(hostname, {
+    blockPrivate: shouldBlockPrivateHosts(),
+  });
+}
+
+async function assertResolvedHostAllowed(rawUrl: string): Promise<void> {
+  const target = new URL(rawUrl);
+  const blockPrivate = shouldBlockPrivateHosts();
+  if (isBlockedHostname(target.hostname, { blockPrivate })) {
+    throw new Error(`Target host is blocked: ${target.hostname}`);
+  }
+  const cleanHost = target.hostname.replace(/^\[|\]$/g, "");
+  let records: Array<{ address: string }>;
+  try {
+    records = await lookup(cleanHost, { all: true });
+  } catch {
+    // Let fetch report DNS failure normally if unresolvable
+    return;
+  }
+  for (const record of records) {
     if (
-      host.startsWith("10.") ||
-      host.startsWith("192.168.") ||
-      host.startsWith("127.") ||
-      /^172\.(1[6-9]|2\d|3[01])\./.test(host)
+      isMetadataHostOrIp(record.address) ||
+      (blockPrivate && isPrivateOrReservedIp(record.address))
     ) {
-      return true;
+      throw new Error(
+        `Target host resolves to a blocked IP address: ${target.hostname}`,
+      );
     }
   }
-  return false;
 }
 
 function renderUrlWithParams(
@@ -225,6 +247,7 @@ export async function executeHttpConnector(
     : timeoutSignal;
 
   try {
+    await assertResolvedHostAllowed(prepared.url);
     const response = await fetch(prepared.url, {
       method: request.config.method,
       headers: prepared.headers,

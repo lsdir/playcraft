@@ -8,6 +8,7 @@ import type {
   PlaybookModelChatRequest,
   PlaybookModelChatResponse,
 } from "@pc/shared";
+import { installSandboxModuleHook } from "./sandbox-hook.ts";
 
 const RESULT_PREFIX = "__PC_RUNTIME_RESULT__:";
 const RPC_PREFIX = "__PC_RUNTIME_RPC__:";
@@ -19,6 +20,7 @@ interface WorkerPayload {
   invocationId: string;
   input: Record<string, unknown>;
   env: Record<string, string>;
+  allowedBuiltins?: string[];
 }
 
 interface ParentMessage {
@@ -230,15 +232,36 @@ async function main(): Promise<void> {
     return;
   }
 
-  // Defense in depth: disable direct network APIs before loading user code
+  // Defense in depth: disable direct network APIs, lock down module resolution,
+  // and prevent user code from writing forged control frames directly to stdout.
   blockDirectNetworkApis();
+  const targetModuleUrl = pathToFileURL(payload.modulePath).href;
+  installSandboxModuleHook(targetModuleUrl, payload.allowedBuiltins ?? []);
+  try {
+    Object.defineProperty(process.stdout, "write", {
+      value: (chunk: unknown) => {
+        const text =
+          typeof chunk === "string"
+            ? chunk
+            : Buffer.isBuffer(chunk)
+              ? chunk.toString("utf8")
+              : String(chunk);
+        const trimmed = text.replace(/\r?\n$/, "");
+        if (trimmed) {
+          pushLog("info", trimmed);
+        }
+        return true;
+      },
+      writable: false,
+      configurable: false,
+    });
+  } catch {
+    // Ignore if stdout.write is non-configurable
+  }
 
   let mod: Record<string, unknown>;
   try {
-    mod = (await import(pathToFileURL(payload.modulePath).href)) as Record<
-      string,
-      unknown
-    >;
+    mod = (await import(targetModuleUrl)) as Record<string, unknown>;
   } catch (err) {
     rl.close();
     const e = err instanceof Error ? err : new Error(String(err));

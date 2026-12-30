@@ -1,21 +1,11 @@
-import type { StaticCheckIssue, StaticCheckResult } from "@pc/shared";
+import {
+  ALLOWED_NODE_BUILTINS as SHARED_ALLOWED_NODE_BUILTINS,
+  type StaticCheckIssue,
+  type StaticCheckResult,
+} from "@pc/shared";
 import ts from "typescript";
 
-const ALLOWED_NODE_BUILTINS = new Set([
-  "node:assert",
-  "node:assert/strict",
-  "node:buffer",
-  "node:crypto",
-  "node:path",
-  "node:querystring",
-  "node:stream",
-  "node:string_decoder",
-  "node:timers",
-  "node:timers/promises",
-  "node:url",
-  "node:util",
-  "node:zlib",
-]);
+const ALLOWED_NODE_BUILTINS = new Set<string>(SHARED_ALLOWED_NODE_BUILTINS);
 
 const FORBIDDEN_NETWORK_GLOBALS = new Set([
   "fetch",
@@ -149,7 +139,7 @@ export function checkPlaybookSourceCode(
       });
     }
     if (
-      ts.isNewExpression(node) &&
+      (ts.isNewExpression(node) || ts.isCallExpression(node)) &&
       ts.isIdentifier(node.expression) &&
       node.expression.text === "Function"
     ) {
@@ -159,7 +149,7 @@ export function checkPlaybookSourceCode(
         line: pos.line,
         column: pos.column,
         rule: "no-eval",
-        message: "禁止使用 new Function()",
+        message: "禁止使用 Function() 动态执行代码",
       });
     }
 

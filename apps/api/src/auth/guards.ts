@@ -24,6 +24,34 @@ export function requireTenantId(request: FastifyRequest): string {
   return tenantId;
 }
 
+export interface ConnectorAccessFilter {
+  readonly userId: string;
+  readonly roleIds: string[];
+}
+
+/**
+ * Canonical connector-grant filter resolution across all routes.
+ * System admins and users with `connector:write` can access all tenant connectors;
+ * `connector:read` only bypasses grants when `allowConnectorRead` is true
+ * (e.g. the admin connectors catalog page when `usableOnly !== "true"`).
+ */
+export function resolveConnectorAccessFilter(
+  user: AuthUser | undefined,
+  options: { readonly allowConnectorRead?: boolean } = {},
+): ConnectorAccessFilter | undefined {
+  if (!user) return undefined;
+  const canReadAll =
+    isSystemAdmin(user.username) ||
+    user.permissions.includes("connector:write") ||
+    (Boolean(options.allowConnectorRead) &&
+      user.permissions.includes("connector:read"));
+  if (canReadAll) return undefined;
+  return {
+    userId: user.id,
+    roleIds: user.roles.map((r) => r.id),
+  };
+}
+
 export interface AuthGuards {
   readonly requireAuth: preHandlerHookHandler;
   readonly requireActiveSession: preHandlerHookHandler;

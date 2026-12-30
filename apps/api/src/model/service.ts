@@ -40,6 +40,7 @@ import {
   type AdapterEmbedResult,
   FetchModelProtocolAdapter,
   type ModelProtocolAdapter,
+  createSsrfSafeModelFetch,
   validateProviderBaseUrl,
 } from "./adapters.ts";
 import { SecretBox, maskApiKey } from "./crypto.ts";
@@ -567,6 +568,7 @@ export class ModelService {
       "chat",
     );
     const cleanBase = provider.baseUrl.replace(/\/+$/, "");
+    const safeFetch = createSsrfSafeModelFetch();
 
     let languageModel: LanguageModel;
     switch (provider.protocol) {
@@ -574,6 +576,7 @@ export class ModelService {
         const openai = createOpenAI({
           baseURL: cleanBase,
           apiKey: apiKey || "ollama",
+          fetch: safeFetch,
         });
         languageModel = openai.chat(model.id);
         break;
@@ -585,6 +588,7 @@ export class ModelService {
         const anthropic = createAnthropic({
           baseURL,
           apiKey,
+          fetch: safeFetch,
         });
         languageModel = anthropic(model.id);
         break;
@@ -598,6 +602,7 @@ export class ModelService {
         const google = createGoogleGenerativeAI({
           baseURL,
           apiKey,
+          fetch: safeFetch,
           ...(useInteractionsApi
             ? { headers: { "Api-Revision": "2026-05-20" } }
             : {}),

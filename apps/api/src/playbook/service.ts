@@ -703,6 +703,10 @@ export class PlaybookService {
     id: string,
     actorUsername: string,
     payload: UpdatePlaybookDraftRequest,
+    connectorAccessFilter?: {
+      readonly userId: string;
+      readonly roleIds: readonly string[];
+    },
   ): Promise<PlaybookDetail> {
     const current = await this.#repo.findById(tenantId, id);
     if (!current) {
@@ -783,6 +787,19 @@ export class PlaybookService {
         base.models = await this.#enrichModelBindings(
           tenantId,
           activeVersion.dependencies?.models ?? [],
+        );
+      }
+      if (payload.connectors !== undefined && this.#connectorService) {
+        const existingVersionIds = new Set(
+          (base.connectors ?? []).map((b) => b.connectorVersionId),
+        );
+        await this.#connectorService.validatePlaybookBindings(
+          tenantId,
+          payload.connectors,
+          {
+            accessFilter: connectorAccessFilter,
+            existingVersionIds,
+          },
         );
       }
       if (payload.playbooks !== undefined) {
@@ -872,6 +889,10 @@ export class PlaybookService {
     id: string,
     actorUsername: string,
     payload: PublishPlaybookRequest,
+    connectorAccessFilter?: {
+      readonly userId: string;
+      readonly roleIds: readonly string[];
+    },
   ): Promise<PlaybookDetail> {
     const current = await this.#repo.findById(tenantId, id);
     if (!current) {
@@ -894,6 +915,33 @@ export class PlaybookService {
       );
     }
 
+    const activeConnectors =
+      active && this.#connectorService
+        ? await this.#connectorService.listPlaybookVersionBindings(
+            tenantId,
+            active.id,
+          )
+        : [];
+    const publishedConnectors: PlaybookConnectorBinding[] =
+      current.draft !== null
+        ? (current.draft.connectors ?? [])
+        : activeConnectors;
+
+    // Validate connector bindings BEFORE committing the published version so an
+    // invalid or unauthorized binding never leaves a broken version live or wipes draft.
+    if (this.#connectorService && publishedConnectors.length > 0) {
+      await this.#connectorService.validatePlaybookBindings(
+        tenantId,
+        publishedConnectors,
+        {
+          accessFilter: connectorAccessFilter,
+          existingVersionIds: new Set(
+            activeConnectors.map((b) => b.connectorVersionId),
+          ),
+        },
+      );
+    }
+
     const changelog =
       typeof payload.changelog === "string"
         ? payload.changelog.trim().slice(0, MAX_PLAYBOOK_CHANGELOG_LENGTH)
@@ -908,15 +956,6 @@ export class PlaybookService {
     if (!result) {
       throw new AppError(404, "PLAYBOOK_NOT_FOUND", "剧本不存在");
     }
-    const publishedConnectors: PlaybookConnectorBinding[] =
-      current.draft !== null
-        ? (current.draft.connectors ?? [])
-        : active && this.#connectorService
-          ? await this.#connectorService.listPlaybookVersionBindings(
-              tenantId,
-              active.id,
-            )
-          : [];
     if (this.#connectorService && publishedConnectors.length > 0) {
       await this.#connectorService.syncPlaybookVersionBindings(
         tenantId,
@@ -1999,6 +2038,15 @@ export class PlaybookService {
     } else if (payload.useDraft) {
       const active = await this.#repo.findActiveVersion(tenantId, id);
       const draft = resolveEditableDraft(current, active);
+      const draftCheck = checkPlaybookSourceCode(draft.sourceCode);
+      if (!draftCheck.ok) {
+        throw new AppError(
+          400,
+          "STATIC_CHECK_FAILED",
+          draftCheck.issues.find((i) => i.severity === "error")?.message ??
+            "草稿代码静态检查未通过，无法执行",
+        );
+      }
       sourceCode = draft.sourceCode;
       if (current.draft !== null) {
         bindings = current.draft.connectors ?? [];

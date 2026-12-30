@@ -190,6 +190,7 @@ const app = buildApp({
   agentBuildService,
   appCredentialService,
   isProduction: config.isProduction,
+  trustProxy: config.trustProxy,
 });
 
 loggerRef.warn = (obj, msg) => app.log.warn(obj, msg);

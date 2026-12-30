@@ -8,7 +8,11 @@ import {
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { AgentBuildService } from "../agent-build/service.ts";
-import { type AuthGuards, requireTenantId } from "../auth/guards.ts";
+import {
+  type AuthGuards,
+  requireTenantId,
+  resolveConnectorAccessFilter,
+} from "../auth/guards.ts";
 import { AppError } from "../errors.ts";
 
 export interface AgentBuildRoutesOptions {
@@ -101,17 +105,7 @@ function parseBody<T>(schema: z.ZodType<T>, raw: unknown): T {
 }
 
 function getConnectorAccessFilter(request: FastifyRequest) {
-  const user = request.authUser;
-  if (!user) return undefined;
-  const canReadAll =
-    isSystemAdmin(user.username) ||
-    user.permissions.includes("connector:read") ||
-    user.permissions.includes("connector:write");
-  if (canReadAll) return undefined;
-  return {
-    userId: user.id,
-    roleIds: user.roles.map((r) => r.id),
-  };
+  return resolveConnectorAccessFilter(request.authUser);
 }
 
 function assertJobPermission(
@@ -122,7 +116,7 @@ function assertJobPermission(
 ): void {
   const user = request.authUser;
   if (!user) {
-    throw new AppError(401, "UNAUTHORIZED", "未登录");
+    throw new AppError(401, "UNAUTHENTICATED", "请先登录");
   }
   if (isSystemAdmin(user.username)) return;
   const needed =

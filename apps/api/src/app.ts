@@ -44,11 +44,17 @@ export interface BuildAppOptions {
   readonly agentBuildService?: AgentBuildService;
   readonly appCredentialService?: AppCredentialService;
   readonly isProduction?: boolean;
+  readonly trustProxy?: boolean | string | string[];
   readonly logger?: boolean;
 }
 
 export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
-  const app = Fastify({ logger: options.logger ?? true });
+  const app = Fastify({
+    logger: options.logger ?? true,
+    ...(options.trustProxy !== undefined
+      ? { trustProxy: options.trustProxy }
+      : {}),
+  });
 
   app.setErrorHandler(sendErrorHandler);
   app.decorateRequest("authUser", undefined);

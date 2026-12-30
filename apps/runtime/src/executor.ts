@@ -4,8 +4,10 @@ import { hostname, networkInterfaces, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  ALLOWED_NODE_BUILTINS,
   DEFAULT_PLAYBOOK_TIMEOUT_MS,
   DEFAULT_RUNTIME_MAX_TIMEOUT_MS,
+  MAX_CONNECTOR_CALLS,
   MAX_PLAYBOOK_CALLS,
   type PlaybookExecutionErrorCode,
   type PlaybookExecutionLog,
@@ -22,7 +24,6 @@ import { executeHttpConnector } from "./connector-executor.ts";
 
 const RESULT_PREFIX = "__PC_RUNTIME_RESULT__:";
 const RPC_PREFIX = "__PC_RUNTIME_RPC__:";
-const MAX_CONNECTOR_CALLS = 50;
 const DEFAULT_MEMORY_MB = 256;
 const MAX_OUTPUT_BYTES = 2 * 1024 * 1024;
 const MAX_LINE_BUFFER_BYTES = 1024 * 1024;
@@ -98,16 +99,18 @@ interface WorkerResultPayload {
 }
 
 function parseWorkerResult(stdout: string): WorkerResultPayload | null {
-  const idx = stdout.lastIndexOf(RESULT_PREFIX);
-  if (idx === -1) return null;
-  const line = stdout.slice(idx + RESULT_PREFIX.length).trim();
-  const firstNewline = line.indexOf("\n");
-  const jsonText = firstNewline === -1 ? line : line.slice(0, firstNewline);
-  try {
-    return JSON.parse(jsonText) as WorkerResultPayload;
-  } catch {
-    return null;
+  const lines = stdout.split(/\r?\n/);
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    const line = lines[i]?.trim() ?? "";
+    if (!line.startsWith(RESULT_PREFIX)) continue;
+    const jsonText = line.slice(RESULT_PREFIX.length);
+    try {
+      return JSON.parse(jsonText) as WorkerResultPayload;
+    } catch {
+      return null;
+    }
   }
+  return null;
 }
 
 export interface ExecutePlaybookOptions {
@@ -203,7 +206,14 @@ export async function executePlaybookIsolated(
         },
       );
 
+      // Absorb broken-pipe writes if the child exits or is SIGKILLed while an
+      // async RPC callback is still resolving, so EPIPE never crashes the node.
+      child.stdin.on("error", () => {
+        // Ignored — child is already exiting
+      });
+
       const callbackAbortController = new AbortController();
+      let capturedResultLine = "";
 
       const finish = (res: PlaybookExecutionResult) => {
         if (finished) return;
@@ -500,7 +510,7 @@ export async function executePlaybookIsolated(
             config: bound.config,
             params: safeParams,
           },
-          abortSignal,
+          callbackAbortController.signal,
         );
         connectorLogs.push({
           timestamp: new Date().toISOString(),
@@ -547,6 +557,8 @@ export async function executePlaybookIsolated(
           stdoutLineBuffer = stdoutLineBuffer.slice(newlineIdx + 1);
           if (line.startsWith(RPC_PREFIX)) {
             void handleRpcLine(line.slice(RPC_PREFIX.length));
+          } else if (line.startsWith(RESULT_PREFIX)) {
+            capturedResultLine = line;
           }
           newlineIdx = stdoutLineBuffer.indexOf("\n");
         }
@@ -605,7 +617,7 @@ export async function executePlaybookIsolated(
           return;
         }
 
-        const parsed = parseWorkerResult(stdout);
+        const parsed = parseWorkerResult(capturedResultLine || stdout);
         if (parsed) {
           const workerLogs = Array.isArray(parsed.logs)
             ? parsed.logs.filter(
@@ -659,6 +671,7 @@ export async function executePlaybookIsolated(
         invocationId: request.invocationId,
         input: request.input,
         env: request.env ?? {},
+        allowedBuiltins: [...ALLOWED_NODE_BUILTINS],
       };
       child.stdin.write(
         `${JSON.stringify({ type: "init", payload: workerPayload })}\n`,

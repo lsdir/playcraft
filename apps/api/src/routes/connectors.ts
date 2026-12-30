@@ -1,13 +1,16 @@
-import {
-  type ConnectorDetail,
-  type ConnectorGrantItem,
-  type ConnectorItem,
-  type PaginatedResult,
-  isSystemAdmin,
+import type {
+  ConnectorDetail,
+  ConnectorGrantItem,
+  ConnectorItem,
+  PaginatedResult,
 } from "@pc/shared";
 import type { FastifyInstance } from "fastify";
 import type { AgentBuildService } from "../agent-build/service.ts";
-import { type AuthGuards, requireTenantId } from "../auth/guards.ts";
+import {
+  type AuthGuards,
+  requireTenantId,
+  resolveConnectorAccessFilter,
+} from "../auth/guards.ts";
 import type { ConnectorService } from "../connector/service.ts";
 import {
   parseConnectorStatusFilter,
@@ -47,16 +50,9 @@ export function registerConnectorRoutes(
       const tenantId = requireTenantId(request);
       const { keyword, type, status, usableOnly, page, pageSize } =
         request.query;
-      const user = request.authUser;
-      const canReadAll =
-        user !== undefined &&
-        (isSystemAdmin(user.username) ||
-          user.permissions.includes("connector:write"));
-      const hasReadOnly = Boolean(user?.permissions.includes("connector:read"));
-      const shouldFilterByGrants =
-        user !== undefined &&
-        !canReadAll &&
-        (usableOnly === "true" || !hasReadOnly);
+      const accessFilter = resolveConnectorAccessFilter(request.authUser, {
+        allowConnectorRead: usableOnly !== "true",
+      });
 
       const result = await connectorService.listConnectors(tenantId, {
         keyword,
@@ -64,14 +60,7 @@ export function registerConnectorRoutes(
         status: parseConnectorStatusFilter(status),
         page: page ? Number(page) : undefined,
         pageSize: pageSize ? Number(pageSize) : undefined,
-        ...(shouldFilterByGrants
-          ? {
-              accessFilter: {
-                userId: user.id,
-                roleIds: user.roles.map((r) => r.id),
-              },
-            }
-          : {}),
+        ...(accessFilter ? { accessFilter } : {}),
       });
       if (!agentBuildService) return result;
       return {

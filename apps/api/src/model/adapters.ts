@@ -1,8 +1,11 @@
-import type {
-  ModelMetadata,
-  ModelProtocol,
-  ModelType,
-  RemoteModelItem,
+import { lookup } from "node:dns/promises";
+import {
+  type ModelMetadata,
+  type ModelProtocol,
+  type ModelType,
+  type RemoteModelItem,
+  isMetadataHostOrIp,
+  isPrivateOrReservedIp,
 } from "@pc/shared";
 import { AppError } from "../errors.ts";
 
@@ -64,44 +67,69 @@ export interface ModelProtocolAdapter {
 
 const DEFAULT_TIMEOUT_MS = 15_000;
 const MAX_RESPONSE_BYTES = 5 * 1024 * 1024;
-const BLOCKED_METADATA_HOSTS = new Set([
-  "169.254.169.254",
-  "100.100.100.200",
-  "metadata.google.internal",
-  "metadata.goog",
-  "metadata",
-  "fd00:ec2::254",
-]);
 
-function extractMappedIpv4(host: string): string | null {
-  const dotted = /^::ffff:(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/.exec(host);
-  if (dotted?.[1]) return dotted[1];
-  const hex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(host);
-  if (hex?.[1] && hex[2]) {
-    const hi = Number.parseInt(hex[1], 16);
-    const lo = Number.parseInt(hex[2], 16);
-    return `${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`;
-  }
-  return null;
+function shouldBlockPrivateModelHosts(): boolean {
+  return (
+    process.env.NODE_ENV === "production" &&
+    process.env.ALLOW_PRIVATE_MODEL_HOSTS !== "true"
+  );
 }
 
-function isBlockedMetadataHost(rawHostname: string): boolean {
-  const host = rawHostname
-    .toLowerCase()
-    .replace(/^\[|\]$/g, "")
-    .replace(/\.+$/, "");
-  if (BLOCKED_METADATA_HOSTS.has(host) || host.startsWith("169.254.")) {
-    return true;
+export async function assertSafeModelUrl(rawUrl: string): Promise<void> {
+  const parsed = new URL(rawUrl);
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new AppError(
+      400,
+      "INVALID_BASE_URL",
+      "接口地址仅支持 http 或 https 协议",
+    );
   }
-  const mappedIpv4 = extractMappedIpv4(host);
-  if (
-    mappedIpv4 &&
-    (BLOCKED_METADATA_HOSTS.has(mappedIpv4) ||
-      mappedIpv4.startsWith("169.254."))
-  ) {
-    return true;
+  if (isMetadataHostOrIp(parsed.hostname)) {
+    throw new AppError(400, "INVALID_BASE_URL", "不允许访问云元数据服务地址");
   }
-  return false;
+  const blockPrivate = shouldBlockPrivateModelHosts();
+  const cleanHost = parsed.hostname.replace(/^\[|\]$/g, "");
+  let records: Array<{ address: string }>;
+  try {
+    records = await lookup(cleanHost, { all: true });
+  } catch {
+    return;
+  }
+  for (const record of records) {
+    if (
+      isMetadataHostOrIp(record.address) ||
+      (blockPrivate && isPrivateOrReservedIp(record.address))
+    ) {
+      throw new AppError(
+        400,
+        "INVALID_BASE_URL",
+        "模型接口域名解析到受限内网或云元数据地址",
+      );
+    }
+  }
+}
+
+/**
+ * SSRF-hardened fetch wrapper injected into AI SDK providers and model adapter
+ * calls: validates DNS-resolved IPs and disables HTTP redirects so a hostile
+ * upstream cannot bounce the API control plane into metadata or internal hosts.
+ */
+export function createSsrfSafeModelFetch(
+  baseFetch: typeof fetch = fetch,
+): typeof fetch {
+  return (async (input, init) => {
+    const targetUrl =
+      typeof input === "string"
+        ? input
+        : input instanceof URL
+          ? input.toString()
+          : input.url;
+    await assertSafeModelUrl(targetUrl);
+    return baseFetch(input, {
+      ...init,
+      redirect: "error",
+    });
+  }) as typeof fetch;
 }
 
 export function validateProviderBaseUrl(rawUrl: string): string {
@@ -133,7 +161,7 @@ export function validateProviderBaseUrl(rawUrl: string): string {
     );
   }
 
-  if (isBlockedMetadataHost(parsed.hostname)) {
+  if (isMetadataHostOrIp(parsed.hostname)) {
     throw new AppError(400, "INVALID_BASE_URL", "不允许访问云元数据服务地址");
   }
 
@@ -143,8 +171,8 @@ export function validateProviderBaseUrl(rawUrl: string): string {
 export class FetchModelProtocolAdapter implements ModelProtocolAdapter {
   readonly #fetch: typeof fetch;
 
-  constructor(fetchImpl: typeof fetch = fetch) {
-    this.#fetch = fetchImpl;
+  constructor(fetchImpl?: typeof fetch) {
+    this.#fetch = fetchImpl ?? createSsrfSafeModelFetch(fetch);
   }
 
   async listRemoteModels(

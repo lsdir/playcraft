@@ -15,7 +15,11 @@ import {
 } from "@pc/shared";
 import type { FastifyInstance } from "fastify";
 import type { AgentBuildService } from "../agent-build/service.ts";
-import { type AuthGuards, requireTenantId } from "../auth/guards.ts";
+import {
+  type AuthGuards,
+  requireTenantId,
+  resolveConnectorAccessFilter,
+} from "../auth/guards.ts";
 import { AppError } from "../errors.ts";
 import { extractStreamErrorMessage } from "../playbook/ai-assistant-helpers.ts";
 import type { PlaybookService } from "../playbook/service.ts";
@@ -116,6 +120,7 @@ export function registerPlaybookRoutes(
         request.params.id,
         username,
         request.body ?? {},
+        resolveConnectorAccessFilter(request.authUser),
       );
     },
   );
@@ -140,6 +145,7 @@ export function registerPlaybookRoutes(
         request.params.id,
         username,
         request.body ?? {},
+        resolveConnectorAccessFilter(request.authUser),
       );
     },
   );
@@ -273,6 +279,16 @@ export function registerPlaybookRoutes(
     },
     async (request, reply) => {
       const tenantId = requireTenantId(request);
+      if (request.body?.useDraft) {
+        const user = request.authUser;
+        const canWrite =
+          user !== undefined &&
+          (isSystemAdmin(user.username) ||
+            user.permissions.includes("playbook:write"));
+        if (!canWrite) {
+          throw new AppError(403, "FORBIDDEN", "执行草稿代码需要剧本写权限");
+        }
+      }
       const rawTraceHeader = request.headers["x-trace-id"];
       const incomingTraceId =
         typeof rawTraceHeader === "string" ? rawTraceHeader : undefined;
@@ -468,16 +484,9 @@ export function registerPlaybookRoutes(
       };
 
       try {
-        const user = request.authUser;
-        const connectorAccessFilter =
-          user !== undefined &&
-          !isSystemAdmin(user.username) &&
-          !user.permissions.includes("connector:write")
-            ? {
-                userId: user.id,
-                roleIds: user.roles.map((r) => r.id),
-              }
-            : undefined;
+        const connectorAccessFilter = resolveConnectorAccessFilter(
+          request.authUser,
+        );
         const result = await playbookService.aiSopStream(
           tenantId,
           request.params.id,
@@ -562,16 +571,9 @@ export function registerPlaybookRoutes(
       };
 
       try {
-        const user = request.authUser;
-        const connectorAccessFilter =
-          user !== undefined &&
-          !isSystemAdmin(user.username) &&
-          !user.permissions.includes("connector:write")
-            ? {
-                userId: user.id,
-                roleIds: user.roles.map((r) => r.id),
-              }
-            : undefined;
+        const connectorAccessFilter = resolveConnectorAccessFilter(
+          request.authUser,
+        );
         const result = await playbookService.aiCodeStream(
           tenantId,
           request.params.id,
@@ -652,16 +654,9 @@ export function registerPlaybookRoutes(
       };
 
       try {
-        const user = request.authUser;
-        const connectorAccessFilter =
-          user !== undefined &&
-          !isSystemAdmin(user.username) &&
-          !user.permissions.includes("connector:write")
-            ? {
-                userId: user.id,
-                roleIds: user.roles.map((r) => r.id),
-              }
-            : undefined;
+        const connectorAccessFilter = resolveConnectorAccessFilter(
+          request.authUser,
+        );
         const result = await playbookService.aiSchemaStream(
           tenantId,
           request.params.id,

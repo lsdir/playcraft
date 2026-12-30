@@ -469,6 +469,68 @@ export class ConnectorService {
     return this.#repo.listPlaybookVersionBindings(tenantId, playbookVersionId);
   }
 
+  async validatePlaybookBindings(
+    tenantId: string,
+    bindings: readonly PlaybookConnectorBinding[],
+    options: {
+      readonly accessFilter?: {
+        readonly userId: string;
+        readonly roleIds: readonly string[];
+      };
+      readonly existingVersionIds?: ReadonlySet<string>;
+    } = {},
+  ): Promise<void> {
+    const seenAliases = new Set<string>();
+    for (const binding of bindings) {
+      const alias =
+        typeof binding.alias === "string" ? binding.alias.trim() : "";
+      if (!alias) {
+        throw new AppError(
+          400,
+          "INVALID_CONNECTOR_BINDING",
+          "连接器别名不能为空",
+        );
+      }
+      if (seenAliases.has(alias)) {
+        throw new AppError(
+          400,
+          "DUPLICATE_CONNECTOR_ALIAS",
+          `连接器别名重复：${alias}`,
+        );
+      }
+      seenAliases.add(alias);
+
+      const version = await this.#repo.findVersionById(
+        tenantId,
+        binding.connectorVersionId,
+      );
+      if (!version) {
+        throw new AppError(
+          400,
+          "CONNECTOR_VERSION_NOT_FOUND",
+          `连接器版本不存在或不属于当前租户：${alias}`,
+        );
+      }
+
+      const alreadyBound = options.existingVersionIds?.has(version.id) ?? false;
+      if (options.accessFilter && !alreadyBound) {
+        const granted = await this.#repo.hasConnectorAccess(
+          tenantId,
+          version.connectorId,
+          options.accessFilter.userId,
+          options.accessFilter.roleIds,
+        );
+        if (!granted) {
+          throw new AppError(
+            403,
+            "CONNECTOR_FORBIDDEN",
+            `无权绑定该连接器：${alias}`,
+          );
+        }
+      }
+    }
+  }
+
   async syncPlaybookVersionBindings(
     tenantId: string,
     playbookVersionId: string,
