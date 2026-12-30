@@ -14,10 +14,27 @@ const repoRoot = path.resolve(currentDir, "../..");
 const requireFromApi = createRequire(
   path.join(repoRoot, "apps/api/package.json"),
 );
-const pg = requireFromApi("pg") as typeof import("pg");
-const { default: Redis } = requireFromApi("ioredis") as typeof import(
-  "ioredis",
-);
+const pg = requireFromApi("pg") as {
+  Client: new (opts: { connectionString: string }) => {
+    connect(): Promise<void>;
+    query(
+      sql: string,
+      params?: unknown[],
+    ): Promise<{
+      rows: Array<Record<string, unknown>>;
+      rowCount: number | null;
+    }>;
+    end(): Promise<void>;
+  };
+};
+const { default: Redis } = requireFromApi("ioredis") as {
+  default: new (
+    url: string,
+  ) => {
+    flushdb(): Promise<unknown>;
+    quit(): Promise<unknown>;
+  };
+};
 
 function resolveSafeTargetDbName(): string {
   const urlDbName = decodeURIComponent(

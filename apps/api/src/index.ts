@@ -1,4 +1,3 @@
-import { createHmac } from "node:crypto";
 import { Redis } from "ioredis";
 import { DrizzleAgentBuildJobRepository } from "./agent-build/repository.ts";
 import { AgentBuildService } from "./agent-build/service.ts";
@@ -21,7 +20,6 @@ import { PlaybookAiAssistant } from "./playbook/ai-assistant.ts";
 import { DrizzlePlaybookExecutionRepository } from "./playbook/execution-repository.ts";
 import { BullMqPlaybookRunner } from "./playbook/queue-runner.ts";
 import { PgPlaybookRepository } from "./playbook/repository.ts";
-import { PlaybookRunnerRegistry } from "./playbook/runner.ts";
 import { PlaybookService } from "./playbook/service.ts";
 import { registerBuiltinJobs } from "./scheduler/builtin-jobs.ts";
 import { BullMqJobScheduler } from "./scheduler/engine.ts";
@@ -113,54 +111,31 @@ const modelService = new ModelService(
   config.secretEncryptionKey,
 );
 const playbookAiAssistant = new PlaybookAiAssistant(modelService);
-const maxPlaybookTimeoutMs = Number(process.env.PLAYBOOK_MAX_TIMEOUT_MS);
 const queuePlaybookRunner = new BullMqPlaybookRunner({
   redisUrl: config.redisUrl,
-  ...(Number.isInteger(maxPlaybookTimeoutMs) && maxPlaybookTimeoutMs > 0
-    ? { maxTimeoutMs: maxPlaybookTimeoutMs }
-    : {}),
+  maxTimeoutMs: config.playbook.maxTimeoutMs,
   onError(error, context) {
     loggerRef.warn?.({ err: error }, context);
   },
 });
-const playbookRunnerRegistry = new PlaybookRunnerRegistry().register(
-  "queue",
-  () => queuePlaybookRunner,
-);
-const playbookRunner = playbookRunnerRegistry.get("queue");
 const connectorRepository = new DrizzleConnectorRepository(db);
 const connectorService = new ConnectorService(
   connectorRepository,
   queuePlaybookRunner,
 );
-const callbackSecret =
-  process.env.PLAYBOOK_CALLBACK_SECRET?.trim() ||
-  createHmac("sha256", config.secretEncryptionKey)
-    .update("playcraft:playbook-callback:v1")
-    .digest("hex");
-const callbackUrl = (
-  process.env.PLAYBOOK_CALLBACK_URL ??
-  `http://127.0.0.1:${config.port}/api/internal/playbooks/invoke`
-).trim();
-const llmCallbackUrl = (
-  process.env.PLAYBOOK_LLM_CALLBACK_URL ??
-  callbackUrl.replace(/\/invoke\/?$/, "/llm")
-).trim();
 const playbookService = new PlaybookService(
   playbookRepository,
   playbookAiAssistant,
-  playbookRunner,
+  queuePlaybookRunner,
   connectorService,
   playbookExecutionRepository,
   {
-    secret: callbackSecret,
-    url: callbackUrl,
-    llmUrl: llmCallbackUrl,
+    secret: config.playbook.callbackSecret,
+    url: config.playbook.callbackUrl,
+    llmUrl: config.playbook.llmCallbackUrl,
   },
   modelService,
-  Number.isInteger(maxPlaybookTimeoutMs) && maxPlaybookTimeoutMs > 0
-    ? { maxTimeoutMs: maxPlaybookTimeoutMs }
-    : undefined,
+  { maxTimeoutMs: config.playbook.maxTimeoutMs },
 );
 const agentBuildJobRepository = new DrizzleAgentBuildJobRepository(db);
 const agentBuildService = new AgentBuildService({
@@ -186,7 +161,8 @@ const app = buildApp({
   modelService,
   playbookService,
   playbookExecutionRepository,
-  playbookCallbackSecret: callbackSecret,
+  playbookCallbackSecret: config.playbook.callbackSecret,
+  externalMaxTimeoutMs: Math.min(120_000, config.playbook.maxTimeoutMs),
   connectorService,
   agentBuildService,
   appCredentialService,

@@ -3,14 +3,15 @@
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=24.0.0"
+    "node": ">=24.5.0"
   },
   "scripts": {
     "dev:api": "pnpm --filter @pc/api dev",
     "dev:runtime": "pnpm --filter @pc/runtime dev",
     "dev:web": "pnpm --filter @pc/web dev",
+    "dev:docs": "pnpm --filter @pc/docs dev",
     "build": "pnpm -r build",
-    "typecheck": "pnpm -r typecheck",
+    "typecheck": "pnpm -r typecheck && tsc -p e2e/tsconfig.json --noEmit",
     "test": "vitest run",
     "test:e2e": "playwright test",
     "lint": "biome check .",

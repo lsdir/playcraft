@@ -40,6 +40,7 @@ export interface BuildAppOptions {
   readonly playbookService?: PlaybookService;
   readonly playbookExecutionRepository?: PlaybookExecutionRepository;
   readonly playbookCallbackSecret?: string;
+  readonly externalMaxTimeoutMs?: number;
   readonly connectorService?: ConnectorService;
   readonly agentBuildService?: AgentBuildService;
   readonly appCredentialService?: AppCredentialService;
@@ -179,6 +180,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     registerExternalPlaybookRoutes(app, {
       appCredentialService: options.appCredentialService,
       playbookService: options.playbookService,
+      maxTimeoutMs: options.externalMaxTimeoutMs,
     });
   }
 

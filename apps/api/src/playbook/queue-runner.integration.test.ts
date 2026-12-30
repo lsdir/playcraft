@@ -31,6 +31,11 @@ async function canReachRedis(url: string): Promise<boolean> {
 }
 
 const redisAvailable = await canReachRedis(REDIS_URL);
+if (process.env.CI === "true" && !redisAvailable) {
+  throw new Error(
+    `Redis is required for integration tests in CI (${REDIS_URL})`,
+  );
+}
 
 describe.skipIf(!redisAvailable)(
   "BullMqPlaybookRunner <-> RuntimeQueueWorker real Redis integration",

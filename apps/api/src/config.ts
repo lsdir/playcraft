@@ -1,3 +1,6 @@
+import { createHmac } from "node:crypto";
+import { DEFAULT_RUNTIME_MAX_TIMEOUT_MS } from "@pc/shared";
+
 export type AppProfile = "development" | "production";
 
 export interface S3Config {
@@ -7,6 +10,13 @@ export interface S3Config {
   readonly accessKey: string;
   readonly secretKey: string;
   readonly forcePathStyle: boolean;
+}
+
+export interface PlaybookRuntimeConfig {
+  readonly maxTimeoutMs: number;
+  readonly callbackSecret: string;
+  readonly callbackUrl: string;
+  readonly llmCallbackUrl: string;
 }
 
 export interface ApiConfig {
@@ -19,6 +29,7 @@ export interface ApiConfig {
   readonly isProduction: boolean;
   readonly sessionTtlDays: number;
   readonly secretEncryptionKey: string;
+  readonly playbook: PlaybookRuntimeConfig;
   readonly s3: S3Config;
 }
 
@@ -50,7 +61,7 @@ const DEVELOPMENT_DEFAULTS: ProfileDefaults = {
   ...BASE_DEFAULTS,
   databaseUrl: "postgres://pc:pc_dev_password@localhost:5432/playcraft",
   redisUrl: "redis://localhost:6379",
-  secretEncryptionKey: "af-dev-secret-encryption-key-change-in-production",
+  secretEncryptionKey: "pc-dev-secret-encryption-key-change-in-production",
   s3Endpoint: "http://localhost:9000",
   s3AccessKey: "pc_s3_access",
   s3SecretKey: "pc_s3_secret_key",
@@ -121,6 +132,48 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     throw new Error(`Invalid SESSION_TTL_DAYS value: ${env.SESSION_TTL_DAYS}`);
   }
 
+  const rawMaxTimeout = env.PLAYBOOK_MAX_TIMEOUT_MS?.trim();
+  const maxTimeoutMs = rawMaxTimeout
+    ? Number(rawMaxTimeout)
+    : DEFAULT_RUNTIME_MAX_TIMEOUT_MS;
+  if (!Number.isInteger(maxTimeoutMs) || maxTimeoutMs <= 0) {
+    throw new Error(
+      `Invalid PLAYBOOK_MAX_TIMEOUT_MS value: ${env.PLAYBOOK_MAX_TIMEOUT_MS}`,
+    );
+  }
+
+  const rawCallbackUrl = env.PLAYBOOK_CALLBACK_URL?.trim();
+  if (isProduction && !rawCallbackUrl) {
+    throw new Error(
+      "Missing required configuration for production profile: PLAYBOOK_CALLBACK_URL",
+    );
+  }
+  const callbackUrl =
+    rawCallbackUrl || `http://127.0.0.1:${port}/api/internal/playbooks/invoke`;
+  if (isProduction && env.ALLOW_LOCAL_CALLBACK_URL !== "true") {
+    let parsedCb: URL;
+    try {
+      parsedCb = new URL(callbackUrl);
+    } catch {
+      throw new Error(`Invalid PLAYBOOK_CALLBACK_URL value: ${callbackUrl}`);
+    }
+    const cbHost = parsedCb.hostname.toLowerCase();
+    if (cbHost === "127.0.0.1" || cbHost === "localhost" || cbHost === "::1") {
+      throw new Error(
+        `PLAYBOOK_CALLBACK_URL must not point to loopback in production (${callbackUrl}); set an internal service URL or ALLOW_LOCAL_CALLBACK_URL=true`,
+      );
+    }
+  }
+
+  const llmCallbackUrl =
+    env.PLAYBOOK_LLM_CALLBACK_URL?.trim() ||
+    callbackUrl.replace(/\/invoke\/?$/, "/llm");
+  const callbackSecret =
+    env.PLAYBOOK_CALLBACK_SECRET?.trim() ||
+    createHmac("sha256", secretEncryptionKey)
+      .update("playcraft:playbook-callback:v1")
+      .digest("hex");
+
   return {
     profile,
     databaseUrl,
@@ -131,6 +184,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     isProduction,
     sessionTtlDays,
     secretEncryptionKey,
+    playbook: {
+      maxTimeoutMs,
+      callbackSecret,
+      callbackUrl,
+      llmCallbackUrl,
+    },
     s3: {
       endpoint: s3Endpoint,
       region: env.S3_REGION ?? defaults.s3Region,

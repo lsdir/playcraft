@@ -49,7 +49,7 @@ export default defineConfig({
       reuseExistingServer: false,
       timeout: 30_000,
       env: {
-        PORT: String(E2E_RUNTIME_PORT),
+        RUNTIME_HEALTH_PORT: String(E2E_RUNTIME_PORT),
         HOST: "127.0.0.1",
         REDIS_URL: E2E_REDIS_URL,
         RUNTIME_MAX_CONCURRENCY: String(E2E_RUNTIME_MAX_CONCURRENCY),

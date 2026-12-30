@@ -1,13 +1,8 @@
 import { type Server, createServer } from "node:http";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import {
-  DEFAULT_RUNTIME_INTERACTIVE_CONCURRENCY,
-  DEFAULT_RUNTIME_MAX_CONCURRENCY,
-  DEFAULT_RUNTIME_MAX_TIMEOUT_MS,
-  type PlaybookRuntimeHealth,
-  type RuntimeNodeSnapshot,
-} from "@pc/shared";
+import type { PlaybookRuntimeHealth, RuntimeNodeSnapshot } from "@pc/shared";
+import { loadRuntimeConfig } from "./config.ts";
 import { RuntimeQueueWorker } from "./queue-worker.ts";
 
 export interface RuntimeHealthServerOptions {
@@ -71,46 +66,19 @@ export function createRuntimeHealthServer(
   });
 }
 
-function parsePositiveInt(raw: string | undefined, fallback: number): number {
-  if (!raw?.trim()) return fallback;
-  const parsed = Number(raw);
-  return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
-}
-
 // Start worker + health probe directly when executed as the main module
 if (
   process.argv[1] &&
   pathToFileURL(resolve(process.argv[1])).href === import.meta.url
 ) {
-  const redisUrl = (process.env.REDIS_URL ?? "redis://127.0.0.1:6379").trim();
-  const maxConcurrency = parsePositiveInt(
-    process.env.RUNTIME_MAX_CONCURRENCY,
-    DEFAULT_RUNTIME_MAX_CONCURRENCY,
-  );
-  const interactiveMaxConcurrency = parsePositiveInt(
-    process.env.RUNTIME_INTERACTIVE_CONCURRENCY,
-    DEFAULT_RUNTIME_INTERACTIVE_CONCURRENCY,
-  );
-  const maxTimeoutMs = parsePositiveInt(
-    process.env.RUNTIME_MAX_TIMEOUT_MS,
-    DEFAULT_RUNTIME_MAX_TIMEOUT_MS,
-  );
-  const shutdownGraceMs = parsePositiveInt(
-    process.env.RUNTIME_SHUTDOWN_GRACE_MS,
-    30_000,
-  );
-  const port = parsePositiveInt(
-    process.env.RUNTIME_HEALTH_PORT ?? process.env.PORT,
-    4100,
-  );
-  const host = (process.env.HOST ?? "0.0.0.0").trim();
+  const runtimeConfig = loadRuntimeConfig();
 
   const worker = new RuntimeQueueWorker({
-    redisUrl,
-    maxConcurrency,
-    interactiveMaxConcurrency,
-    maxTimeoutMs,
-    shutdownGraceMs,
+    redisUrl: runtimeConfig.redisUrl,
+    maxConcurrency: runtimeConfig.maxConcurrency,
+    interactiveMaxConcurrency: runtimeConfig.interactiveMaxConcurrency,
+    maxTimeoutMs: runtimeConfig.maxTimeoutMs,
+    shutdownGraceMs: runtimeConfig.shutdownGraceMs,
     onLog(level, message, data) {
       const line = data
         ? `[runtime:${level}] ${message} ${JSON.stringify(data)}\n`
@@ -129,9 +97,9 @@ if (
   });
 
   await worker.start();
-  server.listen(port, host, () => {
+  server.listen(runtimeConfig.healthPort, runtimeConfig.host, () => {
     process.stdout.write(
-      `Playcraft runtime worker (${worker.capacity.nodeId}, maxConcurrency=${maxConcurrency}) listening health on http://${host}:${port}/health\n`,
+      `Playcraft runtime worker (${worker.capacity.nodeId}, maxConcurrency=${runtimeConfig.maxConcurrency}) listening health on http://${runtimeConfig.host}:${runtimeConfig.healthPort}/health\n`,
     );
   });
 

@@ -13,11 +13,12 @@ import type { PlaybookService } from "../playbook/service.ts";
 export interface ExternalPlaybookRoutesOptions {
   readonly appCredentialService: AppCredentialService;
   readonly playbookService: PlaybookService;
+  readonly maxTimeoutMs?: number;
 }
 
 const TRACE_ID_RE = /^[A-Za-z0-9._-]{1,64}$/;
 const MIN_TIMEOUT_MS = 100;
-const MAX_TIMEOUT_MS = 120_000;
+const DEFAULT_EXTERNAL_MAX_TIMEOUT_MS = 120_000;
 
 function resolveIncomingTraceId(raw: unknown): string {
   if (typeof raw === "string") {
@@ -32,6 +33,7 @@ export function registerExternalPlaybookRoutes(
   options: ExternalPlaybookRoutesOptions,
 ): void {
   const { appCredentialService, playbookService } = options;
+  const maxTimeoutMs = options.maxTimeoutMs ?? DEFAULT_EXTERNAL_MAX_TIMEOUT_MS;
 
   app.post<{
     Params: { code: string };
@@ -101,13 +103,13 @@ export function registerExternalPlaybookRoutes(
         typeof body.timeoutMs !== "number" ||
         !Number.isInteger(body.timeoutMs) ||
         body.timeoutMs < MIN_TIMEOUT_MS ||
-        body.timeoutMs > MAX_TIMEOUT_MS
+        body.timeoutMs > maxTimeoutMs
       ) {
         await logOutcome(400, "failed", "INVALID_TIMEOUT_MS");
         throw new AppError(
           400,
           "INVALID_TIMEOUT_MS",
-          `timeoutMs 必须为 ${MIN_TIMEOUT_MS} 至 ${MAX_TIMEOUT_MS} 的整数`,
+          `timeoutMs 必须为 ${MIN_TIMEOUT_MS} 至 ${maxTimeoutMs} 的整数`,
         );
       }
     }
