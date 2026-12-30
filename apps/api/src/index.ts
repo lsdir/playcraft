@@ -19,7 +19,7 @@ import { ModelService } from "./model/service.ts";
 import { PgOperationLogRepository } from "./operation-log/repository.ts";
 import { PlaybookAiAssistant } from "./playbook/ai-assistant.ts";
 import { DrizzlePlaybookExecutionRepository } from "./playbook/execution-repository.ts";
-import { HttpPlaybookRunner } from "./playbook/http-runner.ts";
+import { BullMqPlaybookRunner } from "./playbook/queue-runner.ts";
 import { PgPlaybookRepository } from "./playbook/repository.ts";
 import { PlaybookRunnerRegistry } from "./playbook/runner.ts";
 import { PlaybookService } from "./playbook/service.ts";
@@ -113,23 +113,26 @@ const modelService = new ModelService(
   config.secretEncryptionKey,
 );
 const playbookAiAssistant = new PlaybookAiAssistant(modelService);
-const runtimeUrl = (
-  process.env.PLAYBOOK_RUNTIME_URL ?? "http://127.0.0.1:4100"
-).trim();
-const playbookRunnerRegistry = new PlaybookRunnerRegistry().register(
-  "http",
-  () =>
-    new HttpPlaybookRunner({
-      baseUrl: runtimeUrl,
-      authToken: process.env.PLAYBOOK_RUNTIME_TOKEN,
-    }),
-);
-const playbookRunner = playbookRunnerRegistry.get("http");
-const connectorRepository = new DrizzleConnectorRepository(db);
-const connectorService = new ConnectorService(connectorRepository, {
-  baseUrl: runtimeUrl,
-  authToken: process.env.PLAYBOOK_RUNTIME_TOKEN,
+const maxPlaybookTimeoutMs = Number(process.env.PLAYBOOK_MAX_TIMEOUT_MS);
+const queuePlaybookRunner = new BullMqPlaybookRunner({
+  redisUrl: config.redisUrl,
+  ...(Number.isInteger(maxPlaybookTimeoutMs) && maxPlaybookTimeoutMs > 0
+    ? { maxTimeoutMs: maxPlaybookTimeoutMs }
+    : {}),
+  onError(error, context) {
+    loggerRef.warn?.({ err: error }, context);
+  },
 });
+const playbookRunnerRegistry = new PlaybookRunnerRegistry().register(
+  "queue",
+  () => queuePlaybookRunner,
+);
+const playbookRunner = playbookRunnerRegistry.get("queue");
+const connectorRepository = new DrizzleConnectorRepository(db);
+const connectorService = new ConnectorService(
+  connectorRepository,
+  queuePlaybookRunner,
+);
 const callbackSecret =
   process.env.PLAYBOOK_CALLBACK_SECRET?.trim() ||
   createHmac("sha256", config.secretEncryptionKey)
@@ -155,6 +158,9 @@ const playbookService = new PlaybookService(
     llmUrl: llmCallbackUrl,
   },
   modelService,
+  Number.isInteger(maxPlaybookTimeoutMs) && maxPlaybookTimeoutMs > 0
+    ? { maxTimeoutMs: maxPlaybookTimeoutMs }
+    : undefined,
 );
 const agentBuildJobRepository = new DrizzleAgentBuildJobRepository(db);
 const agentBuildService = new AgentBuildService({
@@ -190,6 +196,15 @@ loggerRef.warn = (obj, msg) => app.log.warn(obj, msg);
 loggerRef.info = (msg) => app.log.info(msg);
 
 try {
+  await queuePlaybookRunner.start();
+} catch (error) {
+  app.log.warn(
+    { err: error },
+    "Playbook queue runner initialization deferred until Redis is reachable",
+  );
+}
+
+try {
   await schedulerService.start();
 } catch (error) {
   app.log.warn(
@@ -209,6 +224,7 @@ try {
 
 const shutdown = async () => {
   await app.close();
+  await queuePlaybookRunner.close();
   await schedulerService.close();
   redis.disconnect();
   await pool.end();

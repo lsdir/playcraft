@@ -407,7 +407,7 @@ export const playbookInvocations = pgTable(
       onDelete: "set null",
     }),
     source: varchar("source", { length: 16 }).notNull().default("test_run"),
-    status: varchar("status", { length: 16 }).notNull().default("running"),
+    status: varchar("status", { length: 16 }).notNull().default("created"),
     errorCode: varchar("error_code", { length: 32 }),
     errorMessage: text("error_message").notNull().default(""),
     input: jsonb("input").$type<Record<string, unknown> | null>(),
@@ -419,6 +419,7 @@ export const playbookInvocations = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
+    startedAt: timestamp("started_at", { withTimezone: true }),
     finishedAt: timestamp("finished_at", { withTimezone: true }),
   },
   (table) => [
@@ -434,6 +435,11 @@ export const playbookInvocations = pgTable(
     index("playbook_invocations_tenant_trace_idx").on(
       table.tenantId,
       table.traceId,
+      table.createdAt,
+    ),
+    index("playbook_invocations_tenant_status_idx").on(
+      table.tenantId,
+      table.status,
       table.createdAt,
     ),
   ],

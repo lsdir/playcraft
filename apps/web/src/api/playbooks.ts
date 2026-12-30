@@ -9,7 +9,8 @@ import type {
   PlaybookAiMessageMetadata,
   PlaybookAiScope,
   PlaybookDetail,
-  PlaybookExecutionResult,
+  PlaybookExecutionDetail,
+  PlaybookInvocationAccepted,
   PlaybookItem,
   PlaybookReference,
   PlaybookStatus,
@@ -408,26 +409,68 @@ export async function verifyPlaybookDraftRemote(
   };
 }
 
-export async function invokePlaybookRemote(
+export async function submitPlaybookInvocationRemote(
   id: string,
   input: Record<string, unknown>,
   options?: { versionId?: string; useDraft?: boolean; timeoutMs?: number },
-): Promise<PlaybookInvokePreviewResult> {
-  const res = await apiRequest<PlaybookExecutionResult>(
+): Promise<PlaybookInvocationAccepted> {
+  return apiRequest<PlaybookInvocationAccepted>(
     `/api/playbooks/${encodeURIComponent(id)}/invoke`,
     {
       method: "POST",
       body: JSON.stringify({ input, ...options }),
     },
   );
+}
+
+export async function fetchPlaybookExecutionByPlaybook(
+  playbookId: string,
+  executionId: string,
+): Promise<PlaybookExecutionDetail> {
+  return apiRequest<PlaybookExecutionDetail>(
+    `/api/playbooks/${encodeURIComponent(playbookId)}/executions/${encodeURIComponent(executionId)}`,
+  );
+}
+
+export async function cancelPlaybookExecutionByPlaybook(
+  playbookId: string,
+  executionId: string,
+): Promise<PlaybookExecutionDetail> {
+  return apiRequest<PlaybookExecutionDetail>(
+    `/api/playbooks/${encodeURIComponent(playbookId)}/executions/${encodeURIComponent(executionId)}/cancel`,
+    { method: "POST" },
+  );
+}
+
+function formatTerminalSummary(
+  detail: PlaybookExecutionDetail,
+  durationMs: number,
+): string {
+  if (detail.status === "succeeded") {
+    return `执行成功（${durationMs}ms）`;
+  }
+  if (detail.status === "cancelled") {
+    return `执行已取消${detail.errorMessage ? `：${detail.errorMessage}` : ""}`;
+  }
+  return `执行失败：${detail.errorMessage || detail.errorCode || "未知错误"}`;
+}
+
+export function executionDetailToPreviewResult(
+  detail: PlaybookExecutionDetail,
+): PlaybookInvokePreviewResult {
+  const ok = detail.status === "succeeded";
+  const durationMs = detail.durationMs ?? 0;
+  const terminalSummary = formatTerminalSummary(detail, durationMs);
   return {
-    ok: res.ok,
-    durationMs: res.durationMs,
-    traceId: res.traceId ?? res.invocationId,
-    output: res.output ?? undefined,
-    error: res.error?.message,
+    ok,
+    durationMs,
+    traceId: detail.traceId || detail.id,
+    output: detail.output ?? undefined,
+    error: ok
+      ? undefined
+      : detail.errorMessage || detail.errorCode || "执行未成功",
     logs: [
-      ...res.logs.map((entry) => ({
+      ...detail.logs.map((entry) => ({
         timestamp: entry.timestamp.includes("T")
           ? entry.timestamp.slice(11, 19)
           : entry.timestamp,
@@ -436,11 +479,11 @@ export async function invokePlaybookRemote(
         ...(entry.data !== undefined ? { data: entry.data } : {}),
       })),
       {
-        timestamp: formatLogTime(new Date()),
-        level: res.ok ? ("success" as const) : ("error" as const),
-        message: res.ok
-          ? `执行成功（${res.durationMs}ms）`
-          : `执行失败：${res.error?.message ?? "未知错误"}`,
+        timestamp: formatLogTime(
+          detail.finishedAt ? new Date(detail.finishedAt) : new Date(),
+        ),
+        level: ok ? ("success" as const) : ("error" as const),
+        message: terminalSummary,
       },
     ],
   };

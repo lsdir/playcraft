@@ -26,4 +26,4 @@ export const E2E_ADMIN_USERNAME = "admin";
 export const E2E_ADMIN_INITIAL_PASSWORD = "admin123";
 export const E2E_ADMIN_PASSWORD = "E2eAdminPassword!123";
 export const E2E_CALLBACK_SECRET = "e2e-playbook-callback-secret";
-export const E2E_RUNTIME_TOKEN = "e2e-runtime-token";
+export const E2E_RUNTIME_MAX_CONCURRENCY = 2;

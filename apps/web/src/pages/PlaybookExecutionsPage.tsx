@@ -1,3 +1,4 @@
+import { DownOutlined } from "@ant-design/icons";
 import {
   type ActionType,
   PageContainer,
@@ -11,12 +12,25 @@ import {
   type PlaybookExecutionItem,
   type PlaybookExecutionSource,
   type PlaybookExecutionStatus,
+  isPlaybookExecutionTerminal,
 } from "@pc/shared";
-import { App as AntdApp, Button, Space, Tag, Typography } from "antd";
+import {
+  App as AntdApp,
+  Button,
+  Dropdown,
+  type MenuProps,
+  Space,
+  Tag,
+  Typography,
+} from "antd";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import { resolveApiErrorMessage } from "../api/errorMessage.ts";
-import { fetchPlaybookExecutions } from "../api/playbookExecutions.ts";
+import {
+  cancelPlaybookExecution,
+  fetchPlaybookExecutions,
+} from "../api/playbookExecutions.ts";
+import { useAuth } from "../auth/AuthContext.tsx";
 import { PlaybookExecutionDetailDrawer } from "../components/PlaybookExecutionDetailDrawer.tsx";
 import { useI18n } from "../preferences/I18nContext.tsx";
 import type { MessageKey } from "../preferences/messages.ts";
@@ -30,9 +44,13 @@ const DEFAULT_PAGE = 1;
 const DEFAULT_PAGE_SIZE = 20;
 
 const STATUS_TAG_COLOR: Record<PlaybookExecutionStatus, string> = {
+  created: "default",
+  pending: "gold",
   running: "processing",
+  cancelling: "warning",
   succeeded: "success",
   failed: "error",
+  cancelled: "default",
 };
 
 const { Text } = Typography;
@@ -104,7 +122,9 @@ function buildDatePresetRange(preset: DatePresetKey): [string, string] {
 
 export function PlaybookExecutionsPage() {
   const { t } = useI18n();
-  const { message } = AntdApp.useApp();
+  const { hasPermission } = useAuth();
+  const { message, modal } = AntdApp.useApp();
+  const canCancel = hasPermission("playbook:write");
   const actionRef = useRef<ActionType | undefined>(undefined);
   const searchFormRef = useRef<ProFormInstance | undefined>(undefined);
   const [searchParams, setSearchParams] = useSearchParams();
@@ -186,6 +206,18 @@ export function PlaybookExecutionsPage() {
       searchParams,
     );
     setSearchParams(next, { replace: true });
+  };
+
+  const handleCancelExecution = async (executionId: string) => {
+    try {
+      await cancelPlaybookExecution(executionId);
+      message.success(t("executions.msg.cancelSuccess"));
+      void actionRef.current?.reload();
+    } catch (error) {
+      message.error(
+        resolveApiErrorMessage(error, t, "executions.msg.cancelFailed"),
+      );
+    }
   };
 
   const columns: ProColumns<PlaybookExecutionItem>[] = [
@@ -345,17 +377,52 @@ export function PlaybookExecutionsPage() {
       title: t("executions.col.actions"),
       valueType: "option",
       fixed: "right",
-      width: 90,
-      render: (_, record) => (
-        <Button
-          type="link"
-          size="small"
-          style={{ paddingInline: 0 }}
-          onClick={() => setSelectedId(record.id)}
-        >
-          {t("executions.action.view")}
-        </Button>
-      ),
+      width: 140,
+      render: (_, record) => {
+        const viewButton = (
+          <Button
+            key="view"
+            type="link"
+            size="small"
+            style={{ paddingInline: 0 }}
+            onClick={() => setSelectedId(record.id)}
+          >
+            {t("executions.action.view")}
+          </Button>
+        );
+        const canCancelRow =
+          canCancel &&
+          !isPlaybookExecutionTerminal(record.status) &&
+          record.status !== "cancelling";
+        if (!canCancelRow) return [viewButton];
+
+        const moreItems: MenuProps["items"] = [
+          {
+            key: "cancel",
+            label: t("executions.action.cancel"),
+            danger: true,
+            onClick: () => {
+              modal.confirm({
+                title: t("executions.confirm.cancel"),
+                okButtonProps: { danger: true },
+                onOk: () => handleCancelExecution(record.id),
+              });
+            },
+          },
+        ];
+
+        return [
+          viewButton,
+          <Dropdown key="more" menu={{ items: moreItems }} trigger={["click"]}>
+            <Button type="link" size="small">
+              <Space size={4}>
+                <span>{t("common.more")}</span>
+                <DownOutlined />
+              </Space>
+            </Button>
+          </Dropdown>,
+        ];
+      },
     },
   ];
 
@@ -444,6 +511,7 @@ export function PlaybookExecutionsPage() {
         executionId={selectedId}
         onClose={() => setSelectedId(null)}
         onSelectExecution={(id) => setSelectedId(id)}
+        onExecutionMutated={() => void actionRef.current?.reload()}
         onFilterByTraceId={(traceId) => {
           setSelectedId(null);
           updateUrlQuery({

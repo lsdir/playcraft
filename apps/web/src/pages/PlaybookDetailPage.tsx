@@ -13,7 +13,12 @@ import {
 } from "@ant-design/icons";
 import { PageContainer } from "@ant-design/pro-components";
 import Editor from "@monaco-editor/react";
-import type { PlaybookStatus, PlaybookTestCase } from "@pc/shared";
+import {
+  type PlaybookExecutionStatus,
+  type PlaybookStatus,
+  type PlaybookTestCase,
+  isPlaybookExecutionTerminal,
+} from "@pc/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   App as AntdApp,
@@ -38,8 +43,11 @@ import { useNavigate, useSearchParams } from "react-router";
 import { resolveApiErrorMessage } from "../api/errorMessage.ts";
 import {
   type PlaybookInvokePreviewResult,
+  cancelPlaybookExecutionByPlaybook,
+  executionDetailToPreviewResult,
   fetchPlaybookDetail,
-  invokePlaybookRemote,
+  fetchPlaybookExecutionByPlaybook,
+  submitPlaybookInvocationRemote,
   togglePlaybookStatus,
 } from "../api/playbooks.ts";
 import { useAuth } from "../auth/AuthContext.tsx";
@@ -133,6 +141,11 @@ export function PlaybookDetailPage() {
   const [playgroundInput, setPlaygroundInput] = useState("{}");
   const [playgroundResult, setPlaygroundResult] =
     useState<PlaybookInvokePreviewResult | null>(null);
+  const [activePlaygroundExecution, setActivePlaygroundExecution] = useState<{
+    id: string;
+    traceId: string;
+    status: PlaybookExecutionStatus;
+  } | null>(null);
 
   useEffect(() => {
     if (!pb) return;
@@ -155,7 +168,53 @@ export function PlaybookDetailPage() {
       );
     setPlaygroundInput(JSON.stringify(sampleInput, null, 2));
     setPlaygroundResult(null);
+    setActivePlaygroundExecution(null);
   }, [pb, activeVersion, navigate, activeTenantCode]);
+
+  const activeExecId = activePlaygroundExecution?.id;
+
+  useEffect(() => {
+    if (!pb || !activeExecId) return;
+
+    let cancelled = false;
+    const poll = async () => {
+      try {
+        const detail = await fetchPlaybookExecutionByPlaybook(
+          pb.id,
+          activeExecId,
+        );
+        if (cancelled) return;
+        if (isPlaybookExecutionTerminal(detail.status)) {
+          const preview = executionDetailToPreviewResult(detail);
+          setPlaygroundResult(preview);
+          setDebugOutputTab(preview.ok ? "output" : "logs");
+          setActivePlaygroundExecution(null);
+        } else {
+          setActivePlaygroundExecution((prev) =>
+            prev && prev.id === detail.id
+              ? { ...prev, status: detail.status }
+              : prev,
+          );
+        }
+      } catch (error) {
+        if (cancelled) return;
+        message.error(
+          resolveApiErrorMessage(error, t, "executions.msg.loadDetailFailed"),
+        );
+        setActivePlaygroundExecution(null);
+      }
+    };
+
+    const timer = window.setInterval(() => {
+      void poll();
+    }, 600);
+    void poll();
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [pb, activeExecId, message, t]);
 
   const toggleStatusMutation = useMutation({
     mutationFn: (status: "published" | "disabled") =>
@@ -184,11 +243,18 @@ export function PlaybookDetailPage() {
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
         throw new Error("__INVALID_JSON__");
       }
-      return invokePlaybookRemote(pb.id, parsed as Record<string, unknown>);
+      return submitPlaybookInvocationRemote(
+        pb.id,
+        parsed as Record<string, unknown>,
+      );
     },
-    onSuccess(res) {
-      setPlaygroundResult(res);
-      setDebugOutputTab(res.ok ? "output" : "logs");
+    onSuccess(accepted) {
+      setPlaygroundResult(null);
+      setActivePlaygroundExecution({
+        id: accepted.executionId,
+        traceId: accepted.traceId,
+        status: accepted.status,
+      });
     },
     onError(error) {
       if (error instanceof Error && error.message === "__INVALID_JSON__") {
@@ -197,6 +263,36 @@ export function PlaybookDetailPage() {
       }
       message.error(
         resolveApiErrorMessage(error, t, "playbooks.msg.saveFailed"),
+      );
+    },
+  });
+
+  const cancelPlaygroundMutation = useMutation({
+    mutationFn: async () => {
+      if (!pb || !activePlaygroundExecution) {
+        throw new Error("No active execution");
+      }
+      return cancelPlaybookExecutionByPlaybook(
+        pb.id,
+        activePlaygroundExecution.id,
+      );
+    },
+    onSuccess(detail) {
+      if (isPlaybookExecutionTerminal(detail.status)) {
+        const preview = executionDetailToPreviewResult(detail);
+        setPlaygroundResult(preview);
+        setDebugOutputTab(preview.ok ? "output" : "logs");
+        setActivePlaygroundExecution(null);
+      } else {
+        setActivePlaygroundExecution((prev) =>
+          prev ? { ...prev, status: detail.status } : prev,
+        );
+      }
+      message.success(t("executions.msg.cancelSuccess"));
+    },
+    onError(error) {
+      message.error(
+        resolveApiErrorMessage(error, t, "executions.msg.cancelFailed"),
       );
     },
   });
@@ -1178,15 +1274,38 @@ export function PlaybookDetailPage() {
                 />
               )}
             </Space>
-            <Button
-              size="small"
-              type="primary"
-              icon={<PlayCircleOutlined />}
-              loading={invokeMutation.isPending}
-              onClick={() => invokeMutation.mutate()}
-            >
-              {t("playbooks.detail.playgroundRun")}
-            </Button>
+            <Space size={8}>
+              {activePlaygroundExecution && (
+                <>
+                  <Tag color="processing" style={{ marginInlineEnd: 0 }}>
+                    {t(
+                      `executions.status.${activePlaygroundExecution.status}` as MessageKey,
+                    )}
+                  </Tag>
+                  {activePlaygroundExecution.status !== "cancelling" && (
+                    <Button
+                      size="small"
+                      danger
+                      loading={cancelPlaygroundMutation.isPending}
+                      onClick={() => cancelPlaygroundMutation.mutate()}
+                    >
+                      {t("executions.action.cancel")}
+                    </Button>
+                  )}
+                </>
+              )}
+              <Button
+                size="small"
+                type="primary"
+                icon={<PlayCircleOutlined />}
+                loading={
+                  invokeMutation.isPending || Boolean(activePlaygroundExecution)
+                }
+                onClick={() => invokeMutation.mutate()}
+              >
+                {t("playbooks.detail.playgroundRun")}
+              </Button>
+            </Space>
           </div>
           <div style={{ flex: 1, minHeight: 220, overflow: "hidden" }}>
             {debugInputMode === "form" ? (

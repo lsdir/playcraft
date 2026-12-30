@@ -129,6 +129,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     if (options.playbookExecutionRepository) {
       registerPlaybookExecutionRoutes(app, {
         playbookExecutionRepository: options.playbookExecutionRepository,
+        playbookService: options.playbookService,
         guards,
       });
     }
