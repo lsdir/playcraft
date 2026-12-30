@@ -1,5 +1,6 @@
 import type { AppCredentialService } from "../app-credential/service.ts";
 import type { AuthService } from "../auth/service.ts";
+import type { OAuthService } from "../oauth/service.ts";
 import type { PlaybookExecutionRepository } from "../playbook/execution-repository.ts";
 import type { SchedulerService } from "./service.ts";
 import { DEFAULT_TIMEZONE } from "./validation.ts";
@@ -16,11 +17,12 @@ export function registerBuiltinJobs(
   authService: AuthService,
   playbookExecutionRepository?: PlaybookExecutionRepository,
   appCredentialService?: AppCredentialService,
+  oauthService?: OAuthService,
 ): void {
   scheduler.register({
     code: SESSION_CLEANUP_JOB_CODE,
     name: "清理过期会话",
-    description: "定期清理数据库中已过期的用户登录会话记录",
+    description: "定期清理数据库中已过期的用户登录会话与 OAuth 令牌记录",
     scheduleType: "cron",
     scheduleConfig: {
       pattern: "0 * * * *",
@@ -29,7 +31,10 @@ export function registerBuiltinJobs(
     enabled: true,
     async handler() {
       const deletedSessions = await authService.cleanupExpiredSessions();
-      return { deletedSessions };
+      const deletedOAuthTokens = oauthService
+        ? await oauthService.cleanupExpiredTokens()
+        : 0;
+      return { deletedSessions, deletedOAuthTokens };
     },
   });
 

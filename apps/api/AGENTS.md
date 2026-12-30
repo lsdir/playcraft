@@ -15,7 +15,9 @@ contracts shared across apps belong in `packages/shared/`.
   - `src/routes/` — HTTP route handlers, request/response parsing, route-level auth guards, and declarative `config.audit` annotations; no raw SQL or storage internals
   - `src/http/` — shared Fastify HTTP utilities (such as SSE streaming helpers)
   - `src/auth/` — authentication, session management, RBAC service, Redis-backed login rate limiting, password hashing, avatar normalization, built-in admin bootstrap, and auth repositories
-  - `src/app-credential/` — external Bearer API Key lifecycle, SHA-256 secret hashing, playbook grant whitelists, per-credential Redis RPS rate limiting, and external call audit logs
+  - `src/oauth/` — OAuth 2.0 Authorization Code + PKCE (`S256`) interactive authorization service, Redis single-use authorization code store, PostgreSQL `oauth_tokens` repository, and refresh-token rotation
+  - `src/app-credential/` — external Bearer API Key (`pc_sk_`) lifecycle, SHA-256 secret hashing, playbook grant whitelists, per-credential Redis RPS rate limiting, and external call audit logs
+  - `src/external/` — unified Bearer authentication and authorization gateway (`ExternalAuthGateway`) supporting both `pc_sk_` app credentials and `pc_oat_` OAuth user tokens across `/api/v1/*`
   - `src/operation-log/` — declarative `config.audit` Fastify hooks, payload redaction, and append-only operation log repositories
   - `src/model/` — tenant-scoped model provider & model management (AES-256-GCM API key encryption, OpenAI/Anthropic/Gemini protocol adapters, metadata sync, unified `ModelService`, and PostgreSQL / in-memory repositories)
   - `src/scheduler/` — distributed scheduled job infrastructure (BullMQ/Redis engine, PostgreSQL repositories, `SchedulerService`, Cron/interval/once validation, and built-in job definitions)

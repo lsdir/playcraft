@@ -3,6 +3,7 @@ import { Button, Result, Spin, theme } from "antd";
 import type { ReactNode } from "react";
 import { Navigate, useLocation, useNavigate } from "react-router";
 import { useI18n } from "../preferences/I18nContext.tsx";
+import { resolveSafeRedirect } from "../utils/urlQuery.ts";
 import { useAuth } from "./AuthContext.tsx";
 
 function FullPageSpinner() {
@@ -52,15 +53,20 @@ export function RequireAuth({
 
 export function RequireGuest({ children }: { children: ReactNode }) {
   const { user, isLoading } = useAuth();
+  const location = useLocation();
 
   if (isLoading) {
     return <FullPageSpinner />;
   }
 
   if (user) {
-    return (
-      <Navigate to={user.resetPassword ? "/change-password" : "/"} replace />
-    );
+    const redirectTo = resolveSafeRedirect(location.state);
+    if (user.resetPassword) {
+      return (
+        <Navigate to="/change-password" state={{ from: redirectTo }} replace />
+      );
+    }
+    return <Navigate to={redirectTo} replace />;
   }
 
   return <>{children}</>;

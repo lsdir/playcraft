@@ -31,7 +31,6 @@ export function isPlaybookExecutionTerminal(
 
 export interface PlaybookInvocationAccepted {
   readonly executionId: string;
-  readonly invocationId: string;
   readonly traceId: string;
   readonly status: PlaybookExecutionStatus;
   readonly createdAt: string;
@@ -76,6 +75,7 @@ export interface PlaybookExecutionItem {
   errorMessage: string;
   executor: PlaybookExecutorInfo | null;
   durationMs: number | null;
+  credentialId?: string | null;
   createdBy: string;
   createdAt: string;
   startedAt: string | null;

@@ -108,21 +108,3 @@ export interface PlaybookAppCredentialGrantItem {
   expiresAt: string | null;
   grantedAt: string;
 }
-
-export interface ExternalInvokePlaybookRequest {
-  input?: Record<string, unknown>;
-  version?: number;
-  timeoutMs?: number;
-}
-
-export interface ExternalInvokePlaybookResponse {
-  invocationId: string;
-  traceId: string;
-  ok: boolean;
-  output: Record<string, unknown> | null;
-  durationMs: number;
-  error?: {
-    code: string;
-    message: string;
-  };
-}

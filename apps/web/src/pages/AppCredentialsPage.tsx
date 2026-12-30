@@ -560,7 +560,7 @@ export function AppCredentialsPage() {
   const samplePlaybookCode =
     createdSecret?.credential.playbooks[0]?.code ?? "<playbook-code>";
   const sampleCurl = createdSecret
-    ? `curl -X POST "${window.location.origin}/api/v1/playbooks/${samplePlaybookCode}/invoke" \\\n  -H "Authorization: Bearer ${createdSecret.secretKey}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"input":{}}'`
+    ? `curl -X POST "${window.location.origin}/api/v1/playbooks/${samplePlaybookCode}/executions" \\\n  -H "Authorization: Bearer ${createdSecret.secretKey}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"input":{}}'`
     : "";
 
   return (

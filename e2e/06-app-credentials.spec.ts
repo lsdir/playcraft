@@ -1,8 +1,8 @@
 import { expect, test } from "@playwright/test";
 import { loginAsAdmin } from "./helpers/auth.ts";
 
-test.describe("app credentials and external invoke API", () => {
-  test("creates credential via UI, enforces playbook grants and RPS limit on /api/v1/playbooks/:code/invoke, and logs calls", async ({
+test.describe("app credentials and async external Open API", () => {
+  test("creates credential via UI, enforces playbook grants and RPS limit on async /api/v1/* endpoints, and logs calls", async ({
     page,
   }) => {
     await loginAsAdmin(page);
@@ -42,9 +42,10 @@ test.describe("app credentials and external invoke API", () => {
     await createModal.getByPlaceholder(/输入应用凭证名称/).click();
     await createModal.getByRole("button", { name: /确\s*定/ }).click();
 
-    // One-time secret key modal appears with pc_sk_... key.
+    // One-time secret key modal appears with pc_sk_... key and async /executions curl example.
     const secretModal = page.locator(".ant-modal-content").last();
     await expect(secretModal.getByText(/pc_sk_/).first()).toBeVisible();
+    await expect(secretModal.getByText(/\/executions/).first()).toBeVisible();
     const secretText = await secretModal
       .getByText(/^pc_sk_/)
       .first()
@@ -55,26 +56,25 @@ test.describe("app credentials and external invoke API", () => {
 
     await secretModal.getByRole("button", { name: /已保存/ }).click();
 
-    // 1. Authorized playbook invoke succeeds (200)
-    const okRes = await page.request.post(
-      "/api/v1/playbooks/child-echo/invoke",
+    // 1. Authorized playbook async submission succeeds (202 Accepted)
+    const submitRes = await page.request.post(
+      "/api/v1/playbooks/child-echo/executions",
       {
         headers: { Authorization: `Bearer ${apiKey}` },
         data: { input: { target: "hello-external" } },
       },
     );
-    expect(okRes.status()).toBe(200);
-    const okBody = (await okRes.json()) as {
-      ok: boolean;
-      output: { echoed?: string; fromChild?: boolean };
+    expect(submitRes.status()).toBe(202);
+    const accepted = (await submitRes.json()) as {
+      executionId: string;
+      status: string;
+      traceId: string;
     };
-    expect(okBody.ok).toBe(true);
-    expect(okBody.output?.echoed).toBe("hello-external");
-    expect(okBody.output?.fromChild).toBe(true);
+    expect(accepted.executionId).toBeTruthy();
 
     // 2. Immediate burst triggers RPS limit (429)
     const limitedRes = await page.request.post(
-      "/api/v1/playbooks/child-echo/invoke",
+      "/api/v1/playbooks/child-echo/executions",
       {
         headers: { Authorization: `Bearer ${apiKey}` },
         data: { input: { target: "burst" } },
@@ -82,10 +82,39 @@ test.describe("app credentials and external invoke API", () => {
     );
     expect(limitedRes.status()).toBe(429);
 
-    // Wait 1.1s for RPS sliding window to reset, then verify unauthorized playbook -> 403
+    // 3. Poll execution detail until succeeded (respecting 1 RPS limit)
+    interface ExternalPollDetail {
+      status: string;
+      output: { echoed?: string; fromChild?: boolean } | null;
+      executor: unknown;
+      logs: unknown[];
+    }
+    let finalDetail: ExternalPollDetail | null = null;
+    for (let i = 0; i < 15; i++) {
+      await page.waitForTimeout(1_100);
+      const pollRes = await page.request.get(
+        `/api/v1/executions/${accepted.executionId}`,
+        { headers: { Authorization: `Bearer ${apiKey}` } },
+      );
+      expect(pollRes.status()).toBe(200);
+      finalDetail = (await pollRes.json()) as ExternalPollDetail;
+      if (
+        finalDetail &&
+        ["succeeded", "failed", "cancelled"].includes(finalDetail.status)
+      ) {
+        break;
+      }
+    }
+    expect(finalDetail?.status).toBe("succeeded");
+    expect(finalDetail?.output?.echoed).toBe("hello-external");
+    expect(finalDetail?.output?.fromChild).toBe(true);
+    expect(finalDetail?.executor).toBeNull();
+    expect(finalDetail?.logs).toEqual([]);
+
+    // 4. Unauthorized playbook -> 403
     await page.waitForTimeout(1_100);
     const forbiddenRes = await page.request.post(
-      "/api/v1/playbooks/e2e-orchestrator/invoke",
+      "/api/v1/playbooks/e2e-orchestrator/executions",
       {
         headers: { Authorization: `Bearer ${apiKey}` },
         data: { input: {} },

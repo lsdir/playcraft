@@ -17,7 +17,9 @@ apps/
   runtime/      隔离执行剧本/函数的运行时 Worker（BullMQ 主动拉取 + 健康探针）
   docs/         VitePress 产品与使用文档站
 packages/
-  shared/       前后端共享的 TypeScript 类型、SSRF/沙箱常量与契约
+  shared/       前后端与工具共享的 TypeScript 类型、SSRF/沙箱常量与契约
+  sdk/          面向 `/api/v1/*` 开放接口的 TypeScript 客户端（`@pc/sdk`）
+  cli/          面向开发者与 AI Agent 的命令行工具（`@pc/cli`，`playcraft` 命令，支持 OAuth 2.0 PKCE）
 e2e/            Playwright 端到端测试、本地 Mock 上游服务与辅助脚本
 ```
 
@@ -112,18 +114,33 @@ e2e/            Playwright 端到端测试、本地 Mock 上游服务与辅助�
   (/api/internal/playbooks/invoke & /llm)
 ```
 
-- **数据存储**：PostgreSQL 作为租户、用户、模型、定时任务、剧本、连接器、
+- **数据存储**：PostgreSQL 作为租户、用户、`oauth_tokens`（与 `users`/`tenants`
+  直连的交互式 CLI/SDK 授权会话及滚动刷新令牌）、模型、定时任务、剧本、连接器、
   `app_credentials`（含显式白名单 `app_credential_playbooks` 与调用审计表
-  `app_credential_logs`）、`agent_build_jobs`、版本、授权与执行记录的唯一真相源。
-  `playbooks` 与 `connectors` 均通过主表 `active_version_id` 指向当前激活版本
-  （不可变版本表不设 `is_active`）。Redis 承载分布式限流（登录与凭证级 RPS）、
-  BullMQ 定时任务调度、API-Runtime 异步解耦任务/事件队列、取消广播与 Runtime 节点心跳。
-- **控制面领域划分**：`apps/api/src/` 按领域组织为 `auth`、`app-credential`、
-  `operation-log`、`model`、`scheduler`、`playbook`、`connector`、`agent-build`、
-  `storage` 与 `db`，HTTP 路由层（`src/routes/`）保持轻量。
-- **对外暴露**：控制面向 Web 控制台提供 REST/HTTP 与 SSE 流式接口，并向外部
-  Agent 与集成方提供基于 Bearer API Key 鉴权的剧本调用接口
-  （`POST /api/v1/playbooks/:code/invoke`）。
+  `app_credential_logs`）、`agent_build_jobs`、版本、授权与执行记录（含用于外部
+  应用凭证隔离的 `credential_id`）的唯一真相源。`playbooks` 与 `connectors` 均通过
+  主表 `active_version_id` 指向当前激活版本（不可变版本表不设 `is_active`）。Redis
+  承载分布式限流（登录与凭证级 RPS）、一次性 OAuth 2.0 PKCE 授权码（`pc:oauth:code:*`，
+  5 分钟 TTL，原子 `GETDEL`）、BullMQ 定时任务调度、API-Runtime 异步解耦任务/事件
+  队列、取消广播与 Runtime 节点心跳。
+- **控制面领域划分**：`apps/api/src/` 按领域组织为 `auth`、`oauth`、
+  `app-credential`、`external`、`operation-log`、`model`、`scheduler`、
+  `playbook`、`connector`、`agent-build`、`storage` 与 `db`，HTTP 路由层
+  （`src/routes/`）保持轻量。
+- **对外暴露**：控制面向 Web 控制台提供 REST/HTTP 与 SSE 流式接口，并对外提供
+  异步优先的标准开放接口（`GET /api/v1/whoami`、`GET /api/v1/playbooks`、
+  `GET /api/v1/playbooks/:code`、`POST /api/v1/playbooks/:code/executions` 返回
+  `202 Accepted`、`GET /api/v1/executions`、`GET /api/v1/executions/:id`、
+  `POST /api/v1/executions/:id/cancel`，以及面向 OAuth 研发用户的
+  `GET/PATCH /api/v1/playbooks/:code/draft`、`POST /api/v1/playbooks/:code/verify`
+  与 `POST /api/v1/playbooks/:code/publish`），
+  由统一外部鉴权网关（`ExternalAuthGateway`）同时受理机器应用凭证（`pc_sk_*`）与
+  OAuth 2.0 PKCE 用户令牌（`pc_oat_*`，实时 RBAC 与令牌权限取交集）。外部业务系统
+  与 AI Agent 可通过 HTTP、`@pc/sdk` 或支持浏览器回环授权（`/oauth/authorize`）与
+  `PLAYCRAFT_API_KEY` 的 `playcraft` CLI（`@pc/cli`）接入。控制面同时自托管分发
+  单文件 CLI 与 Agent Skill（`/api/cli/install.sh`、`/api/cli/playcraft.mjs` 与
+  `/api/cli/SKILL.md`），任意私有化或内网部署实例均支持一行命令完成客户端安装、
+  默认地址写入与 Skill 安装，无需依赖外部包仓库。
 - **隔离与执行**：控制面不再直接向 `apps/runtime` 推送 HTTP 请求，而是由
   `apps/runtime` 在自身容量上限内主动从 Redis/BullMQ 拉取任务，在禁用全局网络
   API 的隔离子进程（`env: {}`）中执行，仅放行已绑定的

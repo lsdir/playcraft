@@ -50,6 +50,7 @@ export interface CreatePlaybookExecutionInput {
     "created" | "pending" | "running"
   >;
   readonly input: Record<string, unknown> | null;
+  readonly credentialId?: string | null;
   readonly createdBy: string;
 }
 
@@ -83,6 +84,8 @@ export interface PlaybookExecutionListFilter {
   readonly traceId?: string;
   readonly status?: PlaybookExecutionStatus;
   readonly source?: PlaybookExecutionSource;
+  readonly createdBy?: string;
+  readonly credentialId?: string;
   readonly keyword?: string;
   readonly from?: Date;
   readonly to?: Date;
@@ -129,6 +132,7 @@ const ITEM_SELECT_COLUMNS = {
   errorMessage: playbookInvocations.errorMessage,
   executor: playbookInvocations.executor,
   durationMs: playbookInvocations.durationMs,
+  credentialId: playbookInvocations.credentialId,
   createdBy: playbookInvocations.createdBy,
   createdAt: playbookInvocations.createdAt,
   startedAt: playbookInvocations.startedAt,
@@ -150,6 +154,7 @@ function toItem(row: {
   errorMessage: string;
   executor: PlaybookExecutorInfo | null;
   durationMs: number | null;
+  credentialId: string | null;
   createdBy: string;
   createdAt: Date;
   startedAt: Date | null;
@@ -170,6 +175,7 @@ function toItem(row: {
     errorMessage: row.errorMessage,
     executor: row.executor,
     durationMs: row.durationMs,
+    credentialId: row.credentialId,
     createdBy: row.createdBy,
     createdAt: row.createdAt.toISOString(),
     startedAt: row.startedAt ? row.startedAt.toISOString() : null,
@@ -198,6 +204,7 @@ export class DrizzlePlaybookExecutionRepository
       source: input.source,
       status: initialStatus,
       input: input.input,
+      credentialId: input.credentialId ?? null,
       createdBy: input.createdBy,
       ...(initialStatus === "running" ? { startedAt: new Date() } : {}),
     });
@@ -367,6 +374,14 @@ export class DrizzlePlaybookExecutionRepository
     if (filter.source) {
       conditions.push(eq(playbookInvocations.source, filter.source));
     }
+    if (filter.createdBy !== undefined) {
+      conditions.push(eq(playbookInvocations.createdBy, filter.createdBy));
+    }
+    if (filter.credentialId !== undefined) {
+      conditions.push(
+        eq(playbookInvocations.credentialId, filter.credentialId),
+      );
+    }
     if (filter.from) {
       conditions.push(gte(playbookInvocations.createdAt, filter.from));
     }
@@ -438,6 +453,7 @@ interface StoredInMemoryExecution {
   logs: PlaybookExecutionLog[];
   executor: PlaybookExecutorInfo | null;
   durationMs: number | null;
+  credentialId: string | null;
   createdBy: string;
   createdAt: Date;
   startedAt: Date | null;
@@ -483,6 +499,7 @@ export class InMemoryPlaybookExecutionRepository
       logs: [],
       executor: null,
       durationMs: null,
+      credentialId: input.credentialId ?? null,
       createdBy: input.createdBy,
       createdAt: now,
       startedAt: initialStatus === "running" ? now : null,
@@ -620,6 +637,18 @@ export class InMemoryPlaybookExecutionRepository
         }
         if (filter.status && row.status !== filter.status) return false;
         if (filter.source && row.source !== filter.source) return false;
+        if (
+          filter.createdBy !== undefined &&
+          row.createdBy !== filter.createdBy
+        ) {
+          return false;
+        }
+        if (
+          filter.credentialId !== undefined &&
+          row.credentialId !== filter.credentialId
+        ) {
+          return false;
+        }
         if (filter.from && row.createdAt.getTime() < filter.from.getTime()) {
           return false;
         }

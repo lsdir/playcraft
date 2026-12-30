@@ -15,6 +15,9 @@ import { ConnectorService } from "./connector/service.ts";
 import { createDatabase } from "./db/client.ts";
 import { PgModelProviderRepository } from "./model/repository.ts";
 import { ModelService } from "./model/service.ts";
+import { RedisOAuthCodeStore } from "./oauth/code-store.ts";
+import { DrizzleOAuthTokenRepository } from "./oauth/repository.ts";
+import { OAuthService } from "./oauth/service.ts";
 import { PgOperationLogRepository } from "./operation-log/repository.ts";
 import { PlaybookAiAssistant } from "./playbook/ai-assistant.ts";
 import { DrizzlePlaybookExecutionRepository } from "./playbook/execution-repository.ts";
@@ -88,6 +91,16 @@ const authService = new AuthService(
   config.sessionTtlDays,
   objectStorage,
 );
+const oauthTokenRepository = new DrizzleOAuthTokenRepository(db);
+const oauthCodeStore = new RedisOAuthCodeStore(redis);
+const oauthService = new OAuthService(
+  oauthTokenRepository,
+  oauthCodeStore,
+  authService,
+);
+authService.setOnRevokeUserSessions(async (userId) => {
+  await oauthService.revokeAllForUser(userId);
+});
 
 const jobScheduler = new BullMqJobScheduler({
   redisUrl: config.redisUrl,
@@ -104,6 +117,7 @@ registerBuiltinJobs(
   authService,
   playbookExecutionRepository,
   appCredentialService,
+  oauthService,
 );
 
 const modelService = new ModelService(
@@ -162,10 +176,11 @@ const app = buildApp({
   playbookService,
   playbookExecutionRepository,
   playbookCallbackSecret: config.playbook.callbackSecret,
-  externalMaxTimeoutMs: Math.min(120_000, config.playbook.maxTimeoutMs),
+  externalMaxTimeoutMs: config.playbook.maxTimeoutMs,
   connectorService,
   agentBuildService,
   appCredentialService,
+  oauthService,
   isProduction: config.isProduction,
   trustProxy: config.trustProxy,
   checkReady: async () => {

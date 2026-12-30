@@ -1,24 +1,44 @@
 import { randomUUID } from "node:crypto";
-import type {
-  AppCredentialLogOutcome,
-  ExternalInvokePlaybookRequest,
-  ExternalInvokePlaybookResponse,
+import {
+  type AppCredentialLogOutcome,
+  DEFAULT_RUNTIME_MAX_TIMEOUT_MS,
+  type ExternalExecutionDetail,
+  type ExternalExecutionItem,
+  type ExternalPlaybookDetail,
+  type ExternalPlaybookDraft,
+  type ExternalPlaybookSummary,
+  type ExternalPublishPlaybookRequest,
+  type ExternalSubmitExecutionRequest,
+  type ExternalSubmitExecutionResponse,
+  type ExternalUpdatePlaybookDraftRequest,
+  type ExternalVerifyPlaybookRequest,
+  type ExternalVerifyPlaybookResponse,
+  type ExternalWhoamiResponse,
+  PLAYBOOK_EXECUTION_SOURCES,
+  PLAYBOOK_EXECUTION_STATUSES,
+  type PaginatedResult,
+  type PlaybookExecutionSource,
+  type PlaybookExecutionStatus,
 } from "@pc/shared";
-import type { FastifyInstance } from "fastify";
-import { formatAppCredentialActor } from "../app-credential/key.ts";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { AppCredentialService } from "../app-credential/service.ts";
 import { AppError } from "../errors.ts";
+import {
+  ExternalAuthGateway,
+  type ExternalPrincipal,
+} from "../external/auth.ts";
+import type { OAuthService } from "../oauth/service.ts";
 import type { PlaybookService } from "../playbook/service.ts";
 
 export interface ExternalPlaybookRoutesOptions {
-  readonly appCredentialService: AppCredentialService;
+  readonly appCredentialService?: AppCredentialService;
+  readonly oauthService?: OAuthService;
   readonly playbookService: PlaybookService;
   readonly maxTimeoutMs?: number;
 }
 
 const TRACE_ID_RE = /^[A-Za-z0-9._-]{1,64}$/;
 const MIN_TIMEOUT_MS = 100;
-const DEFAULT_EXTERNAL_MAX_TIMEOUT_MS = 120_000;
 
 function resolveIncomingTraceId(raw: unknown): string {
   if (typeof raw === "string") {
@@ -28,41 +48,81 @@ function resolveIncomingTraceId(raw: unknown): string {
   return randomUUID();
 }
 
+function parsePlaybookCode(raw: string): string {
+  return raw.trim().slice(0, 64);
+}
+
+function allowedPlaybookIdsFor(
+  principal: ExternalPrincipal,
+): ReadonlySet<string> | undefined {
+  return principal.kind === "app_credential"
+    ? principal.allowedPlaybookIds
+    : undefined;
+}
+
+function connectorAccessFilterFor(
+  user: Extract<ExternalPrincipal, { kind: "oauth_user" }>,
+):
+  | { readonly userId: string; readonly roleIds: readonly string[] }
+  | undefined {
+  return user.isAdmin
+    ? undefined
+    : { userId: user.userId, roleIds: user.roleIds };
+}
+
+function executionReadAccessFor(principal: ExternalPrincipal) {
+  return principal.kind === "app_credential"
+    ? ({
+        kind: "app_credential",
+        credentialId: principal.credentialId,
+      } as const)
+    : ({
+        kind: "oauth_user",
+        actorUsername: principal.username,
+        canReadAll: principal.permissions.includes("playbook_execution:read"),
+      } as const);
+}
+
 export function registerExternalPlaybookRoutes(
   app: FastifyInstance,
   options: ExternalPlaybookRoutesOptions,
 ): void {
-  const { appCredentialService, playbookService } = options;
-  const maxTimeoutMs = options.maxTimeoutMs ?? DEFAULT_EXTERNAL_MAX_TIMEOUT_MS;
+  const { playbookService } = options;
+  const maxTimeoutMs = options.maxTimeoutMs ?? DEFAULT_RUNTIME_MAX_TIMEOUT_MS;
+  const gateway = new ExternalAuthGateway({
+    appCredentialService: options.appCredentialService,
+    oauthService: options.oauthService,
+  });
 
-  app.post<{
-    Params: { code: string };
-    Body: ExternalInvokePlaybookRequest;
-  }>("/api/v1/playbooks/:code/invoke", async (request, reply) => {
+  async function withExternalContext<T>(
+    request: FastifyRequest,
+    reply: FastifyReply,
+    playbookCode: string,
+    handler: (ctx: {
+      principal: ExternalPrincipal;
+      traceId: string;
+    }) => Promise<{ statusCode?: number; body: T; traceId?: string }>,
+  ): Promise<T> {
     const startedAt = Date.now();
     const traceId = resolveIncomingTraceId(request.headers["x-trace-id"]);
     reply.header("x-trace-id", traceId);
 
-    const auth = await appCredentialService.authenticateBearerHeader(
+    const principal = await gateway.authenticateBearer(
       request.headers.authorization,
     );
-    const playbookCode = request.params.code.trim().slice(0, 64);
     const clientIp = (request.ip || "").slice(0, 64);
     const requestPath = (request.url.split("?")[0] ?? request.url).slice(
       0,
       512,
     );
 
-    const logOutcome = async (
+    const logAudit = async (
       statusCode: number,
       outcome: AppCredentialLogOutcome,
       errorCode: string,
       resolvedTraceId = traceId,
     ) => {
-      await appCredentialService.recordCallLog({
-        tenantId: auth.tenantId,
-        credentialId: auth.id,
-        credentialName: auth.name,
+      await gateway.recordAuditLog(principal, {
         method: request.method,
         path: requestPath,
         playbookCode,
@@ -75,91 +135,377 @@ export function registerExternalPlaybookRoutes(
       });
     };
 
-    const rateDecision = await appCredentialService.consumeRateLimit(auth);
+    const rateDecision = await gateway.consumeRateLimit(principal);
     if (rateDecision) {
       reply.header("X-RateLimit-Limit", String(rateDecision.limit));
       reply.header("X-RateLimit-Remaining", String(rateDecision.remaining));
       if (!rateDecision.allowed) {
         reply.header("Retry-After", String(rateDecision.retryAfterSeconds));
-        await logOutcome(429, "rate_limited", "RATE_LIMITED");
+        await logAudit(429, "rate_limited", "RATE_LIMITED");
         throw new AppError(429, "RATE_LIMITED", "请求过于频繁，请稍后再试");
       }
     }
 
-    const body = request.body ?? {};
-    if (body.version !== undefined) {
-      if (
-        typeof body.version !== "number" ||
-        !Number.isInteger(body.version) ||
-        body.version < 1
-      ) {
-        await logOutcome(400, "failed", "INVALID_VERSION");
-        throw new AppError(400, "INVALID_VERSION", "version 必须为正整数");
-      }
-    }
-
-    if (body.timeoutMs !== undefined) {
-      if (
-        typeof body.timeoutMs !== "number" ||
-        !Number.isInteger(body.timeoutMs) ||
-        body.timeoutMs < MIN_TIMEOUT_MS ||
-        body.timeoutMs > maxTimeoutMs
-      ) {
-        await logOutcome(400, "failed", "INVALID_TIMEOUT_MS");
-        throw new AppError(
-          400,
-          "INVALID_TIMEOUT_MS",
-          `timeoutMs 必须为 ${MIN_TIMEOUT_MS} 至 ${maxTimeoutMs} 的整数`,
-        );
-      }
-    }
-
     try {
-      const result = await playbookService.invokePublishedPlaybookByCode(
-        auth.tenantId,
-        playbookCode,
-        {
-          input: body.input,
-          version: body.version,
-          timeoutMs: body.timeoutMs,
-          traceId,
-          actorUsername: formatAppCredentialActor(auth.name),
-          allowedPlaybookIds: auth.playbookIds,
-        },
-      );
-      const resolvedTraceId = result.traceId || traceId;
-      reply.header("x-trace-id", resolvedTraceId);
-      await logOutcome(
-        200,
-        result.ok ? "succeeded" : "failed",
-        result.error?.code ?? "",
-        resolvedTraceId,
-      );
-      const response: ExternalInvokePlaybookResponse = {
-        invocationId: result.invocationId,
-        traceId: resolvedTraceId,
-        ok: result.ok,
-        output: result.output,
-        durationMs: result.durationMs,
-        ...(result.error
-          ? {
-              error: {
-                code: result.error.code,
-                message: result.error.message,
-              },
-            }
-          : {}),
-      };
-      return response;
+      const result = await handler({ principal, traceId });
+      const finalTraceId = result.traceId ?? traceId;
+      const statusCode = result.statusCode ?? 200;
+      reply.header("x-trace-id", finalTraceId);
+      await logAudit(statusCode, "succeeded", "", finalTraceId);
+      if (statusCode !== 200) {
+        reply.status(statusCode);
+      }
+      return result.body;
     } catch (error) {
       if (error instanceof AppError) {
         const outcome: AppCredentialLogOutcome =
           error.statusCode === 403 ? "forbidden" : "failed";
-        await logOutcome(error.statusCode, outcome, error.code);
+        await logAudit(error.statusCode, outcome, error.code);
       } else {
-        await logOutcome(500, "failed", "INTERNAL_ERROR");
+        await logAudit(500, "failed", "INTERNAL_ERROR");
       }
       throw error;
     }
-  });
+  }
+
+  app.get(
+    "/api/v1/whoami",
+    async (request, reply): Promise<ExternalWhoamiResponse> => {
+      return withExternalContext(request, reply, "", async ({ principal }) => ({
+        body: gateway.toWhoamiResponse(principal),
+      }));
+    },
+  );
+
+  app.get<{
+    Querystring: { keyword?: string; page?: string; pageSize?: string };
+  }>(
+    "/api/v1/playbooks",
+    async (
+      request,
+      reply,
+    ): Promise<PaginatedResult<ExternalPlaybookSummary>> => {
+      return withExternalContext(request, reply, "", async ({ principal }) => {
+        gateway.requirePermission(principal, "playbook:read");
+        const page = request.query.page
+          ? Number(request.query.page)
+          : undefined;
+        const pageSize = request.query.pageSize
+          ? Number(request.query.pageSize)
+          : undefined;
+        const result = await playbookService.listExternalPublishedPlaybooks(
+          principal.tenantId,
+          {
+            keyword: request.query.keyword,
+            page,
+            pageSize,
+            allowedPlaybookIds: allowedPlaybookIdsFor(principal),
+          },
+        );
+        return { body: result };
+      });
+    },
+  );
+
+  app.get<{ Params: { code: string } }>(
+    "/api/v1/playbooks/:code",
+    async (request, reply): Promise<ExternalPlaybookDetail> => {
+      const playbookCode = parsePlaybookCode(request.params.code);
+      return withExternalContext(
+        request,
+        reply,
+        playbookCode,
+        async ({ principal }) => {
+          gateway.requirePermission(principal, "playbook:read");
+          const detail =
+            await playbookService.getExternalPublishedPlaybookByCode(
+              principal.tenantId,
+              playbookCode,
+              { allowedPlaybookIds: allowedPlaybookIdsFor(principal) },
+            );
+          return { body: detail };
+        },
+      );
+    },
+  );
+
+  app.post<{
+    Params: { code: string };
+    Body: ExternalSubmitExecutionRequest;
+  }>(
+    "/api/v1/playbooks/:code/executions",
+    async (request, reply): Promise<ExternalSubmitExecutionResponse> => {
+      const playbookCode = parsePlaybookCode(request.params.code);
+      return withExternalContext(
+        request,
+        reply,
+        playbookCode,
+        async ({ principal, traceId }) => {
+          gateway.requirePermission(principal, "playbook:read");
+
+          const body = request.body ?? {};
+          if (body.version !== undefined) {
+            if (
+              typeof body.version !== "number" ||
+              !Number.isInteger(body.version) ||
+              body.version < 1
+            ) {
+              throw new AppError(
+                400,
+                "INVALID_VERSION",
+                "version 必须为正整数",
+              );
+            }
+          }
+
+          if (body.timeoutMs !== undefined) {
+            if (
+              typeof body.timeoutMs !== "number" ||
+              !Number.isInteger(body.timeoutMs) ||
+              body.timeoutMs < MIN_TIMEOUT_MS ||
+              body.timeoutMs > maxTimeoutMs
+            ) {
+              throw new AppError(
+                400,
+                "INVALID_TIMEOUT_MS",
+                `timeoutMs 必须为 ${MIN_TIMEOUT_MS} 至 ${maxTimeoutMs} 的整数`,
+              );
+            }
+          }
+
+          const accepted = await playbookService.submitPublishedPlaybookByCode(
+            principal.tenantId,
+            playbookCode,
+            {
+              input: body.input,
+              version: body.version,
+              timeoutMs: body.timeoutMs,
+              traceId,
+              actorUsername: principal.actor,
+              credentialId:
+                principal.kind === "app_credential"
+                  ? principal.credentialId
+                  : null,
+              allowedPlaybookIds: allowedPlaybookIdsFor(principal),
+            },
+          );
+          return {
+            statusCode: 202,
+            body: accepted,
+            traceId: accepted.traceId,
+          };
+        },
+      );
+    },
+  );
+
+  app.get<{
+    Querystring: {
+      playbookCode?: string;
+      traceId?: string;
+      status?: string;
+      source?: string;
+      keyword?: string;
+      from?: string;
+      to?: string;
+      page?: string;
+      pageSize?: string;
+    };
+  }>(
+    "/api/v1/executions",
+    async (request, reply): Promise<PaginatedResult<ExternalExecutionItem>> => {
+      return withExternalContext(request, reply, "", async ({ principal }) => {
+        gateway.requireAnyPermission(principal, [
+          "playbook:read",
+          "playbook_execution:read",
+        ]);
+        const status =
+          request.query.status &&
+          PLAYBOOK_EXECUTION_STATUSES.includes(
+            request.query.status as PlaybookExecutionStatus,
+          )
+            ? (request.query.status as PlaybookExecutionStatus)
+            : undefined;
+        const source =
+          request.query.source &&
+          PLAYBOOK_EXECUTION_SOURCES.includes(
+            request.query.source as PlaybookExecutionSource,
+          )
+            ? (request.query.source as PlaybookExecutionSource)
+            : undefined;
+        const page = request.query.page
+          ? Number(request.query.page)
+          : undefined;
+        const pageSize = request.query.pageSize
+          ? Number(request.query.pageSize)
+          : undefined;
+
+        const result = await playbookService.listExternalExecutions(
+          principal.tenantId,
+          {
+            playbookCode: request.query.playbookCode,
+            traceId: request.query.traceId,
+            status,
+            source,
+            keyword: request.query.keyword,
+            from: request.query.from,
+            to: request.query.to,
+            page,
+            pageSize,
+          },
+          executionReadAccessFor(principal),
+        );
+        return { body: result };
+      });
+    },
+  );
+
+  app.get<{ Params: { code: string } }>(
+    "/api/v1/playbooks/:code/draft",
+    async (request, reply): Promise<ExternalPlaybookDraft> => {
+      const playbookCode = parsePlaybookCode(request.params.code);
+      return withExternalContext(
+        request,
+        reply,
+        playbookCode,
+        async ({ principal }) => {
+          gateway.requireOAuthUser(principal);
+          gateway.requirePermission(principal, "playbook:write");
+          const draft = await playbookService.getExternalPlaybookDraftByCode(
+            principal.tenantId,
+            playbookCode,
+          );
+          return { body: draft };
+        },
+      );
+    },
+  );
+
+  app.patch<{
+    Params: { code: string };
+    Body: ExternalUpdatePlaybookDraftRequest;
+  }>(
+    "/api/v1/playbooks/:code/draft",
+    async (request, reply): Promise<ExternalPlaybookDraft> => {
+      const playbookCode = parsePlaybookCode(request.params.code);
+      return withExternalContext(
+        request,
+        reply,
+        playbookCode,
+        async ({ principal }) => {
+          const user = gateway.requireOAuthUser(principal);
+          gateway.requirePermission(user, "playbook:write");
+          const draft = await playbookService.updateExternalPlaybookDraftByCode(
+            user.tenantId,
+            playbookCode,
+            user.username,
+            request.body ?? {},
+            connectorAccessFilterFor(user),
+          );
+          return { body: draft };
+        },
+      );
+    },
+  );
+
+  app.post<{
+    Params: { code: string };
+    Body: ExternalVerifyPlaybookRequest;
+  }>(
+    "/api/v1/playbooks/:code/verify",
+    async (request, reply): Promise<ExternalVerifyPlaybookResponse> => {
+      const playbookCode = parsePlaybookCode(request.params.code);
+      return withExternalContext(
+        request,
+        reply,
+        playbookCode,
+        async ({ principal }) => {
+          const user = gateway.requireOAuthUser(principal);
+          gateway.requirePermission(user, "playbook:write");
+          const body = request.body;
+          const hasOverride =
+            body &&
+            (body.sourceCode !== undefined ||
+              body.inputSchema !== undefined ||
+              body.outputSchema !== undefined ||
+              body.testCases !== undefined);
+          const result = await playbookService.verifyExternalPlaybookByCode(
+            user.tenantId,
+            playbookCode,
+            hasOverride ? body : undefined,
+          );
+          return { body: result };
+        },
+      );
+    },
+  );
+
+  app.post<{
+    Params: { code: string };
+    Body: ExternalPublishPlaybookRequest;
+  }>(
+    "/api/v1/playbooks/:code/publish",
+    async (request, reply): Promise<ExternalPlaybookDetail> => {
+      const playbookCode = parsePlaybookCode(request.params.code);
+      return withExternalContext(
+        request,
+        reply,
+        playbookCode,
+        async ({ principal }) => {
+          const user = gateway.requireOAuthUser(principal);
+          gateway.requirePermission(user, "playbook:write");
+          const published = await playbookService.publishExternalPlaybookByCode(
+            user.tenantId,
+            playbookCode,
+            user.username,
+            request.body ?? {},
+            connectorAccessFilterFor(user),
+          );
+          return { body: published };
+        },
+      );
+    },
+  );
+
+  app.get<{ Params: { id: string } }>(
+    "/api/v1/executions/:id",
+    async (request, reply): Promise<ExternalExecutionDetail> => {
+      return withExternalContext(request, reply, "", async ({ principal }) => {
+        gateway.requireAnyPermission(principal, [
+          "playbook:read",
+          "playbook_execution:read",
+        ]);
+        const detail = await playbookService.getExternalExecution(
+          principal.tenantId,
+          request.params.id,
+          executionReadAccessFor(principal),
+        );
+        return { body: detail };
+      });
+    },
+  );
+
+  app.post<{ Params: { id: string } }>(
+    "/api/v1/executions/:id/cancel",
+    async (request, reply): Promise<ExternalExecutionDetail> => {
+      return withExternalContext(request, reply, "", async ({ principal }) => {
+        gateway.requirePermission(principal, "playbook:read");
+        const detail = await playbookService.cancelExternalExecution(
+          principal.tenantId,
+          request.params.id,
+          principal.kind === "app_credential"
+            ? {
+                kind: "app_credential",
+                credentialId: principal.credentialId,
+              }
+            : {
+                kind: "oauth_user",
+                actorUsername: principal.username,
+                canCancelAll: principal.permissions.includes("playbook:write"),
+              },
+        );
+        return { body: detail };
+      });
+    },
+  );
 }

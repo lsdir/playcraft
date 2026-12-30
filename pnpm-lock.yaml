@@ -146,6 +146,21 @@ importers:
         specifier: ^6.2.0
         version: 6.4.6(@types/node@24.19.4)
 
+  packages/cli:
+    dependencies:
+      '@pc/sdk':
+        specifier: workspace:*
+        version: link:../sdk
+      '@pc/shared':
+        specifier: workspace:*
+        version: link:../shared
+
+  packages/sdk:
+    dependencies:
+      '@pc/shared':
+        specifier: workspace:*
+        version: link:../shared
+
   packages/shared: {}
 
 packages:

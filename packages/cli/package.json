@@ -1,0 +1,22 @@
+{
+  "name": "@pc/cli",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "playcraft": "./dist/bin.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "dependencies": {
+    "@pc/sdk": "workspace:*",
+    "@pc/shared": "workspace:*"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json && node scripts/bundle.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  }
+}

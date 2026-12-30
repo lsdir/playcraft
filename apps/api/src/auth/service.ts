@@ -79,6 +79,7 @@ export class AuthService {
   readonly #repo: AuthRepository;
   readonly #sessionTtlDays: number;
   readonly #storage?: ObjectStorage;
+  #onRevokeUserSessions?: (userId: string) => Promise<void>;
 
   constructor(
     repo: AuthRepository,
@@ -88,6 +89,27 @@ export class AuthService {
     this.#repo = repo;
     this.#sessionTtlDays = sessionTtlDays;
     this.#storage = storage;
+  }
+
+  setOnRevokeUserSessions(hook: (userId: string) => Promise<void>): void {
+    this.#onRevokeUserSessions = hook;
+  }
+
+  async resolveUserForTenant(
+    userId: string,
+    tenantId: string,
+  ): Promise<{ user: AuthUser; tenant: TenantRef } | null> {
+    const user = await this.#repo.findUserById(userId);
+    if (!user || user.status !== "active") return null;
+
+    const accessibleTenants = await this.#listAccessibleTenants(user);
+    const target = accessibleTenants.find((t) => t.id === tenantId);
+    if (!target) return null;
+
+    return {
+      user: await this.#toAuthUser(user, target, accessibleTenants),
+      tenant: target,
+    };
   }
 
   async login(input: LoginRequest): Promise<LoginResult> {
@@ -309,6 +331,7 @@ export class AuthService {
     const nextHash = await hashPassword(input.newPassword);
     await this.#repo.updateUserPassword(userId, nextHash, false);
     await this.#repo.deleteUserSessionsExcept(userId, currentSessionId);
+    await this.#onRevokeUserSessions?.(userId);
 
     const updated = await this.#repo.findUserById(userId);
     if (!updated) {
@@ -416,6 +439,7 @@ export class AuthService {
 
     if (patch.status === "disabled") {
       await this.#repo.deleteUserSessions(targetUserId);
+      await this.#onRevokeUserSessions?.(targetUserId);
     }
 
     const updated = await this.#repo.findAdminUserById(targetUserId);
@@ -444,6 +468,7 @@ export class AuthService {
     const passwordHash = await hashPassword(temporaryPassword);
     await this.#repo.updateUserPassword(targetUserId, passwordHash, true);
     await this.#repo.deleteUserSessions(targetUserId);
+    await this.#onRevokeUserSessions?.(targetUserId);
     return { temporaryPassword };
   }
 

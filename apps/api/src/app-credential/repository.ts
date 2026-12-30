@@ -37,6 +37,8 @@ import {
 export interface AppCredentialAuthRecord {
   readonly id: string;
   readonly tenantId: string;
+  readonly tenantCode: string;
+  readonly tenantName: string;
   readonly tenantStatus: TenantStatus;
   readonly name: string;
   readonly rpsLimit: number | null;
@@ -300,6 +302,8 @@ export class DrizzleAppCredentialRepository implements AppCredentialRepository {
       .select({
         id: appCredentials.id,
         tenantId: appCredentials.tenantId,
+        tenantCode: tenants.code,
+        tenantName: tenants.name,
         tenantStatus: tenants.status,
         name: appCredentials.name,
         rpsLimit: appCredentials.rpsLimit,
@@ -321,6 +325,8 @@ export class DrizzleAppCredentialRepository implements AppCredentialRepository {
     return {
       id: row.id,
       tenantId: row.tenantId,
+      tenantCode: row.tenantCode,
+      tenantName: row.tenantName,
       tenantStatus: row.tenantStatus,
       name: row.name,
       rpsLimit: row.rpsLimit ?? null,

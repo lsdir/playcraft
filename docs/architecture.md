@@ -19,6 +19,8 @@ apps/
   docs/         VitePress product & user documentation site
 packages/
   shared/       Shared TypeScript types, SSRF/sandbox constants, and contracts
+  sdk/          TypeScript HTTP client (@pc/sdk) for the /api/v1/* Open API
+  cli/          Interactive & agent CLI (@pc/cli, playcraft binary) with OAuth 2.0 PKCE
 e2e/            Playwright end-to-end tests, mock upstreams, and E2E helpers
 ```
 
@@ -128,22 +130,41 @@ Development and verification tooling:
 ```
 
 - **Storage**: PostgreSQL is the single source of truth for tenants, users,
-  models, scheduled jobs, playbooks, connectors, `app_credentials` (with
-  explicit `app_credential_playbooks` grants and `app_credential_logs` call
-  audit), `agent_build_jobs`, versions, grants, and execution records. Both
-  `playbooks` and `connectors` point to their live version via
+  `oauth_tokens` (interactive CLI/SDK user sessions linked to `users` and
+  `tenants` with rotating refresh tokens), models, scheduled jobs, playbooks,
+  connectors, `app_credentials` (with explicit `app_credential_playbooks` grants
+  and `app_credential_logs` call audit), `agent_build_jobs`, versions, grants,
+  and execution records (including `credential_id` for external API-key
+  isolation). Both `playbooks` and `connectors` point to their live version via
   `active_version_id` on the parent table (immutable version rows carry no
   `is_active` flag). Redis backs distributed rate limiting (login and
-  per-credential RPS), BullMQ job scheduling, decoupled API-Runtime task/event
-  queues, cancellation pub/sub, and runtime node heartbeats.
+  per-credential RPS), single-use OAuth 2.0 PKCE authorization codes
+  (`pc:oauth:code:*`, 5-minute TTL, atomic `GETDEL`), BullMQ job scheduling,
+  decoupled API-Runtime task/event queues, cancellation pub/sub, and runtime
+  node heartbeats.
 - **Control plane domains**: `apps/api/src/` is organized by domain:
-  `auth`, `app-credential`, `operation-log`, `model`, `scheduler`, `playbook`,
-  `connector`, `agent-build`, `storage`, and `db`, with thin Fastify route
-  handlers in `src/routes/`.
+  `auth`, `oauth`, `app-credential`, `external`, `operation-log`, `model`,
+  `scheduler`, `playbook`, `connector`, `agent-build`, `storage`, and `db`, with
+  thin Fastify route handlers in `src/routes/`.
 - **Exposure**: The control plane exposes REST/HTTP APIs (and SSE streams for
-  AI-assisted playbook authoring) to the web console, plus Bearer API Key
-  authenticated external invocation (`POST /api/v1/playbooks/:code/invoke`)
-  for agents and integrations.
+  AI-assisted playbook authoring) to the web console, plus an async-first Open
+  API (`/api/v1/whoami`, `/api/v1/playbooks`, `/api/v1/playbooks/:code`,
+  `POST /api/v1/playbooks/:code/executions` returning `202 Accepted`,
+  `GET /api/v1/executions`, `GET /api/v1/executions/:id`,
+  `POST /api/v1/executions/:id/cancel`, plus OAuth-user-only local authoring
+  endpoints `GET/PATCH /api/v1/playbooks/:code/draft`,
+  `POST /api/v1/playbooks/:code/verify`, and
+  `POST /api/v1/playbooks/:code/publish`) fronted by
+  a unified `ExternalAuthGateway` accepting both machine API Keys (`pc_sk_*`)
+  and OAuth 2.0 PKCE user tokens (`pc_oat_*`, intersecting token permissions
+  with real-time RBAC). External applications and AI agents consume this
+  surface directly over HTTP, via `@pc/sdk`, or via the `playcraft` CLI
+  (`@pc/cli`) authenticated through browser loopback OAuth 2.0 PKCE
+  (`/oauth/authorize`) or `PLAYCRAFT_API_KEY`. The control plane also
+  self-hosts CLI and Agent Skill distribution (`/api/cli/install.sh`,
+  standalone `/api/cli/playcraft.mjs`, and `/api/cli/SKILL.md`) so any deployed
+  instance can onboard developers and AI agents with a single shell command
+  without requiring an external package registry.
 - **Isolation & execution**: The control plane never pushes HTTP requests to
   `apps/runtime`. Instead, `apps/runtime` pulls tasks from Redis/BullMQ up to
   its configured capacity ceiling and runs untrusted code in an isolated child
