@@ -49,6 +49,9 @@ export function HomePage({ scope = "all" }: HomePageProps) {
     if (hasPermission("tenant:read")) {
       return <Navigate to={`/access/tenants${suffix}`} replace />;
     }
+    if (hasPermission("app_credential:read")) {
+      return <Navigate to={`/access/app-credentials${suffix}`} replace />;
+    }
   }
 
   if (allow("system")) {

@@ -8,6 +8,7 @@ import {
   FileSearchOutlined,
   FunctionOutlined,
   HistoryOutlined,
+  KeyOutlined,
   LogoutOutlined,
   SafetyCertificateOutlined,
   ScheduleOutlined,
@@ -189,6 +190,13 @@ export function AdminLayout() {
       path: "/access/tenants",
       name: t("menu.tenants"),
       icon: <ApartmentOutlined />,
+    });
+  }
+  if (hasPermission("app_credential:read")) {
+    accessChildren.push({
+      path: "/access/app-credentials",
+      name: t("menu.appCredentials"),
+      icon: <KeyOutlined />,
     });
   }
 

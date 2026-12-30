@@ -124,7 +124,7 @@ export function registerInternalPlaybookRoutes(
       alias?: string;
       input?: Record<string, unknown>;
     };
-  }>("/api/internal/playbooks/invoke", async (request) => {
+  }>("/api/internal/playbooks/invoke", async (request, reply) => {
     const claims = requireCallbackClaims(
       request.headers.authorization,
       callbackSecret,
@@ -166,15 +166,31 @@ export function registerInternalPlaybookRoutes(
       };
     }
 
-    return playbookService.invokePlaybook(claims.tenantId, target.playbookId, {
-      versionId: target.playbookVersionId,
-      input: isPlainObject(request.body?.input) ? request.body.input : {},
-      traceId: claims.traceId,
-      parentExecutionId: claims.parentExecutionId,
-      callDepth: nextDepth,
-      actorUsername: claims.actorUsername ?? "",
-      source: "api",
-    });
+    const abortController = new AbortController();
+    const onClose = () => {
+      if (!reply.raw.writableEnded) {
+        abortController.abort();
+      }
+    };
+    reply.raw.on("close", onClose);
+    try {
+      return await playbookService.invokePlaybook(
+        claims.tenantId,
+        target.playbookId,
+        {
+          versionId: target.playbookVersionId,
+          input: isPlainObject(request.body?.input) ? request.body.input : {},
+          traceId: claims.traceId,
+          parentExecutionId: claims.parentExecutionId,
+          callDepth: nextDepth,
+          actorUsername: claims.actorUsername ?? "",
+          source: "api",
+          signal: abortController.signal,
+        },
+      );
+    } finally {
+      reply.raw.off("close", onClose);
+    }
   });
 
   app.post<{

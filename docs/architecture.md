@@ -13,9 +13,9 @@ The project uses **TypeScript** throughout on **Node.js 24 LTS**, organized as a
 
 ```text
 apps/
-  api/          Control plane (REST/HTTP API, internal callback, container orchestration)
+  api/          Control plane (REST/HTTP API, internal callback, async queue dispatch)
   web/          Web console (static SPA)
-  runtime/      Isolated playbook/function execution service (Node.js HTTP server + worker)
+  runtime/      Isolated playbook/function execution worker (BullMQ pull worker + health probe)
 packages/
   shared/       Shared TypeScript types and contracts
 e2e/            Playwright end-to-end tests, mock upstreams, and E2E helpers
@@ -58,18 +58,28 @@ Development and verification tooling:
 - **Static check**: **TypeScript Compiler API** (pre-publish syntax, import,
   and `no-direct-network` checks blocking direct `fetch` / `WebSocket` /
   `XMLHttpRequest` / `EventSource` / `process.getBuiltinModule` calls)
-- **Execution runtime (`apps/api` → `apps/runtime`)**: `apps/runtime` exposes an
-  HTTP execution server (`GET /health`, `POST /invoke`, `POST /connector-test`,
-  protected by optional `x-runtime-token`) that runs each invocation through
-  `executor.ts` / `worker.ts` inside Node.js 24 LTS. Playbook workers access
-  external HTTP resources exclusively through `ctx.connector(alias).call(params)`
-  over stdio RPC routed to `connector-executor.ts` (Origin-locked,
-  `redirect: "manual"`, SSRF-guarded, context-aware placeholder escaping), and
-  invoke bound child playbooks (`ctx.playbook(alias).call(input)`) or tenant
-  chat models (`ctx.model("<modelId>@<providerCode>").chat(...)`) over the
-  same stdio RPC via stateless HMAC-authenticated control-plane callbacks
-  (`POST /api/internal/playbooks/invoke` and `POST /api/internal/playbooks/llm`)
-  so no API keys enter the worker sandbox. The control plane also retains the
+- **Execution runtime (`apps/api` ⇄ Redis/BullMQ ⇄ `apps/runtime`)**:
+  `apps/api` dispatches playbook executions asynchronously (`POST /api/playbooks/:id/invoke`
+  returns `202 Accepted` with `executionId`, tracking a 7-state lifecycle:
+  `created → pending → running → cancelling → succeeded | failed | cancelled`)
+  onto Redis/BullMQ queues (`pc-runtime-playbooks` for top-level runs and draft
+  verification; `pc-runtime-interactive` for nested child playbook calls and
+  connector tests to prevent parent-child capacity deadlocks). `apps/runtime`
+  actively pulls tasks with a configurable local concurrency cap (default `20`),
+  stops pulling when saturated so it never spawns unbounded child processes,
+  broadcasts cancellation over Redis Pub/Sub, publishes node capacity heartbeats
+  to Redis, and returns durable `started` / `finished` lifecycle events through
+  `pc-runtime-events` for `apps/api` to persist idempotently. Inside each
+  isolated Node.js 24 LTS worker (`executor.ts` / `worker.ts`), untrusted code
+  still has no access to Redis, PostgreSQL, or object storage: external HTTP
+  access goes exclusively through `ctx.connector(alias).call(params)` via stdio
+  RPC routed to `connector-executor.ts` (Origin-locked, `redirect: "manual"`,
+  SSRF-guarded, context-aware placeholder escaping), and bound child playbooks
+  (`ctx.playbook(alias).call(input)`) or tenant chat models
+  (`ctx.model("<modelId>@<providerCode>").chat(...)`) call back to the control
+  plane (`POST /api/internal/playbooks/invoke` and
+  `POST /api/internal/playbooks/llm`) with stateless HMAC tokens whose TTL
+  scales with the execution timeout. The control plane also retains the
   **`dockerode`** dependency for Docker Engine API container orchestration.
 
 ### Web console (`apps/web`)
@@ -85,10 +95,12 @@ Development and verification tooling:
 
 - Runs on **Node.js 24 LTS** using its natively supported erasable TypeScript
   subset, with no compile step per invocation.
-- Exposes an HTTP server (`src/server.ts`) with `GET /health`, `POST /invoke`,
-  and `POST /connector-test` endpoints, and executes untrusted code in
-  isolation via `src/executor.ts` and `src/worker.ts` with controlled outbound
-  HTTP handled by `src/connector-executor.ts`.
+- Pulls execution tasks from Redis/BullMQ via `src/queue-worker.ts` with local
+  concurrency capacity management (`src/capacity.ts`, pausing pulls when
+  saturated), executes untrusted code in isolated child processes via
+  `src/executor.ts` and `src/worker.ts` with controlled outbound HTTP handled by
+  `src/connector-executor.ts`, and exposes only a lightweight `GET /health`
+  probe in `src/server.ts`.
 - Third-party packages are not installed at runtime; packages approved by the
   platform are pre-baked into the runtime image.
 
@@ -96,37 +108,46 @@ Development and verification tooling:
 
 ```text
   caller / web console
-          │  REST/HTTP API
+          │  REST/HTTP API (202 async submit + poll/cancel)
           ▼
   ┌────────────────────────────┐       SQL + LISTEN/NOTIFY       ┌────────────┐
   │ Control Plane (Fastify)    │ ◀─────────────────────────────▶ │ PostgreSQL │
-  └───────┬───────────┬────────┘                                 └────────────┘
-          │           │  Redis / BullMQ                          ┌────────────┐
-          │           └────────────────────────────────────────▶ │   Redis    │
-          │ HTTP /invoke (x-runtime-token)                       └────────────┘
-          ▼
-  ┌────────────────────────────┐
-  │ Execution Runtime          │
-  │ (server.ts + worker.ts)    │
-  └────────────────────────────┘
+  └───────▲───────────┬────────┘                                 └────────────┘
+          │           │  Redis / BullMQ (queues, events, cancel, heartbeats)
+          │           ▼
+          │     ┌────────────┐
+          │     │   Redis    │
+          │     └─────▲──────┘
+          │           │  Active Pull (bounded by maxConcurrency)
+          │     ┌─────┴────────────────────────┐
+          │     │ Execution Runtime            │
+          └─────┤ (queue-worker + worker.ts)   │
+  HMAC callback └──────────────────────────────┘
+  (/api/internal/playbooks/invoke & /llm)
 ```
 
 - **Storage**: PostgreSQL is the single source of truth for tenants, users,
-  models, scheduled jobs, playbooks, connectors, `agent_build_jobs`, versions,
-  grants, and execution records, and coordinates notifications via
-  `LISTEN/NOTIFY`. Both `playbooks` and `connectors` point to their live version
-  via `active_version_id` on the parent table (immutable version rows carry no
-  `is_active` flag). Redis backs distributed rate limiting, BullMQ job
-  scheduling, and short-lived shared state.
+  models, scheduled jobs, playbooks, connectors, `app_credentials` (with
+  explicit `app_credential_playbooks` grants and `app_credential_logs` call
+  audit), `agent_build_jobs`, versions, grants, and execution records, and
+  coordinates notifications via `LISTEN/NOTIFY`. Both `playbooks` and
+  `connectors` point to their live version via `active_version_id` on the parent
+  table (immutable version rows carry no `is_active` flag). Redis backs
+  distributed rate limiting (login and per-credential RPS), BullMQ job
+  scheduling, decoupled API-Runtime task/event queues, cancellation pub/sub,
+  and runtime node heartbeats.
 - **Control plane domains**: `apps/api/src/` is organized by domain:
-  `auth`, `operation-log`, `model`, `scheduler`, `playbook`, `connector`,
-  `agent-build`, `storage`, and `db`, with thin Fastify route handlers in
-  `src/routes/`.
+  `auth`, `app-credential`, `operation-log`, `model`, `scheduler`, `playbook`,
+  `connector`, `agent-build`, `storage`, and `db`, with thin Fastify route
+  handlers in `src/routes/`.
 - **Exposure**: The control plane exposes REST/HTTP APIs (and SSE streams for
-  AI-assisted playbook authoring) to the web console and external callers.
-- **Isolation & execution**: Invocations are dispatched from the control plane
-  to `apps/runtime` (`POST /invoke` and `POST /connector-test`), which executes
-  code via an isolated worker with global network APIs disabled and forwards
-  only bound `ctx.connector(alias).call(params)`, `ctx.playbook(alias).call(input)`,
-  and `ctx.model(ref).chat(...)` requests through the runtime parent process
-  without connecting directly to PostgreSQL or object storage.
+  AI-assisted playbook authoring) to the web console, plus Bearer API Key
+  authenticated external invocation (`POST /api/v1/playbooks/:code/invoke`)
+  for agents and integrations.
+- **Isolation & execution**: The control plane never pushes HTTP requests to
+  `apps/runtime`. Instead, `apps/runtime` pulls tasks from Redis/BullMQ up to
+  its configured capacity ceiling and runs untrusted code in an isolated child
+  worker (`env: {}`, global network APIs disabled) that can only invoke bound
+  `ctx.connector(alias).call(params)`, `ctx.playbook(alias).call(input)`, and
+  `ctx.model(ref).chat(...)` via the runtime parent process, without connecting
+  directly to PostgreSQL or object storage.

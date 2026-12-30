@@ -7,6 +7,7 @@ import {
   FileSearchOutlined,
   FileTextOutlined,
   HistoryOutlined,
+  KeyOutlined,
   MoreOutlined,
   PlayCircleOutlined,
   StopOutlined,
@@ -38,6 +39,7 @@ import { useNavigate, useSearchParams } from "react-router";
 import { resolveApiErrorMessage } from "../api/errorMessage.ts";
 import { fetchPlaybookDetail, togglePlaybookStatus } from "../api/playbooks.ts";
 import { useAuth } from "../auth/AuthContext.tsx";
+import { PlaybookAppCredentialsDrawer } from "../components/PlaybookAppCredentialsDrawer.tsx";
 import { PlaybookIconAvatar } from "../components/PlaybookIconPicker.tsx";
 import { PlaybookRunDrawer } from "../components/PlaybookRunDrawer.tsx";
 import { SopMarkdownPreview } from "../components/SopMarkdownPreview.tsx";
@@ -118,6 +120,9 @@ export function PlaybookDetailPage() {
 
   const canWrite = hasPermission("playbook:write");
   const canReadExecutions = hasPermission("playbook_execution:read");
+  const canReadAppCredentials = hasPermission("app_credential:read");
+  const canWriteAppCredentials = hasPermission("app_credential:write");
+  const [appGrantsOpen, setAppGrantsOpen] = useState(false);
   const activeTenantCode = user?.currentTenant?.code ?? "";
   const monacoTheme = getPlaycraftMonacoTheme(mode);
 
@@ -313,6 +318,14 @@ export function PlaybookDetailPage() {
       onClick: () => setVersionsOpen(true),
     },
   ];
+  if (canReadAppCredentials) {
+    headerMoreItems.push({
+      key: "app-grants",
+      icon: <KeyOutlined />,
+      label: t("appCredentials.grants.button"),
+      onClick: () => setAppGrantsOpen(true),
+    });
+  }
   if (canReadExecutions) {
     headerMoreItems.push({
       key: "executions",
@@ -1045,6 +1058,13 @@ export function PlaybookDetailPage() {
         inputSchema={activeVersion?.inputSchema ?? pb.draftInputSchema}
         initialInput={debugInitialInput ?? pb.testCases[0]?.input ?? null}
         onClose={() => setDebugOpen(false)}
+      />
+
+      <PlaybookAppCredentialsDrawer
+        open={appGrantsOpen}
+        playbookId={pb.id}
+        canWrite={canWriteAppCredentials}
+        onClose={() => setAppGrantsOpen(false)}
       />
     </PageContainer>
   );

@@ -2,6 +2,9 @@ import { createHmac } from "node:crypto";
 import { Redis } from "ioredis";
 import { DrizzleAgentBuildJobRepository } from "./agent-build/repository.ts";
 import { AgentBuildService } from "./agent-build/service.ts";
+import { RedisAppCredentialRateLimiter } from "./app-credential/rate-limit.ts";
+import { DrizzleAppCredentialRepository } from "./app-credential/repository.ts";
+import { AppCredentialService } from "./app-credential/service.ts";
 import { buildApp } from "./app.ts";
 import { bootstrapAuthData } from "./auth/bootstrap.ts";
 import { RedisLoginRateLimiter } from "./auth/rate-limit.ts";
@@ -16,7 +19,7 @@ import { ModelService } from "./model/service.ts";
 import { PgOperationLogRepository } from "./operation-log/repository.ts";
 import { PlaybookAiAssistant } from "./playbook/ai-assistant.ts";
 import { DrizzlePlaybookExecutionRepository } from "./playbook/execution-repository.ts";
-import { HttpPlaybookRunner } from "./playbook/http-runner.ts";
+import { BullMqPlaybookRunner } from "./playbook/queue-runner.ts";
 import { PgPlaybookRepository } from "./playbook/repository.ts";
 import { PlaybookRunnerRegistry } from "./playbook/runner.ts";
 import { PlaybookService } from "./playbook/service.ts";
@@ -66,6 +69,18 @@ const scheduledJobRepository = new PgScheduledJobRepository(db);
 const modelProviderRepository = new PgModelProviderRepository(db);
 const playbookRepository = new PgPlaybookRepository(db);
 const playbookExecutionRepository = new DrizzlePlaybookExecutionRepository(db);
+const appCredentialRepository = new DrizzleAppCredentialRepository(db);
+const appCredentialRateLimiter = new RedisAppCredentialRateLimiter(redis, {
+  onError(error) {
+    loggerRef.warn?.({ err: error }, "Redis app credential rate limiter error");
+  },
+});
+const appCredentialService = new AppCredentialService(appCredentialRepository, {
+  rateLimiter: appCredentialRateLimiter,
+  onLogError(error) {
+    loggerRef.warn?.({ err: error }, "Failed to record app credential log");
+  },
+});
 const objectStorage = new S3ObjectStorage(config.s3);
 
 await bootstrapAuthData(authRepository);
@@ -86,30 +101,38 @@ const schedulerService = new SchedulerService(
   scheduledJobRepository,
   jobScheduler,
 );
-registerBuiltinJobs(schedulerService, authService, playbookExecutionRepository);
+registerBuiltinJobs(
+  schedulerService,
+  authService,
+  playbookExecutionRepository,
+  appCredentialService,
+);
 
 const modelService = new ModelService(
   modelProviderRepository,
   config.secretEncryptionKey,
 );
 const playbookAiAssistant = new PlaybookAiAssistant(modelService);
-const runtimeUrl = (
-  process.env.PLAYBOOK_RUNTIME_URL ?? "http://127.0.0.1:4100"
-).trim();
-const playbookRunnerRegistry = new PlaybookRunnerRegistry().register(
-  "http",
-  () =>
-    new HttpPlaybookRunner({
-      baseUrl: runtimeUrl,
-      authToken: process.env.PLAYBOOK_RUNTIME_TOKEN,
-    }),
-);
-const playbookRunner = playbookRunnerRegistry.get("http");
-const connectorRepository = new DrizzleConnectorRepository(db);
-const connectorService = new ConnectorService(connectorRepository, {
-  baseUrl: runtimeUrl,
-  authToken: process.env.PLAYBOOK_RUNTIME_TOKEN,
+const maxPlaybookTimeoutMs = Number(process.env.PLAYBOOK_MAX_TIMEOUT_MS);
+const queuePlaybookRunner = new BullMqPlaybookRunner({
+  redisUrl: config.redisUrl,
+  ...(Number.isInteger(maxPlaybookTimeoutMs) && maxPlaybookTimeoutMs > 0
+    ? { maxTimeoutMs: maxPlaybookTimeoutMs }
+    : {}),
+  onError(error, context) {
+    loggerRef.warn?.({ err: error }, context);
+  },
 });
+const playbookRunnerRegistry = new PlaybookRunnerRegistry().register(
+  "queue",
+  () => queuePlaybookRunner,
+);
+const playbookRunner = playbookRunnerRegistry.get("queue");
+const connectorRepository = new DrizzleConnectorRepository(db);
+const connectorService = new ConnectorService(
+  connectorRepository,
+  queuePlaybookRunner,
+);
 const callbackSecret =
   process.env.PLAYBOOK_CALLBACK_SECRET?.trim() ||
   createHmac("sha256", config.secretEncryptionKey)
@@ -135,6 +158,9 @@ const playbookService = new PlaybookService(
     llmUrl: llmCallbackUrl,
   },
   modelService,
+  Number.isInteger(maxPlaybookTimeoutMs) && maxPlaybookTimeoutMs > 0
+    ? { maxTimeoutMs: maxPlaybookTimeoutMs }
+    : undefined,
 );
 const agentBuildJobRepository = new DrizzleAgentBuildJobRepository(db);
 const agentBuildService = new AgentBuildService({
@@ -162,11 +188,21 @@ const app = buildApp({
   playbookCallbackSecret: callbackSecret,
   connectorService,
   agentBuildService,
+  appCredentialService,
   isProduction: config.isProduction,
 });
 
 loggerRef.warn = (obj, msg) => app.log.warn(obj, msg);
 loggerRef.info = (msg) => app.log.info(msg);
+
+try {
+  await queuePlaybookRunner.start();
+} catch (error) {
+  app.log.warn(
+    { err: error },
+    "Playbook queue runner initialization deferred until Redis is reachable",
+  );
+}
 
 try {
   await schedulerService.start();
@@ -188,6 +224,7 @@ try {
 
 const shutdown = async () => {
   await app.close();
+  await queuePlaybookRunner.close();
   await schedulerService.close();
   redis.disconnect();
   await pool.end();

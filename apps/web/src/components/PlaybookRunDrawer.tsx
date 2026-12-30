@@ -6,6 +6,10 @@ import {
   UpOutlined,
 } from "@ant-design/icons";
 import Editor from "@monaco-editor/react";
+import {
+  type PlaybookExecutionStatus,
+  isPlaybookExecutionTerminal,
+} from "@pc/shared";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import {
   Alert,
@@ -29,11 +33,15 @@ import {
 import { resolveApiErrorMessage } from "../api/errorMessage.ts";
 import {
   type PlaybookInvokePreviewResult,
+  cancelPlaybookExecutionByPlaybook,
+  executionDetailToPreviewResult,
   fetchPlaybookDetail,
-  invokePlaybookRemote,
+  fetchPlaybookExecutionByPlaybook,
+  submitPlaybookInvocationRemote,
 } from "../api/playbooks.ts";
 import { useI18n } from "../preferences/I18nContext.tsx";
 import { useThemeMode } from "../preferences/ThemeContext.tsx";
+import type { MessageKey } from "../preferences/messages.ts";
 import { buildSampleFromJsonSchema } from "../utils/jsonSchemaTree.ts";
 import {
   CODE_FONT_FAMILY,
@@ -116,12 +124,19 @@ export function PlaybookRunDrawer({
   );
   const [outputTab, setOutputTab] = useState<"output" | "logs">("output");
   const [outputOpen, setOutputOpen] = useState(false);
-  // Track open/target session so in-flight invocations from a previous playbook
-  // or closed drawer never overwrite state or keep the Run button spinning.
+  // Track open/target session so in-flight invocations or polling from a previous
+  // playbook or closed drawer never overwrite state or keep the Run button spinning.
   const sessionRef = useRef(0);
   const [inFlight, setInFlight] = useState<{
     sessionId: number;
     playbookId: string;
+  } | null>(null);
+  const [activeExecution, setActiveExecution] = useState<{
+    sessionId: number;
+    playbookId: string;
+    id: string;
+    traceId: string;
+    status: PlaybookExecutionStatus;
   } | null>(null);
 
   const needsDetailFetch = open && Boolean(playbookId) && !inputSchema;
@@ -154,6 +169,7 @@ export function PlaybookRunDrawer({
     void initialInput;
     sessionRef.current += 1;
     setInFlight(null);
+    setActiveExecution(null);
     setResult(null);
     setOutputOpen(false);
     setOutputTab("output");
@@ -174,6 +190,62 @@ export function PlaybookRunDrawer({
     resolvedDefaultInput,
   ]);
 
+  const activeExecId = activeExecution?.id;
+  const activeExecPlaybookId = activeExecution?.playbookId;
+  const activeExecSessionId = activeExecution?.sessionId;
+
+  useEffect(() => {
+    if (!open || !activeExecId || !activeExecPlaybookId) return;
+    const sessionId = activeExecSessionId;
+
+    let cancelled = false;
+    const poll = async () => {
+      try {
+        const detail = await fetchPlaybookExecutionByPlaybook(
+          activeExecPlaybookId,
+          activeExecId,
+        );
+        if (cancelled || sessionId !== sessionRef.current) return;
+        if (isPlaybookExecutionTerminal(detail.status)) {
+          const preview = executionDetailToPreviewResult(detail);
+          setResult(preview);
+          setOutputTab(preview.ok ? "output" : "logs");
+          setOutputOpen(true);
+          setActiveExecution(null);
+        } else {
+          setActiveExecution((prev) =>
+            prev && prev.id === detail.id
+              ? { ...prev, status: detail.status }
+              : prev,
+          );
+        }
+      } catch (error) {
+        if (cancelled || sessionId !== sessionRef.current) return;
+        message.error(
+          resolveApiErrorMessage(error, t, "executions.msg.loadDetailFailed"),
+        );
+        setActiveExecution(null);
+      }
+    };
+
+    const timer = window.setInterval(() => {
+      void poll();
+    }, 600);
+    void poll();
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [
+    open,
+    activeExecId,
+    activeExecPlaybookId,
+    activeExecSessionId,
+    message,
+    t,
+  ]);
+
   const invokeMutation = useMutation({
     mutationFn: async (sessionId: number) => {
       if (!playbookId) throw new Error("Missing playbook");
@@ -181,20 +253,26 @@ export function PlaybookRunDrawer({
       if (!parsed) {
         throw new Error("__INVALID_JSON__");
       }
-      const res = await invokePlaybookRemote(playbookId, parsed);
-      return { res, sessionId };
+      const accepted = await submitPlaybookInvocationRemote(playbookId, parsed);
+      return { accepted, sessionId, targetPlaybookId: playbookId };
     },
     onMutate(sessionId) {
       if (playbookId) {
         setInFlight({ sessionId, playbookId });
       }
     },
-    onSuccess({ res, sessionId }) {
+    onSuccess({ accepted, sessionId, targetPlaybookId }) {
       if (sessionId !== sessionRef.current) return;
       setInFlight(null);
-      setResult(res);
-      setOutputTab(res.ok ? "output" : "logs");
-      setOutputOpen(true);
+      setResult(null);
+      setOutputOpen(false);
+      setActiveExecution({
+        sessionId,
+        playbookId: targetPlaybookId,
+        id: accepted.executionId,
+        traceId: accepted.traceId,
+        status: accepted.status,
+      });
     },
     onError(error, sessionId) {
       if (sessionId !== sessionRef.current) return;
@@ -209,12 +287,58 @@ export function PlaybookRunDrawer({
     },
   });
 
-  const isRunning = Boolean(
+  const cancelMutation = useMutation({
+    mutationFn: async (target: {
+      playbookId: string;
+      executionId: string;
+      sessionId: number;
+    }) => {
+      const detail = await cancelPlaybookExecutionByPlaybook(
+        target.playbookId,
+        target.executionId,
+      );
+      return { detail, sessionId: target.sessionId };
+    },
+    onSuccess({ detail, sessionId }) {
+      if (sessionId !== sessionRef.current) return;
+      if (isPlaybookExecutionTerminal(detail.status)) {
+        const preview = executionDetailToPreviewResult(detail);
+        setResult(preview);
+        setOutputTab(preview.ok ? "output" : "logs");
+        setOutputOpen(true);
+        setActiveExecution(null);
+      } else {
+        setActiveExecution((prev) =>
+          prev && prev.id === detail.id
+            ? { ...prev, status: detail.status }
+            : prev,
+        );
+      }
+      message.success(t("executions.msg.cancelSuccess"));
+    },
+    onError(error, target) {
+      if (target.sessionId !== sessionRef.current) return;
+      message.error(
+        resolveApiErrorMessage(error, t, "executions.msg.cancelFailed"),
+      );
+    },
+  });
+
+  const currentExecution =
     open &&
-      inFlight &&
-      inFlight.playbookId === playbookId &&
-      inFlight.sessionId === sessionRef.current &&
-      invokeMutation.isPending,
+    activeExecution &&
+    activeExecution.playbookId === playbookId &&
+    activeExecution.sessionId === sessionRef.current
+      ? activeExecution
+      : null;
+
+  const isRunning = Boolean(
+    currentExecution ||
+      (open &&
+        inFlight &&
+        inFlight.playbookId === playbookId &&
+        inFlight.sessionId === sessionRef.current &&
+        invokeMutation.isPending),
   );
 
   const parsedFormValue = useMemo(
@@ -305,6 +429,31 @@ export function PlaybookRunDrawer({
                 {t("connectors.test.inputTitle")}
               </Text>
               <Space size={8}>
+                {currentExecution && (
+                  <>
+                    <Tag color="processing" style={{ marginInlineEnd: 0 }}>
+                      {t(
+                        `executions.status.${currentExecution.status}` as MessageKey,
+                      )}
+                    </Tag>
+                    {currentExecution.status !== "cancelling" && (
+                      <Button
+                        size="small"
+                        danger
+                        loading={cancelMutation.isPending}
+                        onClick={() =>
+                          cancelMutation.mutate({
+                            playbookId: currentExecution.playbookId,
+                            executionId: currentExecution.id,
+                            sessionId: currentExecution.sessionId,
+                          })
+                        }
+                      >
+                        {t("executions.action.cancel")}
+                      </Button>
+                    )}
+                  </>
+                )}
                 <Tooltip title={inputModeToggleLabel}>
                   <Button
                     type="text"

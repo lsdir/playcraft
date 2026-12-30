@@ -6,6 +6,7 @@ import type {
 import type { PlaybookExecutorInfo } from "./playbook-execution.js";
 
 export const PLAYBOOK_RUNTIME_MODES = [
+  "queue",
   "subprocess",
   "http",
   "docker",
@@ -154,10 +155,39 @@ export interface PlaybookRunnerCapabilities {
   readonly supportsHardMemoryLimit: boolean;
 }
 
+export type RuntimeNodeStatus = "ready" | "saturated" | "draining";
+
+export interface RuntimeNodeSnapshot {
+  readonly nodeId: string;
+  readonly hostname: string;
+  readonly ip?: string;
+  readonly maxConcurrency: number;
+  readonly activeCount: number;
+  readonly availableSlots: number;
+  readonly interactiveMaxConcurrency: number;
+  readonly interactiveActiveCount: number;
+  readonly status: RuntimeNodeStatus;
+  readonly startedAt: string;
+  readonly updatedAt: string;
+}
+
+export interface RuntimeCapacitySummary {
+  readonly onlineNodes: number;
+  readonly totalSlots: number;
+  readonly activeSlots: number;
+  readonly availableSlots: number;
+  readonly queuedJobs: number;
+  readonly interactiveTotalSlots: number;
+  readonly interactiveActiveSlots: number;
+  readonly interactiveQueuedJobs: number;
+}
+
 export interface PlaybookRuntimeHealth {
   readonly ok: boolean;
   readonly mode: PlaybookRuntimeMode;
   readonly detail?: string;
+  readonly capacity?: RuntimeCapacitySummary;
+  readonly nodes?: readonly RuntimeNodeSnapshot[];
 }
 
 /**

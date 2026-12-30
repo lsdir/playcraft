@@ -282,14 +282,47 @@ test.describe("connectors, playbook chaining, ctx.model, and @ mentions", () => 
     await inputs.nth(1).fill("urgent billing issue");
     await drawer.locator("button.ant-btn-primary", { hasText: "运行" }).click();
     const runRes = await runResPromise;
-    expect(runRes.ok()).toBe(true);
-    const runBody = (await runRes.json()) as {
-      ok: boolean;
+    expect(runRes.status()).toBe(202);
+    const accepted = (await runRes.json()) as {
+      executionId: string;
+      traceId: string;
+      status: string;
+    };
+    expect(accepted.executionId).toBeTruthy();
+    expect(accepted.traceId).toBeTruthy();
+    expect(accepted.status).toBe("pending");
+
+    const finalRes = await page.waitForResponse(
+      async (res) => {
+        if (
+          !res
+            .url()
+            .includes(
+              `/api/playbooks/${parent.id}/executions/${accepted.executionId}`,
+            ) ||
+          res.request().method() !== "GET" ||
+          !res.ok()
+        ) {
+          return false;
+        }
+        const body = (await res.json().catch(() => null)) as {
+          status?: string;
+        } | null;
+        return (
+          body?.status === "succeeded" ||
+          body?.status === "failed" ||
+          body?.status === "cancelled"
+        );
+      },
+      { timeout: 30_000 },
+    );
+    const runBody = (await finalRes.json()) as {
+      status: string;
       traceId: string;
       output: Record<string, unknown>;
       logs: Array<{ message: string }>;
     };
-    expect(runBody.ok).toBe(true);
+    expect(runBody.status).toBe("succeeded");
     expect(runBody.output).toEqual({
       region: "local-e2e",
       echoed: "edge-api",
@@ -302,7 +335,7 @@ test.describe("connectors, playbook chaining, ctx.model, and @ mentions", () => 
         l.message.includes("调用模型 mock-chat@mock-openai 成功"),
       ),
     ).toBe(true);
-    expect(runBody.traceId).toBeTruthy();
+    expect(runBody.traceId).toBe(accepted.traceId);
     await drawer.getByRole("button", { name: "运行日志" }).click();
     await expect(drawer.getByText(/Trace ID/)).toBeVisible();
     await expect(

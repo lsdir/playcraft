@@ -2,6 +2,8 @@ import type {
   AgentBuildJobStatus,
   AgentBuildStage,
   AgentBuildTargetType,
+  AppCredentialLogOutcome,
+  AppCredentialStatus,
   ClarifyRoundRecord,
   ConnectorConfig,
   ConnectorGrantSubjectType,
@@ -405,7 +407,7 @@ export const playbookInvocations = pgTable(
       onDelete: "set null",
     }),
     source: varchar("source", { length: 16 }).notNull().default("test_run"),
-    status: varchar("status", { length: 16 }).notNull().default("running"),
+    status: varchar("status", { length: 16 }).notNull().default("created"),
     errorCode: varchar("error_code", { length: 32 }),
     errorMessage: text("error_message").notNull().default(""),
     input: jsonb("input").$type<Record<string, unknown> | null>(),
@@ -417,6 +419,7 @@ export const playbookInvocations = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
+    startedAt: timestamp("started_at", { withTimezone: true }),
     finishedAt: timestamp("finished_at", { withTimezone: true }),
   },
   (table) => [
@@ -432,6 +435,11 @@ export const playbookInvocations = pgTable(
     index("playbook_invocations_tenant_trace_idx").on(
       table.tenantId,
       table.traceId,
+      table.createdAt,
+    ),
+    index("playbook_invocations_tenant_status_idx").on(
+      table.tenantId,
+      table.status,
       table.createdAt,
     ),
   ],
@@ -640,5 +648,106 @@ export const agentBuildJobs = pgTable(
       table.tenantId,
       table.status,
     ),
+  ],
+);
+
+export const appCredentials = pgTable(
+  "app_credentials",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    name: varchar("name", { length: 128 }).notNull(),
+    description: text("description").notNull().default(""),
+    keyHash: varchar("key_hash", { length: 64 }).notNull(),
+    rpsLimit: integer("rps_limit"),
+    status: varchar("status", { length: 16 })
+      .$type<AppCredentialStatus>()
+      .notNull()
+      .default("active"),
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
+    createdBy: varchar("created_by", { length: 64 }).notNull().default(""),
+    updatedBy: varchar("updated_by", { length: 64 }).notNull().default(""),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("app_credentials_tenant_id_name_unique").on(
+      table.tenantId,
+      table.name,
+    ),
+    uniqueIndex("app_credentials_key_hash_unique").on(table.keyHash),
+    index("app_credentials_tenant_id_updated_at_idx").on(
+      table.tenantId,
+      table.updatedAt,
+    ),
+  ],
+);
+
+export const appCredentialPlaybooks = pgTable(
+  "app_credential_playbooks",
+  {
+    credentialId: uuid("credential_id")
+      .notNull()
+      .references(() => appCredentials.id, { onDelete: "cascade" }),
+    playbookId: uuid("playbook_id")
+      .notNull()
+      .references(() => playbooks.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.credentialId, table.playbookId] }),
+    index("app_credential_playbooks_playbook_id_idx").on(table.playbookId),
+  ],
+);
+
+export const appCredentialLogs = pgTable(
+  "app_credential_logs",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    credentialId: uuid("credential_id").references(() => appCredentials.id, {
+      onDelete: "set null",
+    }),
+    credentialName: varchar("credential_name", { length: 128 })
+      .notNull()
+      .default(""),
+    method: varchar("method", { length: 16 }).notNull(),
+    path: varchar("path", { length: 512 }).notNull(),
+    playbookCode: varchar("playbook_code", { length: 64 })
+      .notNull()
+      .default(""),
+    statusCode: integer("status_code").notNull(),
+    outcome: varchar("outcome", { length: 16 })
+      .$type<AppCredentialLogOutcome>()
+      .notNull(),
+    errorCode: varchar("error_code", { length: 64 }).notNull().default(""),
+    traceId: varchar("trace_id", { length: 64 }).notNull().default(""),
+    ip: varchar("ip", { length: 64 }).notNull().default(""),
+    durationMs: integer("duration_ms").notNull().default(0),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index("app_credential_logs_tenant_cred_created_idx").on(
+      table.tenantId,
+      table.credentialId,
+      table.createdAt,
+    ),
+    index("app_credential_logs_tenant_created_idx").on(
+      table.tenantId,
+      table.createdAt,
+    ),
+    index("app_credential_logs_created_at_idx").on(table.createdAt),
   ],
 );

@@ -3,6 +3,7 @@ import multipart from "@fastify/multipart";
 import type { HealthResponse } from "@pc/shared";
 import Fastify, { type FastifyInstance } from "fastify";
 import type { AgentBuildService } from "./agent-build/service.ts";
+import type { AppCredentialService } from "./app-credential/service.ts";
 import { createAuthGuards } from "./auth/guards.ts";
 import type { LoginRateLimiter } from "./auth/rate-limit.ts";
 import type { AuthService } from "./auth/service.ts";
@@ -14,8 +15,10 @@ import type { OperationLogRepository } from "./operation-log/repository.ts";
 import type { PlaybookExecutionRepository } from "./playbook/execution-repository.ts";
 import type { PlaybookService } from "./playbook/service.ts";
 import { registerAgentBuildRoutes } from "./routes/agent-build.ts";
+import { registerAppCredentialRoutes } from "./routes/app-credentials.ts";
 import { registerAuthRoutes } from "./routes/auth.ts";
 import { registerConnectorRoutes } from "./routes/connectors.ts";
+import { registerExternalPlaybookRoutes } from "./routes/external-playbooks.ts";
 import { registerInternalPlaybookRoutes } from "./routes/internal-playbooks.ts";
 import { registerJobRoutes } from "./routes/jobs.ts";
 import { registerMemberRoutes } from "./routes/members.ts";
@@ -39,6 +42,7 @@ export interface BuildAppOptions {
   readonly playbookCallbackSecret?: string;
   readonly connectorService?: ConnectorService;
   readonly agentBuildService?: AgentBuildService;
+  readonly appCredentialService?: AppCredentialService;
   readonly isProduction?: boolean;
   readonly logger?: boolean;
 }
@@ -125,6 +129,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     if (options.playbookExecutionRepository) {
       registerPlaybookExecutionRoutes(app, {
         playbookExecutionRepository: options.playbookExecutionRepository,
+        playbookService: options.playbookService,
         guards,
       });
     }
@@ -141,6 +146,19 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
         guards,
       });
     }
+    if (options.appCredentialService) {
+      registerAppCredentialRoutes(app, {
+        appCredentialService: options.appCredentialService,
+        guards,
+      });
+    }
+  }
+
+  if (options.appCredentialService && options.playbookService) {
+    registerExternalPlaybookRoutes(app, {
+      appCredentialService: options.appCredentialService,
+      playbookService: options.playbookService,
+    });
   }
 
   return app;

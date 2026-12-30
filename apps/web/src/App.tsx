@@ -5,6 +5,7 @@ import {
   RequirePermission,
 } from "./auth/RouteGuards.tsx";
 import { AdminLayout } from "./components/AdminLayout.tsx";
+import { AppCredentialsPage } from "./pages/AppCredentialsPage.tsx";
 import { ChangePasswordPage } from "./pages/ChangePasswordPage.tsx";
 import { ConnectorDetailPage } from "./pages/ConnectorDetailPage.tsx";
 import { ConnectorEditorPage } from "./pages/ConnectorEditorPage.tsx";
@@ -167,6 +168,14 @@ export function App() {
             </RequirePermission>
           }
         />
+        <Route
+          path="access/app-credentials"
+          element={
+            <RequirePermission permission="app_credential:read">
+              <AppCredentialsPage />
+            </RequirePermission>
+          }
+        />
 
         {/* 4. System */}
         <Route path="system" element={<HomePage scope="system" />} />
@@ -249,6 +258,10 @@ export function App() {
         <Route
           path="admin/roles"
           element={<LegacyRedirect to="/access/roles" />}
+        />
+        <Route
+          path="admin/app-credentials"
+          element={<LegacyRedirect to="/access/app-credentials" />}
         />
         <Route
           path="admin/models"

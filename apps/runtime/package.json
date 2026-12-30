@@ -12,6 +12,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@pc/shared": "workspace:*"
+    "@pc/shared": "workspace:*",
+    "bullmq": "^6.7.13",
+    "ioredis": "^5.11.1"
   }
 }
