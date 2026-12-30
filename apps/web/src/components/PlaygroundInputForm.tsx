@@ -7,7 +7,7 @@ import {
   Switch,
   Typography,
 } from "antd";
-import { useI18n } from "../../preferences/I18nContext.tsx";
+import { useI18n } from "../preferences/I18nContext.tsx";
 
 const { Text } = Typography;
 

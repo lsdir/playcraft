@@ -10,40 +10,6 @@ import { CODE_FONT_FAMILY } from "../../utils/monacoTheme.ts";
 
 const { Text } = Typography;
 
-export const DETAIL_LAYOUT_CSS = `
-.pc-detail-overview-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
-  gap: 16px;
-  align-items: stretch;
-}
-.pc-detail-right-col {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  min-width: 0;
-  height: 100%;
-}
-@media (max-width: 1120px) {
-  .pc-detail-overview-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-`;
-
-export function ensureDetailLayoutStyle(): void {
-  if (typeof document === "undefined") return;
-  let style = document.querySelector<HTMLStyleElement>(
-    "style[data-pc-detail-layout]",
-  );
-  if (!style) {
-    style = document.createElement("style");
-    style.setAttribute("data-pc-detail-layout", "true");
-    document.head.appendChild(style);
-  }
-  style.textContent = DETAIL_LAYOUT_CSS;
-}
-
 export function SchemaIcon({
   size = 14,
   color,

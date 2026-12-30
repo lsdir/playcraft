@@ -3,19 +3,14 @@ import { loginAsAdmin } from "./helpers/auth.ts";
 import { E2E_MOCK_LLM_URL } from "./helpers/constants.ts";
 
 test.describe("model providers", () => {
-  test("allows editing code on create, locks code on edit, removes executeModel default, and tests connectivity", async ({
+  test("removes default models button, puts edit as primary action, opens models drawer from more menu, and tests connectivity", async ({
     page,
   }) => {
     await loginAsAdmin(page);
-    await page.goto("/ai/model-providers");
+    await page.goto("/integrations/models");
 
-    // Verify default models modal only exposes generateModel (no executeModel).
-    await page.getByRole("button", { name: "默认模型" }).click();
-    const defaultsModal = page.getByRole("dialog");
-    await expect(defaultsModal.getByText("默认生成模型")).toBeVisible();
-    await expect(defaultsModal.getByText("默认执行模型")).toHaveCount(0);
-    await defaultsModal.getByRole("button", { name: /取\s*消/ }).click();
-    await expect(defaultsModal).toBeHidden();
+    // Default models button must no longer appear on ModelsPage.
+    await expect(page.getByRole("button", { name: "默认模型" })).toHaveCount(0);
 
     // Create provider using custom preset — code input must be enabled.
     await page.getByRole("button", { name: /新建供应商|添加供应商/ }).click();
@@ -34,13 +29,27 @@ test.describe("model providers", () => {
     await expect(row).toBeVisible();
     await expect(row.getByText("mock-openai")).toBeVisible();
 
-    // Edit modal must show code as readonly/disabled.
-    await row.getByRole("button", { name: /更多/ }).click();
-    await page.getByRole("menuitem", { name: "编辑" }).click();
+    // Edit button is the primary exposed action and locks code input.
+    await row.getByRole("button", { name: "编辑" }).click();
     const editModal = page.getByRole("dialog");
     await expect(editModal.locator("#code")).toBeDisabled();
     await expect(editModal.locator("#code")).toHaveValue("mock-openai");
     await editModal.getByRole("button", { name: /取\s*消/ }).click();
+    await expect(editModal).toBeHidden();
+
+    // Models drawer opens from More menu and displays imported mock-chat model.
+    await row.getByRole("button", { name: /更多/ }).click();
+    await page
+      .locator(".ant-dropdown-menu")
+      .getByRole("menuitem", { name: "模型" })
+      .click();
+    const drawer = page.locator(".ant-drawer-open");
+    await expect(drawer).toBeVisible();
+    await expect(
+      drawer.locator("code", { hasText: "mock-chat" }),
+    ).toBeVisible();
+    await drawer.locator("button.ant-drawer-close").click();
+    await expect(drawer).toBeHidden();
 
     // Test model connectivity through the real API -> mock OpenAI server.
     const providersRes = await page.request.get(

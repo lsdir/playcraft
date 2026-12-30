@@ -260,9 +260,9 @@ export async function execute() {
     expect(pendingAfter.status).toBe("cancelled");
     expect(pendingAfter.errorCode).toBe("ABORTED");
 
-    // Cancel one running job directly through the Web Console UI (/ai/executions)
+    // Cancel one running job directly through the Web Console UI (/workspace/executions)
     // via the list-taste "更多" dropdown + Modal.confirm confirmation dialog.
-    await page.goto(`/ai/executions?playbookId=${cancelPb.id}`);
+    await page.goto(`/workspace/executions?playbookId=${cancelPb.id}`);
     const runningRow = page
       .locator("tr", { hasText: "E2E 长程取消测试" })
       .filter({ hasText: "执行中" })

@@ -37,6 +37,7 @@ import { testConnector } from "../api/connectors.ts";
 import { useI18n } from "../preferences/I18nContext.tsx";
 import type { ConnectorParamDef, HttpConnectorConfig } from "../utils/curl.ts";
 import { CODE_FONT_FAMILY } from "../utils/monacoTheme.ts";
+import { VersionTimeline } from "./VersionTimeline.tsx";
 
 const { Text } = Typography;
 
@@ -292,7 +293,6 @@ export function ConnectorHistoryDrawer({
   onClose,
 }: HistoryDrawerProps) {
   const { t } = useI18n();
-  const { token } = theme.useToken();
   const versions = [...(connector?.versions ?? [])].sort(
     (a, b) => b.version - a.version,
   );
@@ -304,82 +304,22 @@ export function ConnectorHistoryDrawer({
       onClose={onClose}
       width={420}
     >
-      {versions.length === 0 ? (
-        <Empty description={t("connectors.versions.empty")} />
-      ) : (
-        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-          {versions.map((ver) => {
-            const isSelected = selectedVersionId === ver.id;
-            return (
-              <button
-                key={ver.id}
-                type="button"
-                onClick={() => {
-                  onSelectVersion(ver.id);
-                  onClose();
-                }}
-                style={{
-                  width: "100%",
-                  textAlign: "left",
-                  padding: "12px 14px",
-                  borderRadius: token.borderRadiusLG,
-                  border: `1px solid ${
-                    isSelected
-                      ? token.colorPrimaryBorder
-                      : token.colorBorderSecondary
-                  }`,
-                  background: isSelected
-                    ? token.colorPrimaryBg
-                    : token.colorBgContainer,
-                  cursor: "pointer",
-                  transition: "background 0.15s ease, border-color 0.15s ease",
-                }}
-              >
-                <div
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    gap: 8,
-                  }}
-                >
-                  <Text strong style={{ fontSize: 14 }}>
-                    v{ver.version}
-                  </Text>
-                  {ver.isActive && (
-                    <Tag
-                      color="success"
-                      style={{ marginInlineEnd: 0, fontSize: 11.5 }}
-                    >
-                      {t("connectors.tag.active")}
-                    </Tag>
-                  )}
-                </div>
-                <Text
-                  type="secondary"
-                  style={{
-                    fontSize: 12.5,
-                    display: "block",
-                    marginTop: 6,
-                  }}
-                >
-                  {ver.changelog}
-                </Text>
-                <Text
-                  type="secondary"
-                  style={{
-                    fontSize: 11.5,
-                    display: "block",
-                    marginTop: 6,
-                  }}
-                >
-                  {ver.createdBy} · {new Date(ver.createdAt).toLocaleString()}
-                </Text>
-              </button>
-            );
-          })}
-        </div>
-      )}
+      <VersionTimeline
+        items={versions.map((ver) => ({
+          id: ver.id,
+          versionNumber: ver.version,
+          changelog: ver.changelog,
+          createdBy: ver.createdBy,
+          createdAt: ver.createdAt,
+          isCurrent: ver.isActive,
+        }))}
+        selectedId={selectedVersionId}
+        emptyDescription={t("connectors.versions.empty")}
+        onSelect={(item) => {
+          onSelectVersion(item.id);
+          onClose();
+        }}
+      />
     </Drawer>
   );
 }

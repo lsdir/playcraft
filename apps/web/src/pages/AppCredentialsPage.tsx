@@ -1,4 +1,12 @@
-import { CopyOutlined, DownOutlined, PlusOutlined } from "@ant-design/icons";
+import {
+  CheckCircleOutlined,
+  CopyOutlined,
+  DeleteOutlined,
+  DownOutlined,
+  EditOutlined,
+  PlusOutlined,
+  StopOutlined,
+} from "@ant-design/icons";
 import {
   type ActionType,
   PageContainer,
@@ -491,12 +499,14 @@ export function AppCredentialsPage() {
         const moreItems: MenuProps["items"] = [
           {
             key: "edit",
+            icon: <EditOutlined />,
             label: t("appCredentials.action.edit"),
             onClick: () => openEditModal(record),
           },
           { type: "divider" },
           {
             key: "toggle",
+            icon: isActive ? <StopOutlined /> : <CheckCircleOutlined />,
             label: isActive
               ? t("appCredentials.action.disable")
               : t("appCredentials.action.enable"),
@@ -517,6 +527,7 @@ export function AppCredentialsPage() {
           },
           {
             key: "delete",
+            icon: <DeleteOutlined />,
             label: t("appCredentials.action.delete"),
             danger: true,
             onClick: () => {

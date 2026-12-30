@@ -18,7 +18,7 @@ test.describe("playbook executions audit", () => {
     expect(parent).toBeTruthy();
 
     // Navigate with collapsed filter `playbookId` in URL.
-    await page.goto(`/ai/executions?playbookId=${parent?.id}`);
+    await page.goto(`/workspace/executions?playbookId=${parent?.id}`);
 
     // Collapsed search panel must auto-expand and echo playbookId into the form input.
     const playbookIdInput = page.locator("#playbookId");

@@ -1,34 +1,31 @@
 import {
-  ApiOutlined,
-  ArrowRightOutlined,
-  CheckCircleFilled,
-  CloseCircleFilled,
+  CheckCircleOutlined,
   CopyOutlined,
+  DownOutlined,
   EditOutlined,
   ExperimentOutlined,
+  FileSearchOutlined,
   FileTextOutlined,
   HistoryOutlined,
   KeyOutlined,
+  MoreOutlined,
   PlayCircleOutlined,
+  StopOutlined,
+  UnorderedListOutlined,
 } from "@ant-design/icons";
 import { PageContainer } from "@ant-design/pro-components";
 import Editor from "@monaco-editor/react";
-import {
-  type PlaybookExecutionStatus,
-  type PlaybookStatus,
-  type PlaybookTestCase,
-  isPlaybookExecutionTerminal,
-} from "@pc/shared";
+import type { PlaybookStatus, PlaybookTestCase } from "@pc/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   App as AntdApp,
   Button,
   Card,
   Drawer,
+  Dropdown,
   Empty,
+  type MenuProps,
   Result,
-  Segmented,
-  Select,
   Space,
   Spin,
   Table,
@@ -37,27 +34,21 @@ import {
   Typography,
   theme,
 } from "antd";
-import type { ColumnsType } from "antd/es/table";
-import { useEffect, useMemo, useState } from "react";
+import { type ComponentProps, useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { resolveApiErrorMessage } from "../api/errorMessage.ts";
-import {
-  type PlaybookInvokePreviewResult,
-  cancelPlaybookExecutionByPlaybook,
-  executionDetailToPreviewResult,
-  fetchPlaybookDetail,
-  fetchPlaybookExecutionByPlaybook,
-  submitPlaybookInvocationRemote,
-  togglePlaybookStatus,
-} from "../api/playbooks.ts";
+import { fetchPlaybookDetail, togglePlaybookStatus } from "../api/playbooks.ts";
 import { useAuth } from "../auth/AuthContext.tsx";
 import { PlaybookAppCredentialsDrawer } from "../components/PlaybookAppCredentialsDrawer.tsx";
 import { PlaybookIconAvatar } from "../components/PlaybookIconPicker.tsx";
+import { PlaybookRunDrawer } from "../components/PlaybookRunDrawer.tsx";
 import { SopMarkdownPreview } from "../components/SopMarkdownPreview.tsx";
+import { SopOutlinePane } from "../components/SopOutlinePane.tsx";
+import { VersionTimeline } from "../components/VersionTimeline.tsx";
 import { useI18n } from "../preferences/I18nContext.tsx";
 import { useThemeMode } from "../preferences/ThemeContext.tsx";
 import type { MessageKey } from "../preferences/messages.ts";
-import { buildSampleFromJsonSchema } from "../utils/jsonSchemaTree.ts";
+import { extractMarkdownOutline } from "../utils/markdownOutline.ts";
 import {
   CODE_FONT_FAMILY,
   MONACO_GUTTER_OPTIONS,
@@ -65,23 +56,55 @@ import {
   registerPlaycraftMonacoThemes,
 } from "../utils/monacoTheme.ts";
 import { parseEnumParam, withTenantQuery } from "../utils/urlQuery.ts";
-import { PlaygroundInputForm } from "./playbook-detail/PlaygroundInputForm.tsx";
+import { ReadonlyDependenciesCards } from "./playbook-detail/ReadonlyDependenciesCards.tsx";
 import {
   CodeTagIcon,
   ReadonlySchemaSection,
   SchemaIcon,
-  ensureDetailLayoutStyle,
 } from "./playbook-detail/ReadonlySchemaSection.tsx";
+import {
+  DEFAULT_OUTLINE_WIDTH,
+  PANEL_TRANSITION,
+} from "./playbook-editor/editorHelpers.tsx";
 
 const { Paragraph, Text, Title } = Typography;
 
-const TAB_KEYS = ["overview", "tests", "code"] as const;
+const TAB_KEYS = ["sop", "spec", "code"] as const;
 type DetailTabKey = (typeof TAB_KEYS)[number];
 
 const STATUS_TAG_COLOR: Record<PlaybookStatus, string> = {
   draft: "default",
   published: "success",
   disabled: "error",
+};
+
+type MonacoEditorOptions = NonNullable<
+  ComponentProps<typeof Editor>["options"]
+>;
+
+const READONLY_CODE_EDITOR_OPTIONS: MonacoEditorOptions = {
+  readOnly: true,
+  contextmenu: false,
+  fixedOverflowWidgets: true,
+  minimap: { enabled: false },
+  ...MONACO_GUTTER_OPTIONS,
+  fontFamily: CODE_FONT_FAMILY,
+  fontSize: 13,
+  lineHeight: 22,
+  tabSize: 2,
+  padding: { top: 12, bottom: 12 },
+  unicodeHighlight: {
+    ambiguousCharacters: false,
+    invisibleCharacters: false,
+  },
+  scrollBeyondLastLine: false,
+  scrollbar: { alwaysConsumeMouseWheel: false },
+  automaticLayout: true,
+};
+
+const READONLY_TEST_CASE_EDITOR_OPTIONS: MonacoEditorOptions = {
+  ...READONLY_CODE_EDITOR_OPTIONS,
+  padding: { top: 10, bottom: 10 },
 };
 
 export function PlaybookDetailPage() {
@@ -95,10 +118,6 @@ export function PlaybookDetailPage() {
   const { message, modal } = AntdApp.useApp();
   const { token } = theme.useToken();
 
-  useEffect(() => {
-    ensureDetailLayoutStyle();
-  }, []);
-
   const canWrite = hasPermission("playbook:write");
   const canReadExecutions = hasPermission("playbook_execution:read");
   const canReadAppCredentials = hasPermission("app_credential:read");
@@ -108,12 +127,15 @@ export function PlaybookDetailPage() {
   const monacoTheme = getPlaycraftMonacoTheme(mode);
 
   const rawTab = searchParams.get("tab");
-  const activeTab: DetailTabKey =
-    parseEnumParam(rawTab, TAB_KEYS) ?? "overview";
+  const activeTab: DetailTabKey = parseEnumParam(rawTab, TAB_KEYS) ?? "sop";
 
   const setActiveTab = (nextTab: DetailTabKey) => {
     const next = new URLSearchParams(searchParams);
-    next.set("tab", nextTab);
+    if (nextTab === "sop") {
+      next.delete("tab");
+    } else {
+      next.set("tab", nextTab);
+    }
     setSearchParams(next, { replace: true });
   };
 
@@ -133,19 +155,27 @@ export function PlaybookDetailPage() {
   const [selectedVersionKey, setSelectedVersionKey] = useState<string>("draft");
   const [versionsOpen, setVersionsOpen] = useState(false);
   const [debugOpen, setDebugOpen] = useState(false);
-  const [debugOutputTab, setDebugOutputTab] = useState<"output" | "logs">(
-    "output",
-  );
-  const [debugInputMode, setDebugInputMode] = useState<"form" | "json">("form");
+  const [debugInitialInput, setDebugInitialInput] = useState<Record<
+    string,
+    unknown
+  > | null>(null);
   const [expandedTestId, setExpandedTestId] = useState<string | null>(null);
-  const [playgroundInput, setPlaygroundInput] = useState("{}");
-  const [playgroundResult, setPlaygroundResult] =
-    useState<PlaybookInvokePreviewResult | null>(null);
-  const [activePlaygroundExecution, setActivePlaygroundExecution] = useState<{
-    id: string;
-    traceId: string;
-    status: PlaybookExecutionStatus;
+  const [hoveredTab, setHoveredTab] = useState<DetailTabKey | null>(null);
+  const [outlineOpen, setOutlineOpen] = useState(true);
+  const [activeHeadingId, setActiveHeadingId] = useState<string | null>(null);
+  const [scrollToLine, setScrollToLine] = useState<{
+    line: number;
+    seq: number;
   } | null>(null);
+
+  // Reset outline highlight and pending scroll target when switching playbook, version, or tab
+  useEffect(() => {
+    void pb?.id;
+    void selectedVersionKey;
+    void activeTab;
+    setActiveHeadingId(null);
+    setScrollToLine(null);
+  }, [pb?.id, selectedVersionKey, activeTab]);
 
   useEffect(() => {
     if (!pb) return;
@@ -153,7 +183,7 @@ export function PlaybookDetailPage() {
     if (!pb.publishedVersionId) {
       navigate(
         withTenantQuery(
-          `/ai/playbooks/edit?id=${encodeURIComponent(pb.id)}&step=sop`,
+          `/workspace/playbooks/edit?id=${encodeURIComponent(pb.id)}&step=sop`,
           activeTenantCode,
         ),
         { replace: true },
@@ -161,60 +191,7 @@ export function PlaybookDetailPage() {
       return;
     }
     setSelectedVersionKey(pb.publishedVersionId);
-    const sampleInput =
-      pb.testCases[0]?.input ??
-      buildSampleFromJsonSchema(
-        activeVersion?.inputSchema ?? pb.draftInputSchema,
-      );
-    setPlaygroundInput(JSON.stringify(sampleInput, null, 2));
-    setPlaygroundResult(null);
-    setActivePlaygroundExecution(null);
-  }, [pb, activeVersion, navigate, activeTenantCode]);
-
-  const activeExecId = activePlaygroundExecution?.id;
-
-  useEffect(() => {
-    if (!pb || !activeExecId) return;
-
-    let cancelled = false;
-    const poll = async () => {
-      try {
-        const detail = await fetchPlaybookExecutionByPlaybook(
-          pb.id,
-          activeExecId,
-        );
-        if (cancelled) return;
-        if (isPlaybookExecutionTerminal(detail.status)) {
-          const preview = executionDetailToPreviewResult(detail);
-          setPlaygroundResult(preview);
-          setDebugOutputTab(preview.ok ? "output" : "logs");
-          setActivePlaygroundExecution(null);
-        } else {
-          setActivePlaygroundExecution((prev) =>
-            prev && prev.id === detail.id
-              ? { ...prev, status: detail.status }
-              : prev,
-          );
-        }
-      } catch (error) {
-        if (cancelled) return;
-        message.error(
-          resolveApiErrorMessage(error, t, "executions.msg.loadDetailFailed"),
-        );
-        setActivePlaygroundExecution(null);
-      }
-    };
-
-    const timer = window.setInterval(() => {
-      void poll();
-    }, 600);
-    void poll();
-
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-    };
-  }, [pb, activeExecId, message, t]);
+  }, [pb, navigate, activeTenantCode]);
 
   const toggleStatusMutation = useMutation({
     mutationFn: (status: "published" | "disabled") =>
@@ -231,71 +208,19 @@ export function PlaybookDetailPage() {
     },
   });
 
-  const invokeMutation = useMutation({
-    mutationFn: async () => {
-      if (!pb) throw new Error("Missing playbook");
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(playgroundInput);
-      } catch {
-        throw new Error("__INVALID_JSON__");
-      }
-      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-        throw new Error("__INVALID_JSON__");
-      }
-      return submitPlaybookInvocationRemote(
-        pb.id,
-        parsed as Record<string, unknown>,
-      );
-    },
-    onSuccess(accepted) {
-      setPlaygroundResult(null);
-      setActivePlaygroundExecution({
-        id: accepted.executionId,
-        traceId: accepted.traceId,
-        status: accepted.status,
-      });
-    },
-    onError(error) {
-      if (error instanceof Error && error.message === "__INVALID_JSON__") {
-        message.error(t("playbooks.detail.playgroundInvalidJson"));
-        return;
-      }
-      message.error(
-        resolveApiErrorMessage(error, t, "playbooks.msg.saveFailed"),
-      );
-    },
-  });
+  const inspectedVersion = useMemo(() => {
+    if (!pb) return null;
+    return selectedVersionKey === "draft"
+      ? null
+      : (pb.versions.find((v) => v.id === selectedVersionKey) ?? activeVersion);
+  }, [pb, selectedVersionKey, activeVersion]);
 
-  const cancelPlaygroundMutation = useMutation({
-    mutationFn: async () => {
-      if (!pb || !activePlaygroundExecution) {
-        throw new Error("No active execution");
-      }
-      return cancelPlaybookExecutionByPlaybook(
-        pb.id,
-        activePlaygroundExecution.id,
-      );
-    },
-    onSuccess(detail) {
-      if (isPlaybookExecutionTerminal(detail.status)) {
-        const preview = executionDetailToPreviewResult(detail);
-        setPlaygroundResult(preview);
-        setDebugOutputTab(preview.ok ? "output" : "logs");
-        setActivePlaygroundExecution(null);
-      } else {
-        setActivePlaygroundExecution((prev) =>
-          prev ? { ...prev, status: detail.status } : prev,
-        );
-      }
-      message.success(t("executions.msg.cancelSuccess"));
-    },
-    onError(error) {
-      message.error(
-        resolveApiErrorMessage(error, t, "executions.msg.cancelFailed"),
-      );
-    },
-  });
+  const displaySop =
+    inspectedVersion?.sop ?? activeVersion?.sop ?? pb?.sop ?? "";
+  const sopHeadings = useMemo(
+    () => extractMarkdownOutline(displaySop),
+    [displaySop],
+  );
 
   if (detailQuery.isLoading) {
     return (
@@ -324,7 +249,9 @@ export function PlaybookDetailPage() {
             <Button
               type="primary"
               onClick={() =>
-                navigate(withTenantQuery("/ai/playbooks", activeTenantCode))
+                navigate(
+                  withTenantQuery("/workspace/playbooks", activeTenantCode),
+                )
               }
             >
               {t("playbooks.title")}
@@ -335,12 +262,6 @@ export function PlaybookDetailPage() {
     );
   }
 
-  const inspectedVersion =
-    selectedVersionKey === "draft"
-      ? null
-      : (pb.versions.find((v) => v.id === selectedVersionKey) ?? activeVersion);
-
-  const displaySop = inspectedVersion?.sop ?? activeVersion?.sop ?? pb.sop;
   const displayInputSchema =
     inspectedVersion?.inputSchema ??
     activeVersion?.inputSchema ??
@@ -349,18 +270,21 @@ export function PlaybookDetailPage() {
     inspectedVersion?.outputSchema ??
     activeVersion?.outputSchema ??
     pb.draftOutputSchema;
+  const displayConnectors =
+    inspectedVersion?.connectors ??
+    activeVersion?.connectors ??
+    pb.connectors ??
+    [];
+  const displayPlaybooks =
+    inspectedVersion?.playbooks ??
+    activeVersion?.playbooks ??
+    pb.playbooks ??
+    [];
+  const displayModels =
+    inspectedVersion?.models ?? activeVersion?.models ?? pb.models ?? [];
+  const displayTestCases =
+    inspectedVersion?.testCases ?? activeVersion?.testCases ?? pb.testCases;
   const inspectedCode = inspectedVersion?.code ?? pb.draftCode;
-
-  const sampleInputJson = JSON.stringify(
-    pb.testCases[0]?.input ?? buildSampleFromJsonSchema(displayInputSchema),
-    null,
-    2,
-  );
-  const endpointPath = `/api/v1/playbooks/${pb.code}/invoke`;
-  const curlSnippet = `curl -X POST "${window.location.origin}${endpointPath}" \\
-  -H "Content-Type: application/json" \\
-  -H "Authorization: Bearer <API_TOKEN>" \\
-  -d '${sampleInputJson.replace(/\n\s*/g, " ")}'`;
 
   const copyText = (value: string) => {
     void navigator.clipboard.writeText(value).then(() => {
@@ -368,28 +292,101 @@ export function PlaybookDetailPage() {
     });
   };
 
-  const tabs: Array<{ key: DetailTabKey; label: string }> = [
-    { key: "overview", label: t("playbooks.detail.tab.overview") },
-    { key: "tests", label: t("playbooks.step.tests") },
-    { key: "code", label: t("playbooks.step.code") },
+  const tabs = [
+    {
+      key: "sop" as const,
+      label: t("playbooks.step.sop"),
+      icon: <FileTextOutlined style={{ fontSize: 14 }} />,
+    },
+    {
+      key: "spec" as const,
+      label: t("playbooks.step.spec"),
+      icon: <SchemaIcon size={14} />,
+    },
+    {
+      key: "code" as const,
+      label: t("playbooks.step.code"),
+      icon: <CodeTagIcon size={14} />,
+    },
   ];
 
-  const isDark = mode === "dark";
+  const headerMoreItems: NonNullable<MenuProps["items"]> = [
+    {
+      key: "versions",
+      icon: <HistoryOutlined />,
+      label: t("playbooks.detail.historyVersions"),
+      onClick: () => setVersionsOpen(true),
+    },
+  ];
+  if (canReadAppCredentials) {
+    headerMoreItems.push({
+      key: "app-grants",
+      icon: <KeyOutlined />,
+      label: t("appCredentials.grants.button"),
+      onClick: () => setAppGrantsOpen(true),
+    });
+  }
+  if (canReadExecutions) {
+    headerMoreItems.push({
+      key: "executions",
+      icon: <FileSearchOutlined />,
+      label: t("executions.title"),
+      onClick: () =>
+        navigate(
+          withTenantQuery(
+            `/workspace/executions?playbookId=${encodeURIComponent(pb.id)}`,
+            activeTenantCode,
+          ),
+        ),
+    });
+  }
+  if (canWrite && pb.status === "published") {
+    headerMoreItems.push(
+      { type: "divider" },
+      {
+        key: "disable",
+        icon: <StopOutlined />,
+        label: t("playbooks.action.disable"),
+        danger: true,
+        disabled: toggleStatusMutation.isPending,
+        onClick: () => {
+          modal.confirm({
+            title: t("playbooks.action.disable"),
+            content: t("playbooks.confirm.disable", {
+              name: pb.name,
+            }),
+            okButtonProps: { danger: true },
+            onOk: () => toggleStatusMutation.mutateAsync("disabled"),
+          });
+        },
+      },
+    );
+  } else if (canWrite && pb.status === "disabled" && pb.publishedVersionId) {
+    headerMoreItems.push(
+      { type: "divider" },
+      {
+        key: "enable",
+        icon: <CheckCircleOutlined />,
+        label: t("playbooks.action.enable"),
+        disabled: toggleStatusMutation.isPending,
+        onClick: () => toggleStatusMutation.mutate("published"),
+      },
+    );
+  }
 
   return (
     <PageContainer title={false}>
       <Space direction="vertical" size={16} style={{ width: "100%" }}>
-        {/* Unified Hero Header Card with Integrated Tabs */}
+        {/* Identity Header Card */}
         <Card
           style={{
             borderRadius: token.borderRadiusLG,
             overflow: "hidden",
           }}
-          styles={{ body: { padding: 0 } }}
+          styles={{ body: { padding: "20px 24px" } }}
         >
           <div
             style={{
-              padding: "22px 24px 18px",
               display: "flex",
               alignItems: "flex-start",
               justifyContent: "space-between",
@@ -425,11 +422,37 @@ export function PlaybookDetailPage() {
                   </Tag>
                   {(inspectedVersion?.versionNumber ??
                     pb.publishedVersionNumber) && (
-                    <Tag color="blue" style={{ marginInlineEnd: 0 }}>
-                      v
-                      {inspectedVersion?.versionNumber ??
-                        pb.publishedVersionNumber}
-                    </Tag>
+                    <Tooltip title={t("playbooks.detail.historyVersions")}>
+                      <button
+                        type="button"
+                        onClick={() => setVersionsOpen(true)}
+                        style={{
+                          padding: 0,
+                          border: "none",
+                          background: "transparent",
+                          cursor: "pointer",
+                          display: "inline-flex",
+                        }}
+                      >
+                        <Tag
+                          color="blue"
+                          style={{
+                            marginInlineEnd: 0,
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: 4,
+                            fontFamily: CODE_FONT_FAMILY,
+                          }}
+                        >
+                          <span>
+                            v
+                            {inspectedVersion?.versionNumber ??
+                              pb.publishedVersionNumber}
+                          </span>
+                          <DownOutlined style={{ fontSize: 10 }} />
+                        </Tag>
+                      </button>
+                    </Tooltip>
                   )}
                   {pb.publishedVersionNumber && pb.hasUnpublishedChanges && (
                     <Tag color="warning" style={{ marginInlineEnd: 0 }}>
@@ -512,68 +535,14 @@ export function PlaybookDetailPage() {
 
             <Space size={8} style={{ flexShrink: 0 }} wrap>
               <Button
-                icon={<HistoryOutlined />}
-                onClick={() => setVersionsOpen(true)}
-              >
-                {t("playbooks.detail.historyVersions")}
-              </Button>
-              <Button
                 icon={<PlayCircleOutlined />}
-                onClick={() => setDebugOpen(true)}
+                onClick={() => {
+                  setDebugInitialInput(null);
+                  setDebugOpen(true);
+                }}
               >
                 {t("playbooks.detail.debug")}
               </Button>
-              {canReadAppCredentials && (
-                <Button
-                  icon={<KeyOutlined />}
-                  onClick={() => setAppGrantsOpen(true)}
-                >
-                  {t("appCredentials.grants.button")}
-                </Button>
-              )}
-              {canReadExecutions && (
-                <Button
-                  icon={<HistoryOutlined />}
-                  onClick={() =>
-                    navigate(
-                      withTenantQuery(
-                        `/ai/executions?playbookId=${encodeURIComponent(pb.id)}`,
-                        activeTenantCode,
-                      ),
-                    )
-                  }
-                >
-                  {t("executions.title")}
-                </Button>
-              )}
-              {canWrite && pb.status === "published" && (
-                <Button
-                  danger
-                  loading={toggleStatusMutation.isPending}
-                  onClick={() => {
-                    modal.confirm({
-                      title: t("playbooks.action.disable"),
-                      content: t("playbooks.confirm.disable", {
-                        name: pb.name,
-                      }),
-                      okButtonProps: { danger: true },
-                      onOk: () => toggleStatusMutation.mutateAsync("disabled"),
-                    });
-                  }}
-                >
-                  {t("playbooks.action.disable")}
-                </Button>
-              )}
-              {canWrite &&
-                pb.status === "disabled" &&
-                pb.publishedVersionId && (
-                  <Button
-                    loading={toggleStatusMutation.isPending}
-                    onClick={() => toggleStatusMutation.mutate("published")}
-                  >
-                    {t("playbooks.action.enable")}
-                  </Button>
-                )}
               {canWrite && (
                 <Button
                   type="primary"
@@ -581,7 +550,7 @@ export function PlaybookDetailPage() {
                   onClick={() =>
                     navigate(
                       withTenantQuery(
-                        `/ai/playbooks/edit?id=${encodeURIComponent(pb.id)}&step=sop`,
+                        `/workspace/playbooks/edit?id=${encodeURIComponent(pb.id)}&step=${activeTab}`,
                         activeTenantCode,
                       ),
                     )
@@ -590,86 +559,191 @@ export function PlaybookDetailPage() {
                   {t("playbooks.action.edit")}
                 </Button>
               )}
+              <Dropdown
+                menu={{ items: headerMoreItems }}
+                trigger={["click"]}
+                placement="bottomRight"
+              >
+                <Button icon={<MoreOutlined />} aria-label={t("common.more")} />
+              </Dropdown>
             </Space>
           </div>
+        </Card>
 
-          {/* Integrated Underline Tab Bar */}
+        {/* Independent Full-Width Underline Tab Bar + Active Content */}
+        <div
+          style={{
+            display: "flex",
+            flexDirection: "column",
+            gap: 16,
+          }}
+        >
           <div
+            role="tablist"
             style={{
-              padding: "0 24px",
-              borderTop: `1px solid ${token.colorBorderSecondary}`,
               display: "flex",
               alignItems: "center",
               gap: 24,
+              paddingTop: 4,
+              borderBottom: `1px solid ${token.colorBorderSecondary}`,
             }}
           >
             {tabs.map((tab) => {
               const isActive = activeTab === tab.key;
+              const isHovered = hoveredTab === tab.key;
               return (
                 <button
                   key={tab.key}
                   type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  onMouseEnter={() => setHoveredTab(tab.key)}
+                  onMouseLeave={() =>
+                    setHoveredTab((prev) => (prev === tab.key ? null : prev))
+                  }
                   onClick={() => setActiveTab(tab.key)}
                   style={{
-                    height: 44,
-                    padding: "0 2px",
+                    position: "relative",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 8,
+                    padding: "4px 4px 12px",
+                    marginBottom: -1,
                     border: "none",
-                    borderBottom: `2px solid ${
-                      isActive ? token.colorPrimary : "transparent"
-                    }`,
                     background: "transparent",
-                    color: isActive
-                      ? token.colorPrimary
-                      : token.colorTextSecondary,
-                    fontSize: 13.5,
-                    fontWeight: isActive ? 500 : 400,
+                    color:
+                      isActive || isHovered
+                        ? token.colorText
+                        : token.colorTextSecondary,
+                    fontSize: 14,
+                    fontWeight: isActive ? 600 : 400,
                     cursor: "pointer",
-                    transition: "color 0.16s ease, border-color 0.16s ease",
+                    transition: "color 0.16s ease",
                   }}
                 >
-                  {tab.label}
+                  <span
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      color: isActive ? token.colorPrimary : "inherit",
+                      transition: "color 0.16s ease",
+                    }}
+                  >
+                    {tab.icon}
+                  </span>
+                  <span>{tab.label}</span>
+                  {isActive && (
+                    <span
+                      aria-hidden="true"
+                      style={{
+                        position: "absolute",
+                        left: 0,
+                        right: 0,
+                        bottom: 0,
+                        height: 2,
+                        borderRadius: 999,
+                        background: token.colorPrimary,
+                      }}
+                    />
+                  )}
                 </button>
               );
             })}
           </div>
-        </Card>
 
-        {/* Tab 1: Overview — Left: SOP Specification | Right: Schema + API Invocation */}
-        {activeTab === "overview" && (
-          <div className="pc-detail-overview-grid">
-            {/* Left Column: SOP Specification */}
-            <Card
-              title={
-                <Space size={6}>
-                  <FileTextOutlined
-                    style={{ fontSize: 13, color: token.colorTextSecondary }}
-                  />
-                  <span>{t("playbooks.detail.sopSection")}</span>
-                </Space>
-              }
+          {/* Tab 1: SOP Specification */}
+          {activeTab === "sop" && (
+            <div
               style={{
-                borderRadius: token.borderRadiusLG,
-                overflow: "hidden",
-                height: "100%",
                 display: "flex",
-                flexDirection: "column",
-              }}
-              styles={{
-                header: {
-                  minHeight: 48,
-                  padding: "0 20px",
-                  marginBottom: 0,
-                  flexShrink: 0,
-                },
-                body: { padding: "4px 4px", flex: 1 },
+                alignItems: "flex-start",
+                minWidth: 0,
               }}
             >
-              <SopMarkdownPreview content={displaySop} />
-            </Card>
+              {sopHeadings.length > 0 && (
+                <div
+                  aria-hidden={!outlineOpen}
+                  style={{
+                    position: "sticky",
+                    top: 72,
+                    height: "calc(100vh - 96px)",
+                    width: outlineOpen ? DEFAULT_OUTLINE_WIDTH : 0,
+                    marginRight: outlineOpen ? 16 : 0,
+                    flexShrink: 0,
+                    overflow: "hidden",
+                    opacity: outlineOpen ? 1 : 0,
+                    transform: outlineOpen
+                      ? "translateX(0)"
+                      : "translateX(-12px)",
+                    pointerEvents: outlineOpen ? "auto" : "none",
+                    transition: PANEL_TRANSITION,
+                  }}
+                >
+                  <SopOutlinePane
+                    headings={sopHeadings}
+                    width={DEFAULT_OUTLINE_WIDTH}
+                    activeHeadingId={
+                      activeHeadingId ?? sopHeadings[0]?.id ?? null
+                    }
+                    onSelectHeading={(heading) => {
+                      setActiveHeadingId(heading.id);
+                      setScrollToLine((prev) => ({
+                        line: heading.line,
+                        seq: (prev?.seq ?? 0) + 1,
+                      }));
+                    }}
+                    onClose={() => setOutlineOpen(false)}
+                  />
+                </div>
+              )}
 
-            {/* Right Column: Schema + API Invocation */}
-            <div className="pc-detail-right-col">
-              {/* Card A: Schema */}
+              <Card
+                title={
+                  <Space size={6}>
+                    {sopHeadings.length > 0 && !outlineOpen && (
+                      <Tooltip title={t("playbooks.sop.outlineTitle")}>
+                        <Button
+                          type="text"
+                          size="small"
+                          icon={<UnorderedListOutlined />}
+                          aria-label={t("playbooks.sop.outlineTitle")}
+                          onClick={() => setOutlineOpen(true)}
+                        />
+                      </Tooltip>
+                    )}
+                    <FileTextOutlined
+                      style={{ fontSize: 13, color: token.colorTextSecondary }}
+                    />
+                    <span>{t("playbooks.step.sop")}</span>
+                  </Space>
+                }
+                style={{
+                  flex: 1,
+                  minWidth: 0,
+                  borderRadius: token.borderRadiusLG,
+                  overflow: "hidden",
+                }}
+                styles={{
+                  header: {
+                    minHeight: 48,
+                    padding: "0 20px",
+                    marginBottom: 0,
+                  },
+                  body: { padding: "8px 12px" },
+                }}
+              >
+                <SopMarkdownPreview
+                  content={displaySop}
+                  scrollToLine={scrollToLine}
+                />
+              </Card>
+            </div>
+          )}
+
+          {/* Tab 2: Spec — Schema + Dependencies (Connectors / Sub-playbooks / Models) + Test Suite */}
+          {activeTab === "spec" && (
+            <Space direction="vertical" size={16} style={{ width: "100%" }}>
+              {/* Schema */}
               <Card
                 title={
                   <Space size={6}>
@@ -680,18 +754,14 @@ export function PlaybookDetailPage() {
                 style={{
                   borderRadius: token.borderRadiusLG,
                   overflow: "hidden",
-                  flex: 1,
-                  display: "flex",
-                  flexDirection: "column",
                 }}
                 styles={{
                   header: {
                     minHeight: 48,
                     padding: "0 20px",
                     marginBottom: 0,
-                    flexShrink: 0,
                   },
-                  body: { padding: 0, flex: 1 },
+                  body: { padding: 0 },
                 }}
               >
                 <ReadonlySchemaSection
@@ -703,58 +773,24 @@ export function PlaybookDetailPage() {
                   schema={displayOutputSchema}
                   showTopBorder
                 />
-                {((inspectedVersion?.connectors ?? pb.connectors)?.length ??
-                  0) > 0 && (
-                  <div
-                    style={{
-                      padding: "12px 20px",
-                      borderTop: `1px solid ${token.colorBorderSecondary}`,
-                      display: "flex",
-                      alignItems: "center",
-                      gap: 8,
-                      flexWrap: "wrap",
-                    }}
-                  >
-                    <Text strong style={{ fontSize: 13, marginRight: 4 }}>
-                      {t("menu.connectors")}
-                    </Text>
-                    {(inspectedVersion?.connectors ?? pb.connectors ?? []).map(
-                      (conn) => (
-                        <Tag
-                          key={conn.alias}
-                          color="processing"
-                          style={{ marginInlineEnd: 0 }}
-                        >
-                          {conn.alias}
-                          {conn.connectorVersion !== undefined
-                            ? ` · v${conn.connectorVersion}`
-                            : ""}
-                        </Tag>
-                      ),
-                    )}
-                  </div>
-                )}
               </Card>
 
-              {/* Card B: API Invocation */}
+              {/* Dependencies: Connectors / Sub-playbooks / Models */}
+              <ReadonlyDependenciesCards
+                connectors={displayConnectors}
+                playbooks={displayPlaybooks}
+                models={displayModels}
+              />
+
+              {/* Test Suite */}
               <Card
                 title={
                   <Space size={6}>
-                    <ApiOutlined
+                    <ExperimentOutlined
                       style={{ fontSize: 13, color: token.colorTextSecondary }}
                     />
-                    <span>{t("playbooks.detail.invokeSection")}</span>
+                    <span>{t("playbooks.step.tests")}</span>
                   </Space>
-                }
-                extra={
-                  <Tooltip title={t("playbooks.detail.copyCurl")}>
-                    <Button
-                      size="small"
-                      type="text"
-                      icon={<CopyOutlined />}
-                      onClick={() => copyText(curlSnippet)}
-                    />
-                  </Tooltip>
                 }
                 style={{
                   borderRadius: token.borderRadiusLG,
@@ -766,831 +802,263 @@ export function PlaybookDetailPage() {
                     padding: "0 20px",
                     marginBottom: 0,
                   },
-                  body: { padding: 16 },
+                  body: { padding: 0 },
                 }}
               >
-                <div
-                  style={{
-                    border: `1px solid ${token.colorBorderSecondary}`,
-                    borderRadius: token.borderRadius,
-                    overflow: "hidden",
-                  }}
-                >
-                  <div
-                    style={{
-                      padding: "8px 12px",
-                      background: token.colorFillAlter,
-                      borderBottom: `1px solid ${token.colorBorderSecondary}`,
-                      display: "flex",
-                      alignItems: "center",
-                      gap: 8,
-                    }}
-                  >
-                    <Tag
-                      color="blue"
-                      style={{
-                        marginInlineEnd: 0,
-                        fontSize: 11,
-                        lineHeight: "18px",
-                        fontWeight: 600,
-                      }}
-                    >
-                      POST
-                    </Tag>
-                    <Text
-                      ellipsis={{ tooltip: endpointPath }}
-                      style={{ fontFamily: CODE_FONT_FAMILY, fontSize: 12 }}
-                    >
-                      {endpointPath}
-                    </Text>
+                {displayTestCases.length === 0 ? (
+                  <div style={{ padding: "48px 20px" }}>
+                    <Empty
+                      image={Empty.PRESENTED_IMAGE_SIMPLE}
+                      description={t("playbooks.tests.empty")}
+                    />
                   </div>
-                  <pre
-                    style={{
-                      margin: 0,
-                      padding: "12px 14px",
-                      fontSize: 11.5,
-                      lineHeight: 1.65,
-                      fontFamily: CODE_FONT_FAMILY,
-                      background: token.colorFillAlter,
-                      color: token.colorText,
-                      overflowX: "auto",
-                      whiteSpace: "pre-wrap",
-                      wordBreak: "break-all",
+                ) : (
+                  <Table<PlaybookTestCase>
+                    rowKey="id"
+                    size="middle"
+                    tableLayout="fixed"
+                    scroll={{ x: "max-content" }}
+                    pagination={false}
+                    dataSource={displayTestCases}
+                    onRow={() => ({ style: { cursor: "pointer" } })}
+                    columns={[
+                      {
+                        title: t("playbooks.tests.col.name"),
+                        dataIndex: "name",
+                        width: 260,
+                        render: (name: string) => (
+                          <Text strong style={{ fontSize: 13 }}>
+                            {name}
+                          </Text>
+                        ),
+                      },
+                      {
+                        title: t("playbooks.schema.inputTitle"),
+                        dataIndex: "input",
+                        ellipsis: true,
+                        render: (val: Record<string, unknown>) => (
+                          <Text
+                            type="secondary"
+                            ellipsis
+                            style={{
+                              fontSize: 12,
+                              fontFamily: CODE_FONT_FAMILY,
+                            }}
+                          >
+                            {JSON.stringify(val)}
+                          </Text>
+                        ),
+                      },
+                      {
+                        title: t("playbooks.tests.col.expected"),
+                        dataIndex: "expectedOutput",
+                        ellipsis: true,
+                        render: (val: Record<string, unknown>) => (
+                          <Text
+                            type="secondary"
+                            ellipsis
+                            style={{
+                              fontSize: 12,
+                              fontFamily: CODE_FONT_FAMILY,
+                            }}
+                          >
+                            {JSON.stringify(val)}
+                          </Text>
+                        ),
+                      },
+                      {
+                        title: t("playbooks.col.actions"),
+                        key: "actions",
+                        fixed: "right" as const,
+                        width: 88,
+                        render: (_: unknown, record: PlaybookTestCase) => (
+                          <Tooltip title={t("playbooks.detail.debug")}>
+                            <Button
+                              type="text"
+                              size="small"
+                              icon={<PlayCircleOutlined />}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setDebugInitialInput(record.input);
+                                setDebugOpen(true);
+                              }}
+                            />
+                          </Tooltip>
+                        ),
+                      },
+                    ]}
+                    expandable={{
+                      expandRowByClick: true,
+                      showExpandColumn: false,
+                      expandedRowKeys: expandedTestId ? [expandedTestId] : [],
+                      onExpand: (_expanded, record) => {
+                        setExpandedTestId((prev) =>
+                          prev === record.id ? null : record.id,
+                        );
+                      },
+                      expandedRowRender: (record) => {
+                        const panes = [
+                          {
+                            key: "input",
+                            title: t("playbooks.schema.inputTitle"),
+                            value: record.input,
+                            withRightBorder: true,
+                          },
+                          {
+                            key: "expected",
+                            title: t("playbooks.tests.col.expected"),
+                            value: record.expectedOutput,
+                            withRightBorder: false,
+                          },
+                        ];
+                        return (
+                          <div
+                            style={{
+                              display: "grid",
+                              gridTemplateColumns: "1fr 1fr",
+                              margin: "-12px -16px",
+                              background: token.colorBgContainer,
+                            }}
+                          >
+                            {panes.map((pane) => (
+                              <div
+                                key={pane.key}
+                                style={{
+                                  minWidth: 0,
+                                  borderRight: pane.withRightBorder
+                                    ? `1px solid ${token.colorBorderSecondary}`
+                                    : undefined,
+                                }}
+                              >
+                                <div
+                                  style={{
+                                    padding: "6px 14px",
+                                    background: token.colorFillAlter,
+                                    borderBottom: `1px solid ${token.colorBorderSecondary}`,
+                                  }}
+                                >
+                                  <Text strong style={{ fontSize: 12 }}>
+                                    {pane.title}
+                                  </Text>
+                                </div>
+                                <Editor
+                                  height="200px"
+                                  language="json"
+                                  theme={monacoTheme}
+                                  beforeMount={registerPlaycraftMonacoThemes}
+                                  value={JSON.stringify(pane.value, null, 2)}
+                                  options={READONLY_TEST_CASE_EDITOR_OPTIONS}
+                                />
+                              </div>
+                            ))}
+                          </div>
+                        );
+                      },
                     }}
-                  >
-                    {curlSnippet}
-                  </pre>
-                </div>
-
-                <Button
-                  block
-                  style={{ marginTop: 12 }}
-                  onClick={() => setDebugOpen(true)}
-                >
-                  <Space size={6}>
-                    <span>{t("playbooks.detail.debug")}</span>
-                    <ArrowRightOutlined style={{ fontSize: 12 }} />
-                  </Space>
-                </Button>
-              </Card>
-            </div>
-          </div>
-        )}
-
-        {/* Tab 2: Test Suite (read-only) */}
-        {activeTab === "tests" && (
-          <Card
-            title={
-              <Space size={6}>
-                <ExperimentOutlined
-                  style={{ fontSize: 13, color: token.colorTextSecondary }}
-                />
-                <span>{t("playbooks.step.tests")}</span>
-              </Space>
-            }
-            style={{
-              borderRadius: token.borderRadiusLG,
-              overflow: "hidden",
-            }}
-            styles={{
-              header: {
-                minHeight: 48,
-                padding: "0 20px",
-                marginBottom: 0,
-              },
-              body: { padding: 0 },
-            }}
-          >
-            {pb.testCases.length === 0 ? (
-              <div style={{ padding: "48px 20px" }}>
-                <Empty
-                  image={Empty.PRESENTED_IMAGE_SIMPLE}
-                  description={t("playbooks.tests.empty")}
-                />
-              </div>
-            ) : (
-              <Table<PlaybookTestCase>
-                rowKey="id"
-                size="middle"
-                tableLayout="fixed"
-                pagination={false}
-                dataSource={pb.testCases}
-                onRow={() => ({ style: { cursor: "pointer" } })}
-                columns={[
-                  {
-                    title: t("playbooks.tests.col.name"),
-                    dataIndex: "name",
-                    width: 260,
-                    render: (name: string) => (
-                      <Text strong style={{ fontSize: 13 }}>
-                        {name}
-                      </Text>
-                    ),
-                  },
-                  {
-                    title: t("playbooks.schema.inputTitle"),
-                    dataIndex: "input",
-                    ellipsis: true,
-                    render: (val: Record<string, unknown>) => (
-                      <Text
-                        type="secondary"
-                        ellipsis
-                        style={{ fontSize: 12, fontFamily: CODE_FONT_FAMILY }}
-                      >
-                        {JSON.stringify(val)}
-                      </Text>
-                    ),
-                  },
-                  {
-                    title: t("playbooks.tests.col.expected"),
-                    dataIndex: "expectedOutput",
-                    ellipsis: true,
-                    render: (val: Record<string, unknown>) => (
-                      <Text
-                        type="secondary"
-                        ellipsis
-                        style={{ fontSize: 12, fontFamily: CODE_FONT_FAMILY }}
-                      >
-                        {JSON.stringify(val)}
-                      </Text>
-                    ),
-                  },
-                  {
-                    title: t("playbooks.col.actions"),
-                    key: "actions",
-                    width: 88,
-                    render: (_: unknown, record: PlaybookTestCase) => (
-                      <Tooltip title={t("playbooks.detail.debug")}>
-                        <Button
-                          type="text"
-                          size="small"
-                          icon={<PlayCircleOutlined />}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setPlaygroundInput(
-                              JSON.stringify(record.input, null, 2),
-                            );
-                            setPlaygroundResult(null);
-                            setDebugOpen(true);
-                          }}
-                        />
-                      </Tooltip>
-                    ),
-                  },
-                ]}
-                expandable={{
-                  expandRowByClick: true,
-                  showExpandColumn: false,
-                  expandedRowKeys: expandedTestId ? [expandedTestId] : [],
-                  onExpand: (_expanded, record) => {
-                    setExpandedTestId((prev) =>
-                      prev === record.id ? null : record.id,
-                    );
-                  },
-                  expandedRowRender: (record) => (
-                    <div
-                      style={{
-                        display: "grid",
-                        gridTemplateColumns: "1fr 1fr",
-                        margin: "-12px -16px",
-                        background: token.colorBgContainer,
-                      }}
-                    >
-                      <div
-                        style={{
-                          minWidth: 0,
-                          borderRight: `1px solid ${token.colorBorderSecondary}`,
-                        }}
-                      >
-                        <div
-                          style={{
-                            padding: "6px 14px",
-                            background: token.colorFillAlter,
-                            borderBottom: `1px solid ${token.colorBorderSecondary}`,
-                          }}
-                        >
-                          <Text strong style={{ fontSize: 12 }}>
-                            {t("playbooks.schema.inputTitle")}
-                          </Text>
-                        </div>
-                        <Editor
-                          height="200px"
-                          language="json"
-                          theme={monacoTheme}
-                          beforeMount={registerPlaycraftMonacoThemes}
-                          value={JSON.stringify(record.input, null, 2)}
-                          options={{
-                            readOnly: true,
-                            contextmenu: false,
-                            fixedOverflowWidgets: true,
-                            minimap: { enabled: false },
-                            ...MONACO_GUTTER_OPTIONS,
-                            fontFamily: CODE_FONT_FAMILY,
-                            fontSize: 13,
-                            lineHeight: 22,
-                            tabSize: 2,
-                            padding: { top: 10, bottom: 10 },
-                            unicodeHighlight: {
-                              ambiguousCharacters: false,
-                              invisibleCharacters: false,
-                            },
-                            scrollBeyondLastLine: false,
-                            scrollbar: { alwaysConsumeMouseWheel: false },
-                            automaticLayout: true,
-                          }}
-                        />
-                      </div>
-                      <div style={{ minWidth: 0 }}>
-                        <div
-                          style={{
-                            padding: "6px 14px",
-                            background: token.colorFillAlter,
-                            borderBottom: `1px solid ${token.colorBorderSecondary}`,
-                          }}
-                        >
-                          <Text strong style={{ fontSize: 12 }}>
-                            {t("playbooks.tests.col.expected")}
-                          </Text>
-                        </div>
-                        <Editor
-                          height="200px"
-                          language="json"
-                          theme={monacoTheme}
-                          beforeMount={registerPlaycraftMonacoThemes}
-                          value={JSON.stringify(record.expectedOutput, null, 2)}
-                          options={{
-                            readOnly: true,
-                            contextmenu: false,
-                            fixedOverflowWidgets: true,
-                            minimap: { enabled: false },
-                            ...MONACO_GUTTER_OPTIONS,
-                            fontFamily: CODE_FONT_FAMILY,
-                            fontSize: 13,
-                            lineHeight: 22,
-                            tabSize: 2,
-                            padding: { top: 10, bottom: 10 },
-                            unicodeHighlight: {
-                              ambiguousCharacters: false,
-                              invisibleCharacters: false,
-                            },
-                            scrollBeyondLastLine: false,
-                            scrollbar: { alwaysConsumeMouseWheel: false },
-                            automaticLayout: true,
-                          }}
-                        />
-                      </div>
-                    </div>
-                  ),
-                }}
-              />
-            )}
-          </Card>
-        )}
-
-        {/* Tab 3: Code — Full-width Read-only Code Viewer */}
-        {activeTab === "code" && (
-          <Card
-            title={
-              <Space size={6}>
-                <CodeTagIcon size={14} color={token.colorTextSecondary} />
-                <span>{t("playbooks.step.code")}</span>
-              </Space>
-            }
-            extra={
-              <Space size={8}>
-                {pb.references.map((ref) => (
-                  <Tag
-                    key={ref.code}
-                    color="geekblue"
-                    style={{ marginInlineEnd: 0 }}
-                  >
-                    {ref.code}@v{ref.versionNumber}
-                  </Tag>
-                ))}
-                <Tooltip title={t("playbooks.detail.copyCode")}>
-                  <Button
-                    size="small"
-                    type="text"
-                    icon={<CopyOutlined />}
-                    onClick={() => copyText(inspectedCode)}
                   />
-                </Tooltip>
-              </Space>
-            }
-            style={{
-              height: "calc(100vh - 96px)",
-              minHeight: 520,
-              display: "flex",
-              flexDirection: "column",
-              borderRadius: token.borderRadiusLG,
-              overflow: "hidden",
-            }}
-            styles={{
-              header: {
-                minHeight: 48,
-                padding: "0 20px",
-                marginBottom: 0,
-                flexShrink: 0,
-              },
-              body: {
-                padding: 0,
-                flex: 1,
-                minHeight: 0,
-              },
-            }}
-          >
-            <Editor
-              height="100%"
-              language="typescript"
-              theme={monacoTheme}
-              beforeMount={registerPlaycraftMonacoThemes}
-              value={inspectedCode}
-              options={{
-                readOnly: true,
-                contextmenu: false,
-                fixedOverflowWidgets: true,
-                minimap: { enabled: false },
-                ...MONACO_GUTTER_OPTIONS,
-                fontFamily: CODE_FONT_FAMILY,
-                fontSize: 13,
-                lineHeight: 22,
-                tabSize: 2,
-                padding: { top: 12, bottom: 12 },
-                unicodeHighlight: {
-                  ambiguousCharacters: false,
-                  invisibleCharacters: false,
-                },
-                scrollBeyondLastLine: false,
-                scrollbar: { alwaysConsumeMouseWheel: false },
-                automaticLayout: true,
+                )}
+              </Card>
+            </Space>
+          )}
+
+          {/* Tab 3: Code — Full-width Read-only Code Viewer */}
+          {activeTab === "code" && (
+            <Card
+              title={
+                <Space size={6}>
+                  <CodeTagIcon size={14} color={token.colorTextSecondary} />
+                  <span>{t("playbooks.step.code")}</span>
+                </Space>
+              }
+              extra={
+                <Space size={8}>
+                  {pb.references.map((ref) => (
+                    <Tag
+                      key={ref.code}
+                      color="geekblue"
+                      style={{ marginInlineEnd: 0 }}
+                    >
+                      {ref.code}@v{ref.versionNumber}
+                    </Tag>
+                  ))}
+                  <Tooltip title={t("playbooks.detail.copyCode")}>
+                    <Button
+                      size="small"
+                      type="text"
+                      icon={<CopyOutlined />}
+                      onClick={() => copyText(inspectedCode)}
+                    />
+                  </Tooltip>
+                </Space>
+              }
+              style={{
+                height: "calc(100vh - 96px)",
+                minHeight: 520,
+                display: "flex",
+                flexDirection: "column",
+                borderRadius: token.borderRadiusLG,
+                overflow: "hidden",
               }}
-            />
-          </Card>
-        )}
+              styles={{
+                header: {
+                  minHeight: 48,
+                  padding: "0 20px",
+                  marginBottom: 0,
+                  flexShrink: 0,
+                },
+                body: {
+                  padding: 0,
+                  flex: 1,
+                  minHeight: 0,
+                },
+              }}
+            >
+              <Editor
+                height="100%"
+                language="typescript"
+                theme={monacoTheme}
+                beforeMount={registerPlaycraftMonacoThemes}
+                value={inspectedCode}
+                options={READONLY_CODE_EDITOR_OPTIONS}
+              />
+            </Card>
+          )}
+        </div>
       </Space>
 
-      {/* Version History Drawer (applies across SOP, Schema & Code) */}
+      {/* Version History Drawer (applies across SOP, Spec & Code) */}
       <Drawer
         title={t("playbooks.detail.historyVersions")}
         open={versionsOpen}
         width={420}
         onClose={() => setVersionsOpen(false)}
       >
-        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-          {pb.versions.map((v) => {
-            const isSelected = selectedVersionKey === v.id;
-            const isLive = v.id === pb.publishedVersionId;
-            return (
-              <button
-                key={v.id}
-                type="button"
-                onClick={() => {
-                  setSelectedVersionKey(v.id);
-                  setVersionsOpen(false);
-                }}
-                style={{
-                  width: "100%",
-                  textAlign: "left",
-                  padding: "12px 14px",
-                  borderRadius: token.borderRadiusLG,
-                  border: `1px solid ${
-                    isSelected
-                      ? token.colorPrimaryBorder
-                      : token.colorBorderSecondary
-                  }`,
-                  background: isSelected
-                    ? token.colorPrimaryBg
-                    : token.colorBgContainer,
-                  cursor: "pointer",
-                  transition: "background 0.15s ease, border-color 0.15s ease",
-                }}
-              >
-                <div
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    gap: 8,
-                  }}
-                >
-                  <Text strong style={{ fontSize: 14 }}>
-                    v{v.versionNumber}
-                  </Text>
-                  {isLive && (
-                    <Tag
-                      color="success"
-                      style={{ marginInlineEnd: 0, fontSize: 11.5 }}
-                    >
-                      {t("playbooks.versions.active")}
-                    </Tag>
-                  )}
-                </div>
-                <Text
-                  type="secondary"
-                  style={{
-                    fontSize: 12.5,
-                    display: "block",
-                    marginTop: 6,
-                  }}
-                >
-                  {v.changelog}
-                </Text>
-                <Text
-                  type="secondary"
-                  style={{
-                    fontSize: 11.5,
-                    display: "block",
-                    marginTop: 6,
-                  }}
-                >
-                  {v.createdBy} · {new Date(v.createdAt).toLocaleString()}
-                </Text>
-              </button>
-            );
-          })}
-        </div>
+        <VersionTimeline
+          items={pb.versions.map((v) => ({
+            id: v.id,
+            versionNumber: v.versionNumber,
+            changelog: v.changelog,
+            createdBy: v.createdBy,
+            createdAt: v.createdAt,
+            isCurrent: v.id === pb.publishedVersionId,
+          }))}
+          selectedId={selectedVersionKey}
+          emptyDescription={t("playbooks.versions.empty")}
+          onSelect={(item) => {
+            setSelectedVersionKey(item.id);
+            setVersionsOpen(false);
+          }}
+        />
       </Drawer>
 
       {/* Slide-out Run Drawer */}
-      <Drawer
-        title={t("playbooks.detail.debug")}
+      <PlaybookRunDrawer
         open={debugOpen}
-        width={620}
+        playbookId={pb.id}
+        inputSchema={activeVersion?.inputSchema ?? pb.draftInputSchema}
+        initialInput={debugInitialInput ?? pb.testCases[0]?.input ?? null}
         onClose={() => setDebugOpen(false)}
-        styles={{
-          body: { padding: 0, display: "flex", flexDirection: "column" },
-        }}
-      >
-        {/* Input JSON Section */}
-        <div
-          style={{
-            display: "flex",
-            flexDirection: "column",
-            flex: 1,
-            minHeight: 260,
-            borderBottom: `1px solid ${token.colorBorderSecondary}`,
-          }}
-        >
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              padding: "10px 20px",
-              background: token.colorFillAlter,
-              borderBottom: `1px solid ${token.colorBorderSecondary}`,
-            }}
-          >
-            <Space size={8}>
-              <Text strong style={{ fontSize: 13 }}>
-                {t("playbooks.schema.inputTitle")}
-              </Text>
-              <Segmented
-                size="small"
-                value={debugInputMode}
-                options={[
-                  { label: t("playbooks.detail.inputModeForm"), value: "form" },
-                  { label: "JSON", value: "json" },
-                ]}
-                onChange={(val) => setDebugInputMode(val as "form" | "json")}
-              />
-              {pb.testCases.length > 0 && (
-                <Select
-                  size="small"
-                  allowClear={false}
-                  placeholder={t("playbooks.detail.playgroundLoadCase")}
-                  style={{ width: 150 }}
-                  options={pb.testCases.map((tc) => ({
-                    label: tc.name,
-                    value: tc.id,
-                  }))}
-                  onChange={(tcId) => {
-                    const chosen = pb.testCases.find((tc) => tc.id === tcId);
-                    if (chosen) {
-                      setPlaygroundInput(JSON.stringify(chosen.input, null, 2));
-                      setPlaygroundResult(null);
-                    }
-                  }}
-                />
-              )}
-            </Space>
-            <Space size={8}>
-              {activePlaygroundExecution && (
-                <>
-                  <Tag color="processing" style={{ marginInlineEnd: 0 }}>
-                    {t(
-                      `executions.status.${activePlaygroundExecution.status}` as MessageKey,
-                    )}
-                  </Tag>
-                  {activePlaygroundExecution.status !== "cancelling" && (
-                    <Button
-                      size="small"
-                      danger
-                      loading={cancelPlaygroundMutation.isPending}
-                      onClick={() => cancelPlaygroundMutation.mutate()}
-                    >
-                      {t("executions.action.cancel")}
-                    </Button>
-                  )}
-                </>
-              )}
-              <Button
-                size="small"
-                type="primary"
-                icon={<PlayCircleOutlined />}
-                loading={
-                  invokeMutation.isPending || Boolean(activePlaygroundExecution)
-                }
-                onClick={() => invokeMutation.mutate()}
-              >
-                {t("playbooks.detail.playgroundRun")}
-              </Button>
-            </Space>
-          </div>
-          <div style={{ flex: 1, minHeight: 220, overflow: "hidden" }}>
-            {debugInputMode === "form" ? (
-              <PlaygroundInputForm
-                schema={activeVersion?.inputSchema ?? pb.draftInputSchema}
-                value={(() => {
-                  try {
-                    const parsed = JSON.parse(playgroundInput);
-                    if (
-                      parsed &&
-                      typeof parsed === "object" &&
-                      !Array.isArray(parsed)
-                    ) {
-                      return parsed as Record<string, unknown>;
-                    }
-                  } catch {
-                    // fall back to empty object
-                  }
-                  return {};
-                })()}
-                onChange={(nextObj) =>
-                  setPlaygroundInput(JSON.stringify(nextObj, null, 2))
-                }
-              />
-            ) : (
-              <Editor
-                height="100%"
-                language="json"
-                theme={monacoTheme}
-                beforeMount={registerPlaycraftMonacoThemes}
-                value={playgroundInput}
-                onChange={(val) => setPlaygroundInput(val ?? "")}
-                options={{
-                  contextmenu: false,
-                  fixedOverflowWidgets: true,
-                  minimap: { enabled: false },
-                  ...MONACO_GUTTER_OPTIONS,
-                  fontFamily: CODE_FONT_FAMILY,
-                  fontSize: 13,
-                  lineHeight: 22,
-                  tabSize: 2,
-                  padding: { top: 12, bottom: 12 },
-                  unicodeHighlight: {
-                    ambiguousCharacters: false,
-                    invisibleCharacters: false,
-                  },
-                  scrollBeyondLastLine: false,
-                  scrollbar: { alwaysConsumeMouseWheel: false },
-                  automaticLayout: true,
-                }}
-              />
-            )}
-          </div>
-        </div>
-
-        {/* Output & Logs Section */}
-        <div
-          style={{
-            display: "flex",
-            flexDirection: "column",
-            flex: 1,
-            minHeight: 260,
-          }}
-        >
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              padding: "0 20px 0 12px",
-              background: token.colorFillAlter,
-              borderBottom: `1px solid ${token.colorBorderSecondary}`,
-            }}
-          >
-            <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
-              {(
-                [
-                  {
-                    key: "output",
-                    label: t("playbooks.detail.playgroundOutput"),
-                  },
-                  {
-                    key: "logs",
-                    label: t("playbooks.verify.tabLogs"),
-                  },
-                ] as const
-              ).map((tab) => {
-                const active = debugOutputTab === tab.key;
-                return (
-                  <button
-                    key={tab.key}
-                    type="button"
-                    onClick={() => setDebugOutputTab(tab.key)}
-                    style={{
-                      height: 40,
-                      padding: "0 10px",
-                      border: "none",
-                      borderBottom: `2px solid ${
-                        active ? token.colorPrimary : "transparent"
-                      }`,
-                      background: "transparent",
-                      color: active
-                        ? token.colorText
-                        : token.colorTextSecondary,
-                      fontSize: 13,
-                      fontWeight: active ? 500 : 400,
-                      cursor: "pointer",
-                      transition: "color 0.15s ease, border-color 0.15s ease",
-                    }}
-                  >
-                    {tab.label}
-                  </button>
-                );
-              })}
-            </div>
-            {playgroundResult && (
-              <Space size={8}>
-                {playgroundResult.traceId && (
-                  <Text
-                    type="secondary"
-                    code
-                    copyable={{ text: playgroundResult.traceId }}
-                    style={{ fontSize: 11.5 }}
-                  >
-                    {t("executions.drawer.traceId")}: {playgroundResult.traceId}
-                  </Text>
-                )}
-                {playgroundResult.ok ? (
-                  <CheckCircleFilled
-                    style={{ color: token.colorSuccess, fontSize: 13 }}
-                  />
-                ) : (
-                  <CloseCircleFilled
-                    style={{ color: token.colorError, fontSize: 13 }}
-                  />
-                )}
-                <Text
-                  type="secondary"
-                  style={{
-                    fontSize: 12,
-                    fontVariantNumeric: "tabular-nums",
-                  }}
-                >
-                  {playgroundResult.durationMs} ms
-                </Text>
-              </Space>
-            )}
-          </div>
-          <div
-            style={{
-              flex: 1,
-              minHeight: 220,
-              display: "flex",
-              flexDirection: "column",
-              overflowY: "auto",
-            }}
-          >
-            {playgroundResult ? (
-              debugOutputTab === "output" ? (
-                playgroundResult.ok ? (
-                  <Editor
-                    height="100%"
-                    language="json"
-                    theme={monacoTheme}
-                    beforeMount={registerPlaycraftMonacoThemes}
-                    value={JSON.stringify(
-                      playgroundResult.output ?? {},
-                      null,
-                      2,
-                    )}
-                    options={{
-                      readOnly: true,
-                      contextmenu: false,
-                      fixedOverflowWidgets: true,
-                      minimap: { enabled: false },
-                      ...MONACO_GUTTER_OPTIONS,
-                      fontFamily: CODE_FONT_FAMILY,
-                      fontSize: 13,
-                      lineHeight: 22,
-                      tabSize: 2,
-                      padding: { top: 12, bottom: 12 },
-                      unicodeHighlight: {
-                        ambiguousCharacters: false,
-                        invisibleCharacters: false,
-                      },
-                      scrollBeyondLastLine: false,
-                      scrollbar: { alwaysConsumeMouseWheel: false },
-                      automaticLayout: true,
-                    }}
-                  />
-                ) : (
-                  <div style={{ padding: 20 }}>
-                    <Text type="danger" style={{ fontSize: 13 }}>
-                      {playgroundResult.error}
-                    </Text>
-                  </div>
-                )
-              ) : (
-                <div
-                  style={{
-                    padding: "12px 20px",
-                    fontFamily: CODE_FONT_FAMILY,
-                    fontSize: 12,
-                    lineHeight: "22px",
-                  }}
-                >
-                  {playgroundResult.logs.map((entry, idx) => {
-                    const levelStyle = (
-                      {
-                        error: { color: token.colorError, tag: "error" },
-                        warn: { color: token.colorWarning, tag: "warning" },
-                        success: { color: token.colorSuccess, tag: "success" },
-                        info: { color: token.colorText, tag: "blue" },
-                      } as const
-                    )[entry.level];
-                    return (
-                      <div
-                        key={`${entry.timestamp}-${idx}`}
-                        style={{
-                          display: "flex",
-                          flexDirection: "column",
-                          gap: 4,
-                          paddingBottom: 6,
-                          color: levelStyle.color,
-                        }}
-                      >
-                        <div style={{ display: "flex", gap: 10 }}>
-                          <span
-                            style={{
-                              color: token.colorTextQuaternary,
-                              flexShrink: 0,
-                              fontVariantNumeric: "tabular-nums",
-                            }}
-                          >
-                            [{entry.timestamp}]
-                          </span>
-                          <Tag
-                            color={levelStyle.tag}
-                            style={{ marginInlineEnd: 0, flexShrink: 0 }}
-                          >
-                            {entry.level.toUpperCase()}
-                          </Tag>
-                          <span style={{ wordBreak: "break-word" }}>
-                            {entry.message}
-                          </span>
-                        </div>
-                        {entry.data !== undefined && entry.data !== null && (
-                          <pre
-                            style={{
-                              margin: 0,
-                              marginLeft: 76,
-                              padding: "6px 8px",
-                              background: token.colorFillQuaternary,
-                              borderRadius: token.borderRadiusSM,
-                              overflowX: "auto",
-                              fontSize: 11,
-                              color: token.colorText,
-                            }}
-                          >
-                            {JSON.stringify(entry.data, null, 2)}
-                          </pre>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              )
-            ) : (
-              <div
-                style={{
-                  flex: 1,
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                }}
-              >
-                <Empty
-                  image={Empty.PRESENTED_IMAGE_SIMPLE}
-                  description={t("playbooks.detail.playgroundEmpty")}
-                />
-              </div>
-            )}
-          </div>
-        </div>
-      </Drawer>
+      />
 
       <PlaybookAppCredentialsDrawer
         open={appGrantsOpen}

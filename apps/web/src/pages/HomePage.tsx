@@ -5,7 +5,7 @@ import { useAuth } from "../auth/AuthContext.tsx";
 import { useI18n } from "../preferences/I18nContext.tsx";
 
 export interface HomePageProps {
-  readonly scope?: "all" | "ai" | "admin";
+  readonly scope?: "all" | "workspace" | "integrations" | "access" | "system";
 }
 
 export function HomePage({ scope = "all" }: HomePageProps) {
@@ -15,45 +15,51 @@ export function HomePage({ scope = "all" }: HomePageProps) {
   const location = useLocation();
   const suffix = location.search;
 
-  if (scope !== "admin" && hasPermission("playbook:read")) {
-    return <Navigate to={`/ai/playbooks${suffix}`} replace />;
+  const allow = (target: NonNullable<HomePageProps["scope"]>) =>
+    scope === "all" || scope === target;
+
+  if (allow("workspace")) {
+    if (hasPermission("playbook:read")) {
+      return <Navigate to={`/workspace/playbooks${suffix}`} replace />;
+    }
+    if (hasPermission("playbook_execution:read")) {
+      return <Navigate to={`/workspace/executions${suffix}`} replace />;
+    }
   }
 
-  if (scope !== "admin" && hasPermission("playbook_execution:read")) {
-    return <Navigate to={`/ai/executions${suffix}`} replace />;
+  if (allow("integrations")) {
+    if (hasPermission("connector:read")) {
+      return <Navigate to={`/integrations/connectors${suffix}`} replace />;
+    }
+    if (hasPermission("model:read")) {
+      return <Navigate to={`/integrations/models${suffix}`} replace />;
+    }
   }
 
-  if (scope !== "admin" && hasPermission("model:read")) {
-    return <Navigate to={`/ai/model-providers${suffix}`} replace />;
-  }
-
-  if (scope !== "ai") {
+  if (allow("access")) {
     if (hasPermission("member:read")) {
-      return <Navigate to={`/admin/members${suffix}`} replace />;
+      return <Navigate to={`/access/members${suffix}`} replace />;
     }
-
-    if (hasPermission("user:read")) {
-      return <Navigate to={`/admin/users${suffix}`} replace />;
-    }
-
-    if (hasPermission("tenant:read")) {
-      return <Navigate to={`/admin/tenants${suffix}`} replace />;
-    }
-
     if (hasPermission("role:read")) {
-      return <Navigate to={`/admin/roles${suffix}`} replace />;
+      return <Navigate to={`/access/roles${suffix}`} replace />;
     }
-
+    if (hasPermission("user:read")) {
+      return <Navigate to={`/access/users${suffix}`} replace />;
+    }
+    if (hasPermission("tenant:read")) {
+      return <Navigate to={`/access/tenants${suffix}`} replace />;
+    }
     if (hasPermission("app_credential:read")) {
-      return <Navigate to={`/admin/app-credentials${suffix}`} replace />;
+      return <Navigate to={`/access/app-credentials${suffix}`} replace />;
     }
+  }
 
+  if (allow("system")) {
     if (hasPermission("job:read")) {
-      return <Navigate to={`/admin/jobs${suffix}`} replace />;
+      return <Navigate to={`/system/jobs${suffix}`} replace />;
     }
-
     if (hasPermission("operation_log:read")) {
-      return <Navigate to={`/admin/operation-logs${suffix}`} replace />;
+      return <Navigate to={`/system/operation-logs${suffix}`} replace />;
     }
   }
 

@@ -1,4 +1,4 @@
-import { DownOutlined } from "@ant-design/icons";
+import { DownOutlined, StopOutlined } from "@ant-design/icons";
 import {
   type ActionType,
   PageContainer,
@@ -399,6 +399,7 @@ export function PlaybookExecutionsPage() {
         const moreItems: MenuProps["items"] = [
           {
             key: "cancel",
+            icon: <StopOutlined />,
             label: t("executions.action.cancel"),
             danger: true,
             onClick: () => {

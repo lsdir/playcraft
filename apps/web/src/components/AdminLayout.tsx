@@ -1,6 +1,8 @@
 import {
   ApartmentOutlined,
   ApiOutlined,
+  AppstoreOutlined,
+  ClusterOutlined,
   DeploymentUnitOutlined,
   DownOutlined,
   FileSearchOutlined,
@@ -12,7 +14,6 @@ import {
   ScheduleOutlined,
   SettingOutlined,
   TeamOutlined,
-  ThunderboltOutlined,
   UserOutlined,
 } from "@ant-design/icons";
 import { type MenuDataItem, ProLayout } from "@ant-design/pro-components";
@@ -106,20 +107,20 @@ export function AdminLayout() {
     switchTenant,
   ]);
 
-  const aiChildren: MenuDataItem[] = [];
+  const workspaceChildren: MenuDataItem[] = [];
   if (hasPermission("playbook:read")) {
-    aiChildren.push({
-      path: "/ai/playbooks",
-      name: t("menu.playbooks"),
+    workspaceChildren.push({
+      path: "/workspace/playbooks",
+      name: t("menu.playbooksManage"),
       icon: <FunctionOutlined />,
       children: [
         {
-          path: "/ai/playbooks/detail",
+          path: "/workspace/playbooks/detail",
           name: t("playbooks.detailTitle"),
           hideInMenu: true,
         },
         {
-          path: "/ai/playbooks/edit",
+          path: "/workspace/playbooks/edit",
           name: t("playbooks.editorTitle"),
           hideInMenu: true,
         },
@@ -127,109 +128,137 @@ export function AdminLayout() {
     });
   }
   if (hasPermission("playbook_execution:read")) {
-    aiChildren.push({
-      path: "/ai/executions",
+    workspaceChildren.push({
+      path: "/workspace/executions",
       name: t("menu.playbookExecutions"),
       icon: <HistoryOutlined />,
     });
   }
-  if (hasPermission("model:read")) {
-    aiChildren.push({
-      path: "/ai/model-providers",
-      name: t("menu.models"),
-      icon: <DeploymentUnitOutlined />,
-    });
-  }
+
+  const integrationChildren: MenuDataItem[] = [];
   if (hasPermission("connector:read")) {
-    aiChildren.push({
-      path: "/ai/connectors",
+    integrationChildren.push({
+      path: "/integrations/connectors",
       name: t("menu.connectors"),
       icon: <ApiOutlined />,
       children: [
         {
-          path: "/ai/connectors/detail",
+          path: "/integrations/connectors/detail",
           name: t("connectors.detailTitle"),
           hideInMenu: true,
         },
         {
-          path: "/ai/connectors/edit",
+          path: "/integrations/connectors/edit",
           name: t("connectors.editorTitle"),
           hideInMenu: true,
         },
       ],
     });
   }
+  if (hasPermission("model:read")) {
+    integrationChildren.push({
+      path: "/integrations/models",
+      name: t("menu.models"),
+      icon: <DeploymentUnitOutlined />,
+    });
+  }
 
-  const adminChildren: MenuDataItem[] = [];
-  if (hasPermission("tenant:read")) {
-    adminChildren.push({
-      path: "/admin/tenants",
-      name: t("menu.tenants"),
-      icon: <ApartmentOutlined />,
-    });
-  }
-  if (hasPermission("user:read")) {
-    adminChildren.push({
-      path: "/admin/users",
-      name: t("menu.users"),
-      icon: <UserOutlined />,
-    });
-  }
+  const accessChildren: MenuDataItem[] = [];
   if (hasPermission("member:read")) {
-    adminChildren.push({
-      path: "/admin/members",
+    accessChildren.push({
+      path: "/access/members",
       name: t("menu.members"),
       icon: <TeamOutlined />,
     });
   }
   if (hasPermission("role:read")) {
-    adminChildren.push({
-      path: "/admin/roles",
+    accessChildren.push({
+      path: "/access/roles",
       name: t("menu.roles"),
       icon: <SafetyCertificateOutlined />,
     });
   }
+  if (hasPermission("user:read")) {
+    accessChildren.push({
+      path: "/access/users",
+      name: t("menu.users"),
+      icon: <UserOutlined />,
+    });
+  }
+  if (hasPermission("tenant:read")) {
+    accessChildren.push({
+      path: "/access/tenants",
+      name: t("menu.tenants"),
+      icon: <ApartmentOutlined />,
+    });
+  }
   if (hasPermission("app_credential:read")) {
-    adminChildren.push({
-      path: "/admin/app-credentials",
+    accessChildren.push({
+      path: "/access/app-credentials",
       name: t("menu.appCredentials"),
       icon: <KeyOutlined />,
     });
   }
+
+  const systemChildren: MenuDataItem[] = [];
   if (hasPermission("job:read")) {
-    adminChildren.push({
-      path: "/admin/jobs",
+    systemChildren.push({
+      path: "/system/jobs",
       name: t("menu.jobs"),
       icon: <ScheduleOutlined />,
     });
   }
   if (hasPermission("operation_log:read")) {
-    adminChildren.push({
-      path: "/admin/operation-logs",
+    systemChildren.push({
+      path: "/system/operation-logs",
       name: t("menu.operationLogs"),
       icon: <FileSearchOutlined />,
     });
   }
 
-  const visibleMenuCount = aiChildren.length + adminChildren.length;
+  const visibleMenuCount =
+    workspaceChildren.length +
+    integrationChildren.length +
+    accessChildren.length +
+    systemChildren.length;
   const routes: MenuDataItem[] = [
-    ...(aiChildren.length > 0
+    ...(workspaceChildren.length > 0
       ? [
           {
-            path: "/ai",
-            name: t("menu.ai"),
-            icon: <ThunderboltOutlined />,
-            children: aiChildren,
+            path: "/workspace",
+            name: t("menu.workspace"),
+            icon: <AppstoreOutlined />,
+            children: workspaceChildren,
           },
         ]
       : []),
-    ...(adminChildren.length > 0
+    ...(integrationChildren.length > 0
       ? [
           {
-            path: "/admin",
-            name: t("menu.admin"),
+            path: "/integrations",
+            name: t("menu.integrations"),
+            icon: <ClusterOutlined />,
+            children: integrationChildren,
+          },
+        ]
+      : []),
+    ...(accessChildren.length > 0
+      ? [
+          {
+            path: "/access",
+            name: t("menu.access"),
+            icon: <TeamOutlined />,
+            children: accessChildren,
+          },
+        ]
+      : []),
+    ...(systemChildren.length > 0
+      ? [
+          {
+            path: "/system",
+            name: t("menu.system"),
             icon: <SettingOutlined />,
-            children: adminChildren,
+            children: systemChildren,
           },
         ]
       : []),

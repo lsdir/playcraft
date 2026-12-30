@@ -1,4 +1,10 @@
-import { DownOutlined, PlusOutlined } from "@ant-design/icons";
+import {
+  CheckCircleOutlined,
+  DownOutlined,
+  EditOutlined,
+  PlusOutlined,
+  StopOutlined,
+} from "@ant-design/icons";
 import {
   type ActionType,
   PageContainer,
@@ -306,6 +312,7 @@ export function TenantsPage() {
         const moreItems: MenuProps["items"] = [
           {
             key: "edit",
+            icon: <EditOutlined />,
             label: t("tenants.action.edit"),
             onClick: () => {
               setEditingTenant(record);
@@ -322,6 +329,7 @@ export function TenantsPage() {
             { type: "divider" },
             {
               key: "toggle",
+              icon: isActive ? <StopOutlined /> : <CheckCircleOutlined />,
               label: isActive
                 ? t("tenants.action.disable")
                 : t("tenants.action.enable"),

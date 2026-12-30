@@ -1,4 +1,4 @@
-import { Navigate, Route, Routes } from "react-router";
+import { Navigate, Route, Routes, useLocation } from "react-router";
 import {
   RequireAuth,
   RequireGuest,
@@ -24,6 +24,11 @@ import { ProfilePage } from "./pages/ProfilePage.tsx";
 import { RolesPage } from "./pages/RolesPage.tsx";
 import { TenantsPage } from "./pages/TenantsPage.tsx";
 import { UsersPage } from "./pages/UsersPage.tsx";
+
+function LegacyRedirect({ to }: { readonly to: string }) {
+  const { search } = useLocation();
+  return <Navigate to={`${to}${search}`} replace />;
+}
 
 export function App() {
   return (
@@ -55,9 +60,11 @@ export function App() {
       >
         <Route index element={<HomePage />} />
         <Route path="profile" element={<ProfilePage />} />
-        <Route path="ai" element={<HomePage scope="ai" />} />
+
+        {/* 1. Workspace */}
+        <Route path="workspace" element={<HomePage scope="workspace" />} />
         <Route
-          path="ai/playbooks"
+          path="workspace/playbooks"
           element={
             <RequirePermission permission="playbook:read">
               <PlaybooksPage />
@@ -65,7 +72,7 @@ export function App() {
           }
         />
         <Route
-          path="ai/playbooks/detail"
+          path="workspace/playbooks/detail"
           element={
             <RequirePermission permission="playbook:read">
               <PlaybookDetailPage />
@@ -73,7 +80,7 @@ export function App() {
           }
         />
         <Route
-          path="ai/playbooks/edit"
+          path="workspace/playbooks/edit"
           element={
             <RequirePermission permission="playbook:read">
               <PlaybookEditorPage />
@@ -81,31 +88,21 @@ export function App() {
           }
         />
         <Route
-          path="ai/executions"
+          path="workspace/executions"
           element={
             <RequirePermission permission="playbook_execution:read">
               <PlaybookExecutionsPage />
             </RequirePermission>
           }
         />
+
+        {/* 2. Integrations */}
         <Route
-          path="ai/functions"
-          element={<Navigate to="/ai/playbooks" replace />}
+          path="integrations"
+          element={<HomePage scope="integrations" />}
         />
         <Route
-          path="ai/functions/:id"
-          element={<Navigate to="/ai/playbooks" replace />}
-        />
-        <Route
-          path="ai/model-providers"
-          element={
-            <RequirePermission permission="model:read">
-              <ModelsPage />
-            </RequirePermission>
-          }
-        />
-        <Route
-          path="ai/connectors"
+          path="integrations/connectors"
           element={
             <RequirePermission permission="connector:read">
               <ConnectorsPage />
@@ -113,7 +110,7 @@ export function App() {
           }
         />
         <Route
-          path="ai/connectors/detail"
+          path="integrations/connectors/detail"
           element={
             <RequirePermission permission="connector:read">
               <ConnectorDetailPage />
@@ -121,7 +118,7 @@ export function App() {
           }
         />
         <Route
-          path="ai/connectors/edit"
+          path="integrations/connectors/edit"
           element={
             <RequirePermission permission="connector:read">
               <ConnectorEditorPage />
@@ -129,28 +126,18 @@ export function App() {
           }
         />
         <Route
-          path="ai/models"
-          element={<Navigate to="/ai/model-providers" replace />}
-        />
-        <Route path="admin" element={<HomePage scope="admin" />} />
-        <Route
-          path="admin/tenants"
+          path="integrations/models"
           element={
-            <RequirePermission permission="tenant:read">
-              <TenantsPage />
+            <RequirePermission permission="model:read">
+              <ModelsPage />
             </RequirePermission>
           }
         />
+
+        {/* 3. Organization & Access */}
+        <Route path="access" element={<HomePage scope="access" />} />
         <Route
-          path="admin/users"
-          element={
-            <RequirePermission permission="user:read">
-              <UsersPage />
-            </RequirePermission>
-          }
-        />
-        <Route
-          path="admin/members"
+          path="access/members"
           element={
             <RequirePermission permission="member:read">
               <MembersPage />
@@ -158,7 +145,7 @@ export function App() {
           }
         />
         <Route
-          path="admin/roles"
+          path="access/roles"
           element={
             <RequirePermission permission="role:read">
               <RolesPage />
@@ -166,19 +153,34 @@ export function App() {
           }
         />
         <Route
-          path="admin/app-credentials"
+          path="access/users"
+          element={
+            <RequirePermission permission="user:read">
+              <UsersPage />
+            </RequirePermission>
+          }
+        />
+        <Route
+          path="access/tenants"
+          element={
+            <RequirePermission permission="tenant:read">
+              <TenantsPage />
+            </RequirePermission>
+          }
+        />
+        <Route
+          path="access/app-credentials"
           element={
             <RequirePermission permission="app_credential:read">
               <AppCredentialsPage />
             </RequirePermission>
           }
         />
+
+        {/* 4. System */}
+        <Route path="system" element={<HomePage scope="system" />} />
         <Route
-          path="admin/models"
-          element={<Navigate to="/ai/model-providers" replace />}
-        />
-        <Route
-          path="admin/jobs"
+          path="system/jobs"
           element={
             <RequirePermission permission="job:read">
               <JobsPage />
@@ -186,15 +188,95 @@ export function App() {
           }
         />
         <Route
-          path="admin/operation-logs"
+          path="system/operation-logs"
           element={
             <RequirePermission permission="operation_log:read">
               <OperationLogsPage />
             </RequirePermission>
           }
         />
-        <Route path="users" element={<Navigate to="/admin/users" replace />} />
-        <Route path="roles" element={<Navigate to="/admin/roles" replace />} />
+
+        {/* Legacy route redirects (preserve query string) */}
+        <Route path="ai" element={<LegacyRedirect to="/" />} />
+        <Route
+          path="ai/playbooks"
+          element={<LegacyRedirect to="/workspace/playbooks" />}
+        />
+        <Route
+          path="ai/playbooks/detail"
+          element={<LegacyRedirect to="/workspace/playbooks/detail" />}
+        />
+        <Route
+          path="ai/playbooks/edit"
+          element={<LegacyRedirect to="/workspace/playbooks/edit" />}
+        />
+        <Route
+          path="ai/executions"
+          element={<LegacyRedirect to="/workspace/executions" />}
+        />
+        <Route
+          path="ai/functions"
+          element={<LegacyRedirect to="/workspace/playbooks" />}
+        />
+        <Route
+          path="ai/functions/:id"
+          element={<LegacyRedirect to="/workspace/playbooks" />}
+        />
+        <Route
+          path="ai/connectors"
+          element={<LegacyRedirect to="/integrations/connectors" />}
+        />
+        <Route
+          path="ai/connectors/detail"
+          element={<LegacyRedirect to="/integrations/connectors/detail" />}
+        />
+        <Route
+          path="ai/connectors/edit"
+          element={<LegacyRedirect to="/integrations/connectors/edit" />}
+        />
+        <Route
+          path="ai/model-providers"
+          element={<LegacyRedirect to="/integrations/models" />}
+        />
+        <Route
+          path="ai/models"
+          element={<LegacyRedirect to="/integrations/models" />}
+        />
+        <Route path="admin" element={<LegacyRedirect to="/" />} />
+        <Route
+          path="admin/tenants"
+          element={<LegacyRedirect to="/access/tenants" />}
+        />
+        <Route
+          path="admin/users"
+          element={<LegacyRedirect to="/access/users" />}
+        />
+        <Route
+          path="admin/members"
+          element={<LegacyRedirect to="/access/members" />}
+        />
+        <Route
+          path="admin/roles"
+          element={<LegacyRedirect to="/access/roles" />}
+        />
+        <Route
+          path="admin/app-credentials"
+          element={<LegacyRedirect to="/access/app-credentials" />}
+        />
+        <Route
+          path="admin/models"
+          element={<LegacyRedirect to="/integrations/models" />}
+        />
+        <Route
+          path="admin/jobs"
+          element={<LegacyRedirect to="/system/jobs" />}
+        />
+        <Route
+          path="admin/operation-logs"
+          element={<LegacyRedirect to="/system/operation-logs" />}
+        />
+        <Route path="users" element={<LegacyRedirect to="/access/users" />} />
+        <Route path="roles" element={<LegacyRedirect to="/access/roles" />} />
       </Route>
 
       <Route path="*" element={<Navigate to="/" replace />} />
