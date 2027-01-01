@@ -45,10 +45,12 @@ a small cleanup into a high-token audit:
   paths; have it return only the concise final report.
 - **Skip low-value files up front.** Before reading any code, filter out files
   that rarely benefit from structural simplification: lockfiles, generated
-  files, SQL migrations, i18n/locale dictionaries, pure type/DTO or barrel
-  files, config/JSON/Markdown, and trivial diffs (< ~15 lines with no
-  branching). If nothing remains, stop immediately and report that no
-  simplification is needed.
+  files, SQL migrations, config/JSON/Markdown, and trivial diffs (< ~15 lines
+  with no branching). Skip i18n/locale dictionaries and pure type/DTO or barrel
+  files for *structural* edits too — check them only when verifying whether a
+  key, type, or export referenced by removed code in the diff is now orphaned.
+  If nothing remains, stop immediately and report that no simplification is
+  needed.
 - **Diff first, targeted reads second.** Inspect candidate hunks via
   `git diff -U5 -- <files>` first. Read surrounding code **only** for hunks
   that show a concrete smell — read the enclosing function (by line range) and
@@ -83,9 +85,43 @@ Act only on high-signal readability issues a reviewer would stumble over:
 - multi-condition conditionals that read clearer as a switch or lookup table
 - needless abstraction with a single caller and no second use in sight
 - names that obscure meaning, or comments that merely restate the code
+- stale counterparts orphaned by the change itself (defined below)
 
 Prefer explicit over clever. Skip cosmetic micro-churn that does not
 meaningfully improve how a reader follows the code.
+
+## What counts as stale code
+
+Treat something as stale when **any** of the first three holds (and it is not
+an exception below):
+
+1. **Unreferenced orphan:** zero live references across source, tests, `e2e/`,
+   scripts, and configs (files, functions, exports/types, routes, i18n keys,
+   env vars, DB tables).
+2. **Superseded path:** the diff replaces an entry point, field, or endpoint
+   with a new one and the old path is no longer called by product code (e.g. a
+   non-streaming endpoint left behind after switching to streaming).
+3. **Transition/test-only residue:** unreachable in production and kept alive
+   only by stale test payloads, mock-only fallbacks, or completed migration
+   compatibility code.
+4. **Concept drift (rename/fix, do not delete):** live code whose comments,
+   parameter names, or labels still describe a retired concept. Fix tiny local
+   comments in place; report broad renames as a finding rather than mixing them
+   into a simplification pass.
+
+**Not stale — never auto-delete:**
+
+- Dynamically referenced artifacts (e.g. paths built with `path.join`, template
+  URLs like `` `/api/.../${id}` ``, or dynamic i18n prefixes like
+  `opAction.*`).
+- Public contracts (external `/api/v1/*` routes, SDK exports, or redirects
+  that may still serve external bookmarks) unless the task explicitly drops
+  them.
+- Low-frequency operational code (admin tools, scheduled jobs, migrations)
+  that is still wired and valid.
+
+Remove only items made demonstrably stale by the current change; report
+broader pre-existing debt as a finding instead of expanding scope.
 
 ## What not to do
 
@@ -104,7 +140,9 @@ meaningfully improve how a reader follows the code.
    for the remaining candidates. If no concrete smells appear, stop here.
 2. **Targeted context (1 turn, only if needed):** For each real smell, read
    only the enclosing function/block (line-ranged) and any direct callers
-   needed to confirm behaviour is preserved.
+   needed to confirm behaviour is preserved. For any deleted or replaced symbol,
+   route, or key in the diff, grep the repo (including tests and `e2e/`) to
+   spot orphaned counterparts before editing.
 3. **Batched edits (1 turn):** Plan all safe simplifications, verify branch
    equivalence mentally, and apply them in batched per-file edits (in parallel
    across files).
@@ -123,10 +161,11 @@ A refactor that passes no checks is unverified, not correct.
 
 State, briefly:
 
-- the files touched and the shape of each simplification (or that no changes
-  were needed)
+- the files touched and the shape of each simplification or orphan cleanup (or
+  that no changes were needed)
 - the check run and its result
-- anything deliberately left alone, and why
+- any stale code deliberately left alone (e.g. shared dynamic keys, test-mock
+  fallbacks, or broader pre-existing debt), and why
 - any place where a real simplification would change behaviour (as a finding,
   not an edit)
 
