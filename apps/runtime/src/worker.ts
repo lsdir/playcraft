@@ -1,12 +1,14 @@
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 import { format } from "node:util";
-import type {
-  PlaybookExecutionContext,
-  PlaybookExecutionLog,
-  PlaybookLogLevel,
-  PlaybookModelChatRequest,
-  PlaybookModelChatResponse,
+import {
+  type PlaybookExecutionContext,
+  type PlaybookExecutionLog,
+  type PlaybookLogLevel,
+  type PlaybookModelChatRequest,
+  type PlaybookModelChatResponse,
+  redactSecretString,
+  redactSecretValue,
 } from "@pc/shared";
 import { installSandboxModuleHook } from "./sandbox-hook.ts";
 
@@ -35,13 +37,48 @@ interface ParentMessage {
 
 const rawStdoutWrite = process.stdout.write.bind(process.stdout);
 
+let activeSecretValues: string[] = [];
+
 function emitResult(payload: {
   ok: boolean;
   output: Record<string, unknown> | null;
   logs: PlaybookExecutionLog[];
   error?: { code: string; message: string; stack?: string };
 }): void {
-  rawStdoutWrite(`\n${RESULT_PREFIX}${JSON.stringify(payload)}\n`);
+  const safePayload =
+    activeSecretValues.length === 0
+      ? payload
+      : {
+          ...payload,
+          output: redactSecretValue(payload.output, activeSecretValues),
+          logs: payload.logs.map((entry) => ({
+            ...entry,
+            message: redactSecretString(entry.message, activeSecretValues),
+            ...(entry.data !== undefined
+              ? { data: redactSecretValue(entry.data, activeSecretValues) }
+              : {}),
+          })),
+          ...(payload.error
+            ? {
+                error: {
+                  ...payload.error,
+                  message: redactSecretString(
+                    payload.error.message,
+                    activeSecretValues,
+                  ),
+                  ...(payload.error.stack
+                    ? {
+                        stack: redactSecretString(
+                          payload.error.stack,
+                          activeSecretValues,
+                        ),
+                      }
+                    : {}),
+                },
+              }
+            : {}),
+        };
+  rawStdoutWrite(`\n${RESULT_PREFIX}${JSON.stringify(safePayload)}\n`);
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -300,34 +337,9 @@ async function main(): Promise<void> {
   for (const [appCode, entries] of Object.entries(payload.variables ?? {})) {
     frozenVariables[appCode] = Object.freeze({ ...entries });
   }
-  const secretValues = (payload.secretValues ?? [])
+  activeSecretValues = (payload.secretValues ?? [])
     .filter((s): s is string => typeof s === "string" && s.length >= 4)
     .sort((a, b) => b.length - a.length);
-
-  const redactString = (text: string): string => {
-    if (!text || secretValues.length === 0) return text;
-    let out = text;
-    for (const secret of secretValues) {
-      out = out.split(secret).join("***");
-    }
-    return out;
-  };
-
-  const redactLog = (entry: PlaybookExecutionLog): PlaybookExecutionLog => ({
-    ...entry,
-    message: redactString(entry.message),
-    ...(entry.data !== undefined
-      ? {
-          data: (() => {
-            try {
-              return JSON.parse(redactString(JSON.stringify(entry.data)));
-            } catch {
-              return entry.data;
-            }
-          })(),
-        }
-      : {}),
-  });
 
   const EMPTY_VARS: Readonly<Record<string, string>> = Object.freeze({});
 
@@ -339,15 +351,7 @@ async function main(): Promise<void> {
       getAll: () => frozenVariables[appCode] ?? EMPTY_VARS,
     }),
     signal: new AbortController().signal,
-    log: (level, message, data) => {
-      const redacted = redactLog({
-        timestamp: new Date().toISOString(),
-        level,
-        message,
-        ...(data !== undefined ? { data } : {}),
-      });
-      pushLog(redacted.level, redacted.message, redacted.data);
-    },
+    log: pushLog,
     connector: (alias: string) => ({
       call: (params?: Record<string, unknown>) => callConnector(alias, params),
     }),

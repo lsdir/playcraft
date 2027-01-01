@@ -165,19 +165,6 @@ export function resolveConnectorVariables(
   };
 }
 
-export function redactSecretValues(
-  text: string,
-  secretValues: readonly string[],
-): string {
-  if (!text || secretValues.length === 0) return text;
-  let result = text;
-  for (const secret of secretValues) {
-    if (!secret || secret.length < 4) continue;
-    result = result.split(secret).join("***");
-  }
-  return result;
-}
-
 export class VariableService {
   readonly #repo: VariableRepository;
   readonly #secretBox: SecretBox;
@@ -357,8 +344,6 @@ export class VariableService {
       nextStoredValue = nextEncrypted
         ? this.#secretBox.encrypt(payload.value)
         : payload.value;
-    } else if (payload.value === "" && !nextEncrypted) {
-      nextStoredValue = "";
     } else if (nextEncrypted !== existing.encrypted) {
       if (nextEncrypted) {
         nextStoredValue = this.#secretBox.encrypt(existing.value);
@@ -369,6 +354,8 @@ export class VariableService {
           "取消加密时请重新填写变量值",
         );
       }
+    } else if (payload.value === "" && !nextEncrypted) {
+      nextStoredValue = "";
     }
 
     const updated = await this.#repo.updateVariable({

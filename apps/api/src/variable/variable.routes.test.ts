@@ -1,11 +1,8 @@
+import { redactSecretString, redactSecretValue } from "@pc/shared";
 import { describe, expect, it } from "vitest";
 import { SecretBox } from "../model/crypto.ts";
 import { InMemoryVariableRepository } from "./in-memory-repository.ts";
-import {
-  VariableService,
-  redactSecretValues,
-  resolveConnectorVariables,
-} from "./service.ts";
+import { VariableService, resolveConnectorVariables } from "./service.ts";
 
 describe("VariableService & placeholder resolution", () => {
   const createService = () =>
@@ -77,10 +74,16 @@ describe("VariableService & placeholder resolution", () => {
     expect(updatedSecret.value).toBeNull();
     expect(updatedSecret.description).toBe("已更新说明");
 
-    // Unencrypting without providing a new value fails loudly
+    // Unencrypting without providing a new value (omitted OR empty string) fails loudly
     await expect(
       service.updateVariable("t1", app.id, secret.id, "admin", {
         encrypted: false,
+      }),
+    ).rejects.toMatchObject({ statusCode: 400 });
+    await expect(
+      service.updateVariable("t1", app.id, secret.id, "admin", {
+        encrypted: false,
+        value: "",
       }),
     ).rejects.toMatchObject({ statusCode: 400 });
 
@@ -94,13 +97,19 @@ describe("VariableService & placeholder resolution", () => {
     });
     expect(resolved.secretValues).toEqual(["super-secret-token-123"]);
 
-    // Secret redaction works
+    // Secret redaction works for strings and nested objects
     expect(
-      redactSecretValues(
+      redactSecretString(
         "Authorization: Bearer super-secret-token-123",
         resolved.secretValues,
       ),
     ).toBe("Authorization: Bearer ***");
+    expect(
+      redactSecretValue(
+        { token: "super-secret-token-123", ok: true },
+        resolved.secretValues,
+      ),
+    ).toEqual({ token: "***", ok: true });
 
     // Connector placeholder resolution preserves {{input.*}} and resolves {{app.KEY}}
     const cfg = resolveConnectorVariables(

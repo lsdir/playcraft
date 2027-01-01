@@ -66,3 +66,35 @@ export interface UpdateVariableRequest {
 }
 
 export type ResolvedTenantVariables = Record<string, Record<string, string>>;
+
+export function redactSecretString(
+  text: string,
+  secretValues: readonly string[],
+): string {
+  if (!text || secretValues.length === 0) return text;
+  let result = text;
+  for (const secret of secretValues) {
+    if (!secret || secret.length < 4) continue;
+    result = result.split(secret).join("***");
+  }
+  return result;
+}
+
+export function redactSecretValue<T>(
+  value: T,
+  secretValues: readonly string[],
+): T {
+  if (value === undefined || value === null || secretValues.length === 0) {
+    return value;
+  }
+  if (typeof value === "string") {
+    return redactSecretString(value, secretValues) as T;
+  }
+  try {
+    return JSON.parse(
+      redactSecretString(JSON.stringify(value), secretValues),
+    ) as T;
+  } catch {
+    return value;
+  }
+}

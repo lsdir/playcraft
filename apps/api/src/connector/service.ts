@@ -1,23 +1,24 @@
-import type {
-  ConnectorDetail,
-  ConnectorDraft,
-  ConnectorGrantItem,
-  ConnectorGrantSubjectType,
-  ConnectorItem,
-  ConnectorStatus,
-  ConnectorType,
-  ConnectorVersionItem,
-  PaginatedResult,
-  PlaybookConnectorBinding,
-  PlaybookIcon,
-  ResolvedPlaybookConnector,
-  RuntimeConnectorTestResult,
+import {
+  type ConnectorDetail,
+  type ConnectorDraft,
+  type ConnectorGrantItem,
+  type ConnectorGrantSubjectType,
+  type ConnectorItem,
+  type ConnectorStatus,
+  type ConnectorType,
+  type ConnectorVersionItem,
+  type PaginatedResult,
+  type PlaybookConnectorBinding,
+  type PlaybookIcon,
+  type ResolvedPlaybookConnector,
+  type RuntimeConnectorTestResult,
+  redactSecretString,
+  redactSecretValue,
 } from "@pc/shared";
 import { AppError } from "../errors.ts";
 import type { ConnectorRuntimeExecutor } from "../playbook/runner.ts";
 import {
   type VariableService,
-  redactSecretValues,
   resolveConnectorVariables,
 } from "../variable/service.ts";
 import type {
@@ -448,7 +449,7 @@ export class ConnectorService {
         ...result,
         ...(result.message
           ? {
-              message: redactSecretValues(
+              message: redactSecretString(
                 result.message,
                 resolvedVars.secretValues,
               ),
@@ -456,21 +457,7 @@ export class ConnectorService {
           : {}),
         ...(result.body !== undefined
           ? {
-              body:
-                typeof result.body === "string"
-                  ? redactSecretValues(result.body, resolvedVars.secretValues)
-                  : (() => {
-                      try {
-                        return JSON.parse(
-                          redactSecretValues(
-                            JSON.stringify(result.body),
-                            resolvedVars.secretValues,
-                          ),
-                        );
-                      } catch {
-                        return result.body;
-                      }
-                    })(),
+              body: redactSecretValue(result.body, resolvedVars.secretValues),
             }
           : {}),
       };
