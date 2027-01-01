@@ -131,11 +131,23 @@ export function ExecutionTrendChart({ data, range }: ExecutionTrendChartProps) {
               const total = point.succeeded + point.failed + point.cancelled;
               const heightPct =
                 total > 0 ? Math.max(3, (total / niceMax) * 100) : 0;
-              const succeededPct =
-                total > 0 ? (point.succeeded / total) * 100 : 0;
-              const failedPct = total > 0 ? (point.failed / total) * 100 : 0;
-              const cancelledPct =
-                total > 0 ? (point.cancelled / total) * 100 : 0;
+              const visibleSegments = [
+                {
+                  key: "succeeded",
+                  value: point.succeeded,
+                  color: token.colorSuccess,
+                },
+                {
+                  key: "failed",
+                  value: point.failed,
+                  color: token.colorError,
+                },
+                {
+                  key: "cancelled",
+                  value: point.cancelled,
+                  color: token.colorTextQuaternary,
+                },
+              ].filter((seg) => seg.value > 0);
               const label = formatBucketLabel(point.bucket, range);
               const isHovered = hoveredIndex === index;
               const rate =
@@ -217,40 +229,20 @@ export function ExecutionTrendChart({ data, range }: ExecutionTrendChartProps) {
                         transition: "height 0.25s ease",
                       }}
                     >
-                      {point.succeeded > 0 && (
+                      {visibleSegments.map((seg, segIdx) => (
                         <div
+                          key={seg.key}
                           style={{
-                            height: `${succeededPct}%`,
+                            height: `${(seg.value / total) * 100}%`,
                             minHeight: 2,
-                            background: token.colorSuccess,
+                            background: seg.color,
                             borderRadius:
-                              point.failed === 0 && point.cancelled === 0
+                              segIdx === visibleSegments.length - 1
                                 ? "5px 5px 0 0"
                                 : 0,
                           }}
                         />
-                      )}
-                      {point.failed > 0 && (
-                        <div
-                          style={{
-                            height: `${failedPct}%`,
-                            minHeight: 2,
-                            background: token.colorError,
-                            borderRadius:
-                              point.cancelled === 0 ? "5px 5px 0 0" : 0,
-                          }}
-                        />
-                      )}
-                      {point.cancelled > 0 && (
-                        <div
-                          style={{
-                            height: `${cancelledPct}%`,
-                            minHeight: 2,
-                            background: token.colorTextQuaternary,
-                            borderRadius: "5px 5px 0 0",
-                          }}
-                        />
-                      )}
+                      ))}
                     </div>
                   </div>
                 </Tooltip>

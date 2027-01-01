@@ -107,6 +107,11 @@ export class DrizzleDashboardRepository implements DashboardRepository {
     window: DashboardWindow,
   ): Promise<DashboardExecutionMetrics> {
     const unit = window.range === "24h" ? "hour" : "day";
+    const inCurrentWindow = and(
+      eq(playbookInvocations.tenantId, tenantId),
+      gte(playbookInvocations.createdAt, window.from),
+      lt(playbookInvocations.createdAt, window.to),
+    );
 
     const [
       currentRows,
@@ -127,13 +132,7 @@ export class DrizzleDashboardRepository implements DashboardRepository {
           >`round(avg(${playbookInvocations.durationMs}) filter (where ${playbookInvocations.durationMs} is not null))::int`,
         })
         .from(playbookInvocations)
-        .where(
-          and(
-            eq(playbookInvocations.tenantId, tenantId),
-            gte(playbookInvocations.createdAt, window.from),
-            lt(playbookInvocations.createdAt, window.to),
-          ),
-        ),
+        .where(inCurrentWindow),
       this.#db
         .select({
           total: sql<number>`count(*)::int`,
@@ -167,13 +166,7 @@ export class DrizzleDashboardRepository implements DashboardRepository {
           cancelled: sql<number>`count(*) filter (where ${playbookInvocations.status} = 'cancelled')::int`,
         })
         .from(playbookInvocations)
-        .where(
-          and(
-            eq(playbookInvocations.tenantId, tenantId),
-            gte(playbookInvocations.createdAt, window.from),
-            lt(playbookInvocations.createdAt, window.to),
-          ),
-        )
+        .where(inCurrentWindow)
         .groupBy(sql`1`)
         .orderBy(sql`1`),
       this.#db
@@ -182,13 +175,7 @@ export class DrizzleDashboardRepository implements DashboardRepository {
           count: sql<number>`count(*)::int`,
         })
         .from(playbookInvocations)
-        .where(
-          and(
-            eq(playbookInvocations.tenantId, tenantId),
-            gte(playbookInvocations.createdAt, window.from),
-            lt(playbookInvocations.createdAt, window.to),
-          ),
-        )
+        .where(inCurrentWindow)
         .groupBy(playbookInvocations.source),
       this.#db
         .select({

@@ -11,7 +11,6 @@ import {
   DASHBOARD_RANGES,
   type DashboardExecutionTrendPoint,
   type DashboardRange,
-  type PlaybookExecutionSource,
   type PlaybookStatus,
 } from "@pc/shared";
 import { useQuery } from "@tanstack/react-query";
@@ -39,7 +38,10 @@ import {
 } from "react-router";
 import { getDashboardOverview } from "../api/dashboard.ts";
 import { useAuth } from "../auth/AuthContext.tsx";
-import { ExecutionSourceDonut } from "../components/ExecutionSourceDonut.tsx";
+import {
+  ExecutionSourceDonut,
+  SOURCE_LABEL_KEYS,
+} from "../components/ExecutionSourceDonut.tsx";
 import { ExecutionTrendChart } from "../components/ExecutionTrendChart.tsx";
 import { useI18n } from "../preferences/I18nContext.tsx";
 import type { MessageKey } from "../preferences/messages.ts";
@@ -72,12 +74,6 @@ function computeDeltaPercent(current: number, previous: number): number | null {
   return pct === 0 ? null : pct;
 }
 
-const SOURCE_LABEL_KEYS: Record<PlaybookExecutionSource, MessageKey> = {
-  api: "home.source.api",
-  test_run: "home.source.test_run",
-  schedule: "home.source.schedule",
-};
-
 const PLAYBOOK_STATUS_META: Record<
   PlaybookStatus,
   { color: string; labelKey: MessageKey }
@@ -89,6 +85,36 @@ const PLAYBOOK_STATUS_META: Record<
 
 const CARD_STYLE = { borderRadius: 12 } as const;
 const KPI_BODY_STYLE = { padding: "18px 20px" } as const;
+
+function KpiCard({
+  title,
+  children,
+}: {
+  readonly title: string;
+  readonly children: ReactNode;
+}) {
+  return (
+    <Col xs={24} sm={12} xl={6}>
+      <Card
+        style={{ ...CARD_STYLE, height: "100%" }}
+        styles={{ body: KPI_BODY_STYLE }}
+      >
+        <Typography.Text
+          type="secondary"
+          style={{
+            fontSize: 13,
+            fontWeight: 500,
+            display: "block",
+            marginBottom: 12,
+          }}
+        >
+          {title}
+        </Typography.Text>
+        {children}
+      </Card>
+    </Col>
+  );
+}
 
 function MiniSparkline({
   trend,
@@ -529,23 +555,8 @@ export function HomePage({ scope = "all" }: HomePageProps) {
             {/* KPI Row */}
             <Row gutter={[16, 16]}>
               {exec && (
-                <Col xs={24} sm={12} xl={6}>
-                  <Card
-                    style={{ ...CARD_STYLE, height: "100%" }}
-                    styles={{ body: KPI_BODY_STYLE }}
-                  >
-                    <Typography.Text
-                      type="secondary"
-                      style={{
-                        fontSize: 13,
-                        fontWeight: 500,
-                        display: "block",
-                        marginBottom: 12,
-                      }}
-                    >
-                      {t("home.kpi.executions")}
-                    </Typography.Text>
-
+                <>
+                  <KpiCard title={t("home.kpi.executions")}>
                     <div
                       style={{
                         display: "flex",
@@ -609,28 +620,9 @@ export function HomePage({ scope = "all" }: HomePageProps) {
                         {t("home.kpi.executionsActive", { count: exec.active })}
                       </span>
                     </div>
-                  </Card>
-                </Col>
-              )}
+                  </KpiCard>
 
-              {exec && (
-                <Col xs={24} sm={12} xl={6}>
-                  <Card
-                    style={{ ...CARD_STYLE, height: "100%" }}
-                    styles={{ body: KPI_BODY_STYLE }}
-                  >
-                    <Typography.Text
-                      type="secondary"
-                      style={{
-                        fontSize: 13,
-                        fontWeight: 500,
-                        display: "block",
-                        marginBottom: 12,
-                      }}
-                    >
-                      {t("home.kpi.successRate")}
-                    </Typography.Text>
-
+                  <KpiCard title={t("home.kpi.successRate")}>
                     <div style={{ marginBottom: 12 }}>
                       <span
                         style={{
@@ -673,157 +665,127 @@ export function HomePage({ scope = "all" }: HomePageProps) {
                         ? ` · ${t("home.kpi.avgDuration", { ms: exec.avgDurationMs })}`
                         : ""}
                     </Typography.Text>
-                  </Card>
-                </Col>
+                  </KpiCard>
+                </>
               )}
 
               {pb && (
-                <Col xs={24} sm={12} xl={6}>
-                  <Card
-                    style={{ ...CARD_STYLE, height: "100%" }}
-                    styles={{ body: KPI_BODY_STYLE }}
+                <KpiCard title={t("home.kpi.publishedPlaybooks")}>
+                  <div style={{ marginBottom: 12 }}>
+                    <span style={kpiNumberStyle}>{pb.published}</span>
+                  </div>
+
+                  <div style={{ marginBottom: 10 }}>
+                    <SegmentedBar
+                      bg={token.colorFillSecondary}
+                      segments={[
+                        { value: pb.published, color: token.colorSuccess },
+                        {
+                          value: pb.draft,
+                          color: token.colorTextQuaternary,
+                        },
+                        { value: pb.disabled, color: token.colorError },
+                      ]}
+                    />
+                  </div>
+
+                  <Typography.Text
+                    type="secondary"
+                    style={{
+                      fontSize: 12,
+                      fontVariantNumeric: "tabular-nums",
+                    }}
                   >
-                    <Typography.Text
-                      type="secondary"
-                      style={{
-                        fontSize: 13,
-                        fontWeight: 500,
-                        display: "block",
-                        marginBottom: 12,
-                      }}
-                    >
-                      {t("home.kpi.publishedPlaybooks")}
-                    </Typography.Text>
-
-                    <div style={{ marginBottom: 12 }}>
-                      <span style={kpiNumberStyle}>{pb.published}</span>
-                    </div>
-
-                    <div style={{ marginBottom: 10 }}>
-                      <SegmentedBar
-                        bg={token.colorFillSecondary}
-                        segments={[
-                          { value: pb.published, color: token.colorSuccess },
-                          {
-                            value: pb.draft,
-                            color: token.colorTextQuaternary,
-                          },
-                          { value: pb.disabled, color: token.colorError },
-                        ]}
-                      />
-                    </div>
-
-                    <Typography.Text
-                      type="secondary"
-                      style={{
-                        fontSize: 12,
-                        fontVariantNumeric: "tabular-nums",
-                      }}
-                    >
-                      {t("home.kpi.playbookBreakdown", {
-                        total: pb.total,
-                        draft: pb.draft,
-                      })}
-                    </Typography.Text>
-                  </Card>
-                </Col>
+                    {t("home.kpi.playbookBreakdown", {
+                      total: pb.total,
+                      draft: pb.draft,
+                    })}
+                  </Typography.Text>
+                </KpiCard>
               )}
 
               {(conn || model) && (
-                <Col xs={24} sm={12} xl={6}>
-                  <Card
-                    style={{ ...CARD_STYLE, height: "100%" }}
-                    styles={{ body: KPI_BODY_STYLE }}
-                  >
-                    <Typography.Text
-                      type="secondary"
+                <KpiCard
+                  title={
+                    conn && model
+                      ? t("home.kpi.connectorsModels")
+                      : conn
+                        ? t("home.kpi.connectorsOnly")
+                        : t("home.kpi.modelsOnly")
+                  }
+                >
+                  {conn && model ? (
+                    <div
                       style={{
-                        fontSize: 13,
-                        fontWeight: 500,
-                        display: "block",
-                        marginBottom: 12,
+                        display: "flex",
+                        alignItems: "stretch",
+                        gap: 16,
                       }}
                     >
-                      {conn && model
-                        ? t("home.kpi.connectorsModels")
-                        : conn
-                          ? t("home.kpi.connectorsOnly")
-                          : t("home.kpi.modelsOnly")}
-                    </Typography.Text>
-
-                    {conn && model ? (
-                      <div
-                        style={{
-                          display: "flex",
-                          alignItems: "stretch",
-                          gap: 16,
-                        }}
-                      >
-                        <div style={{ flex: 1, minWidth: 0 }}>
-                          <div style={kpiNumberStyle}>{conn.enabled}</div>
-                          <Typography.Text
-                            type="secondary"
-                            style={{
-                              fontSize: 12,
-                              display: "block",
-                              marginTop: 8,
-                              fontVariantNumeric: "tabular-nums",
-                            }}
-                          >
-                            {t("home.kpi.connectorsSummary", {
-                              enabled: conn.enabled,
-                              total: conn.total,
-                            })}
-                          </Typography.Text>
-                        </div>
-                        <div
-                          style={{
-                            width: 1,
-                            background: token.colorBorderSecondary,
-                          }}
-                        />
-                        <div style={{ flex: 1, minWidth: 0 }}>
-                          <div style={kpiNumberStyle}>{model.modelCount}</div>
-                          <Typography.Text
-                            type="secondary"
-                            style={{
-                              fontSize: 12,
-                              display: "block",
-                              marginTop: 8,
-                              fontVariantNumeric: "tabular-nums",
-                            }}
-                          >
-                            {t("home.kpi.modelsSummary", {
-                              count: model.modelCount,
-                            })}
-                          </Typography.Text>
-                        </div>
-                      </div>
-                    ) : (
-                      <>
-                        <div style={{ ...kpiNumberStyle, marginBottom: 12 }}>
-                          {conn ? conn.enabled : (model?.modelCount ?? 0)}
-                        </div>
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={kpiNumberStyle}>{conn.enabled}</div>
                         <Typography.Text
                           type="secondary"
                           style={{
                             fontSize: 12,
+                            display: "block",
+                            marginTop: 8,
                             fontVariantNumeric: "tabular-nums",
                           }}
                         >
-                          {conn
-                            ? t("home.kpi.connectorsSummary", {
-                                enabled: conn.enabled,
-                                total: conn.total,
-                              })
-                            : t("home.kpi.modelsSummary", {
-                                count: model?.modelCount ?? 0,
-                              })}
+                          {t("home.kpi.connectorsSummary", {
+                            enabled: conn.enabled,
+                            total: conn.total,
+                          })}
                         </Typography.Text>
-                      </>
-                    )}
-                  </Card>
-                </Col>
+                      </div>
+                      <div
+                        style={{
+                          width: 1,
+                          background: token.colorBorderSecondary,
+                        }}
+                      />
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={kpiNumberStyle}>{model.modelCount}</div>
+                        <Typography.Text
+                          type="secondary"
+                          style={{
+                            fontSize: 12,
+                            display: "block",
+                            marginTop: 8,
+                            fontVariantNumeric: "tabular-nums",
+                          }}
+                        >
+                          {t("home.kpi.modelsSummary", {
+                            count: model.modelCount,
+                          })}
+                        </Typography.Text>
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      <div style={{ ...kpiNumberStyle, marginBottom: 12 }}>
+                        {conn ? conn.enabled : (model?.modelCount ?? 0)}
+                      </div>
+                      <Typography.Text
+                        type="secondary"
+                        style={{
+                          fontSize: 12,
+                          fontVariantNumeric: "tabular-nums",
+                        }}
+                      >
+                        {conn
+                          ? t("home.kpi.connectorsSummary", {
+                              enabled: conn.enabled,
+                              total: conn.total,
+                            })
+                          : t("home.kpi.modelsSummary", {
+                              count: model?.modelCount ?? 0,
+                            })}
+                      </Typography.Text>
+                    </>
+                  )}
+                </KpiCard>
               )}
             </Row>
 

@@ -11,7 +11,7 @@ export interface ExecutionSourceDonutProps {
   readonly sources: readonly DashboardExecutionSourceStat[];
 }
 
-const SOURCE_LABEL_KEYS: Record<PlaybookExecutionSource, MessageKey> = {
+export const SOURCE_LABEL_KEYS: Record<PlaybookExecutionSource, MessageKey> = {
   api: "home.source.api",
   test_run: "home.source.test_run",
   schedule: "home.source.schedule",
@@ -51,22 +51,20 @@ export function ExecutionSourceDonut({ sources }: ExecutionSourceDonutProps) {
     );
   }
 
+  const nonZeroSources = sources.filter((item) => item.count > 0);
+  const gap = nonZeroSources.length > 1 ? 3 : 0;
   let cumulativeOffset = 0;
-  const segments = sources
-    .filter((item) => item.count > 0)
-    .map((item) => {
-      const fraction = item.count / total;
-      const gap = sources.filter((s) => s.count > 0).length > 1 ? 3 : 0;
-      const dashLength = Math.max(0, fraction * CIRCUMFERENCE - gap);
-      const offset = -cumulativeOffset;
-      cumulativeOffset += fraction * CIRCUMFERENCE;
-      return {
-        ...item,
-        fraction,
-        dashArray: `${dashLength} ${CIRCUMFERENCE - dashLength}`,
-        dashOffset: offset,
-      };
-    });
+  const segments = nonZeroSources.map((item) => {
+    const arcLength = (item.count / total) * CIRCUMFERENCE;
+    const dashLength = Math.max(0, arcLength - gap);
+    const dashOffset = -cumulativeOffset;
+    cumulativeOffset += arcLength;
+    return {
+      ...item,
+      dashArray: `${dashLength} ${CIRCUMFERENCE - dashLength}`,
+      dashOffset,
+    };
+  });
 
   const activeItem = hoveredSource
     ? (sources.find((item) => item.source === hoveredSource) ?? null)
