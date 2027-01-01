@@ -588,27 +588,6 @@ export async function streamDesignWithAiRemote(
   );
 }
 
-export async function streamTestWithAiRemote(
-  id: string,
-  payload: {
-    requirements: string;
-    inputSchema: Record<string, unknown>;
-    outputSchema: Record<string, unknown>;
-    testCases: PlaybookTestCase[];
-    instruction: string;
-    model?: ModelRef | null;
-  },
-  callbacks: StreamAiChatCallbacks,
-  signal?: AbortSignal,
-): Promise<StreamAiChatDone> {
-  return consumeAiChatSse(
-    `/api/playbooks/${encodeURIComponent(id)}/ai/test/stream`,
-    payload,
-    callbacks,
-    signal,
-  );
-}
-
 export async function runAdmissionGenerationRemote(
   id: string,
   payload: {

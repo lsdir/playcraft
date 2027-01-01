@@ -426,23 +426,6 @@ export function registerPlaybookRoutes(
     },
   );
 
-  // Static check + Ajv schema validation
-  app.post<{
-    Params: { id: string };
-    Body: RunPlaybookTestRequest;
-  }>(
-    "/api/playbooks/:id/check",
-    { preHandler: guards.requirePermission("playbook:write") },
-    async (request): Promise<StaticCheckResult> => {
-      const tenantId = requireTenantId(request);
-      return playbookService.checkDraft(
-        tenantId,
-        request.params.id,
-        request.body,
-      );
-    },
-  );
-
   // AI conversation history (multi-turn, scoped to requirements | design | develop | test)
   app.get<{ Params: { id: string }; Querystring: { scope?: string } }>(
     "/api/playbooks/:id/ai/messages",
@@ -620,74 +603,7 @@ export function registerPlaybookRoutes(
     },
   );
 
-  app.post<{
-    Params: { id: string };
-    Body: {
-      requirements?: string;
-      inputSchema?: Record<string, unknown>;
-      outputSchema?: Record<string, unknown>;
-      testCases?: PlaybookTestCase[];
-      instruction: string;
-      model?: ModelRef | null;
-    };
-  }>(
-    "/api/playbooks/:id/ai/test/stream",
-    { preHandler: guards.requirePermission("playbook:write") },
-    async (request, reply) => {
-      const tenantId = requireTenantId(request);
-      const username = request.authUser?.username ?? "unknown";
-      await runSseStream(request, reply, async ({ signal, writeEvent }) => {
-        const result = await playbookService.aiTestStream(
-          tenantId,
-          request.params.id,
-          username,
-          { ...request.body, abortSignal: signal },
-          {
-            onStatus: (status) => writeEvent("status", { status }),
-            onTextDelta: (delta) => writeEvent("delta", { delta }),
-            onDocumentUpdate: (doc) => writeEvent("document", doc),
-            onCompacted: () => writeEvent("compacted", {}),
-          },
-        );
-        if (!signal.aborted) {
-          writeEvent("done", {
-            replyText: result.replyText,
-            hasDocumentUpdate: Boolean(result.updatedDocument),
-            model: result.model,
-            metadata: result.metadata,
-          });
-        }
-      });
-    },
-  );
-
   // Non-streaming AI assistant endpoints powered by Vercel AI SDK + ModelService
-  app.post<{
-    Params: { id: string };
-    Body: {
-      mode: "draft" | "refine";
-      requirements?: string;
-      instruction: string;
-      selectedText?: string;
-      startLine?: number;
-      endLine?: number;
-      model?: ModelRef | null;
-    };
-  }>(
-    "/api/playbooks/:id/ai/requirements",
-    { preHandler: guards.requirePermission("playbook:write") },
-    async (request) => {
-      const tenantId = requireTenantId(request);
-      const username = request.authUser?.username ?? "unknown";
-      return playbookService.aiRequirements(
-        tenantId,
-        request.params.id,
-        username,
-        request.body,
-      );
-    },
-  );
-
   app.post<{
     Params: { id: string };
     Body: { requirements?: string; model?: ModelRef | null };
@@ -753,34 +669,6 @@ export function registerPlaybookRoutes(
         tenantId,
         request.params.id,
         request.body ?? {},
-      );
-    },
-  );
-
-  app.post<{
-    Params: { id: string };
-    Body: {
-      code?: string;
-      requirements?: string;
-      inputSchema?: Record<string, unknown>;
-      outputSchema?: Record<string, unknown>;
-      instruction: string;
-      selectedText?: string;
-      startLine?: number;
-      endLine?: number;
-      model?: ModelRef | null;
-    };
-  }>(
-    "/api/playbooks/:id/ai/develop",
-    { preHandler: guards.requirePermission("playbook:write") },
-    async (request) => {
-      const tenantId = requireTenantId(request);
-      const username = request.authUser?.username ?? "unknown";
-      return playbookService.aiRefineCode(
-        tenantId,
-        request.params.id,
-        username,
-        request.body,
       );
     },
   );

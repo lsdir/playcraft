@@ -31,8 +31,6 @@ export const OPERATION_LOG_ACTIONS = [
   "model_provider.test",
 ] as const;
 
-export type OperationLogAction = (typeof OPERATION_LOG_ACTIONS)[number];
-
 export interface OperationLogItem {
   id: string;
   tenantId: string | null;

@@ -164,7 +164,7 @@ async function createOAuthTestEnv() {
       method: "POST",
       url: "/api/playbooks",
       headers: { cookie: adminCookie },
-      payload: { code, name, sop: "test" },
+      payload: { code, name },
     });
     const pb = createRes.json() as PlaybookDetail;
     await app.inject({

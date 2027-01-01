@@ -9,8 +9,6 @@ export const STEP_KEYS = [
   "release",
 ] as const;
 
-export type PlaybookEditorStepKey = (typeof STEP_KEYS)[number];
-
 export function StepsFlowIcon({
   size = 14,
   color,

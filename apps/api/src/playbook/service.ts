@@ -1148,28 +1148,6 @@ export class PlaybookService {
     };
   }
 
-  async checkDraft(
-    tenantId: string,
-    id: string,
-    override?: RunPlaybookTestRequest,
-  ): Promise<StaticCheckResult> {
-    const current = await this.#repo.findById(tenantId, id);
-    if (!current) {
-      throw new AppError(404, "PLAYBOOK_NOT_FOUND", "剧本不存在");
-    }
-    const [draftVersion, active] = await Promise.all([
-      this.#repo.findDraftVersion(tenantId, id),
-      this.#repo.findActiveVersion(tenantId, id),
-    ]);
-    const base = resolveEditableVersion(draftVersion, active);
-    return this.#runStaticAndSchemaCheck(
-      override?.code ?? base.develop.code,
-      override?.inputSchema ?? base.design.inputSchema,
-      override?.outputSchema ?? base.design.outputSchema,
-      override?.testCases ?? base.test.cases,
-    );
-  }
-
   async listAiMessages(
     tenantId: string,
     id: string,
@@ -1203,72 +1181,6 @@ export class PlaybookService {
       id,
       scope,
     );
-  }
-
-  async aiRequirements(
-    tenantId: string,
-    id: string,
-    actorUsername: string,
-    payload: {
-      mode: "draft" | "refine";
-      requirements?: string;
-      instruction: string;
-      selectedText?: string;
-      startLine?: number;
-      endLine?: number;
-      model?: ModelRef | null;
-    },
-  ): Promise<{ content: string; model: ModelRef }> {
-    const ai = this.#requireAiAssistant();
-    const current = await this.#repo.findById(tenantId, id);
-    if (!current) {
-      throw new AppError(404, "PLAYBOOK_NOT_FOUND", "剧本不存在");
-    }
-    const [draftVersion, active] = await Promise.all([
-      this.#repo.findDraftVersion(tenantId, id),
-      this.#repo.findActiveVersion(tenantId, id),
-    ]);
-    const base = resolveEditableVersion(draftVersion, active);
-    const history = (
-      await this.#agentMessages.listMessages(
-        tenantId,
-        AGENT_TARGET_PLAYBOOK,
-        id,
-        "requirements",
-      )
-    ).slice(-10);
-
-    const result = await ai.draftOrRefineSop(tenantId, {
-      mode: payload.mode,
-      sop: payload.requirements ?? base.requirements,
-      instruction: payload.instruction,
-      selectedText: payload.selectedText,
-      startLine: payload.startLine,
-      endLine: payload.endLine,
-      history,
-      model: payload.model,
-    });
-
-    await this.#agentMessages.appendMessage({
-      tenantId,
-      targetType: AGENT_TARGET_PLAYBOOK,
-      targetId: id,
-      scope: "requirements",
-      role: "user",
-      content: payload.instruction,
-      createdBy: actorUsername,
-    });
-    await this.#agentMessages.appendMessage({
-      tenantId,
-      targetType: AGENT_TARGET_PLAYBOOK,
-      targetId: id,
-      scope: "requirements",
-      role: "assistant",
-      content: result.content,
-      createdBy: actorUsername,
-    });
-
-    return result;
   }
 
   async #resolveMentionsBlock(
@@ -1682,89 +1594,6 @@ export class PlaybookService {
     return result;
   }
 
-  async aiTestStream(
-    tenantId: string,
-    id: string,
-    actorUsername: string,
-    payload: {
-      requirements?: string;
-      inputSchema?: Record<string, unknown>;
-      outputSchema?: Record<string, unknown>;
-      testCases?: PlaybookTestCase[];
-      instruction: string;
-      mentions?: PlaybookAiMention[];
-      model?: ModelRef | null;
-      connectorAccessFilter?: {
-        userId: string;
-        roleIds: readonly string[];
-      };
-      abortSignal?: AbortSignal;
-    },
-    callbacks: PlaybookAiStreamCallbacks,
-  ): Promise<PlaybookAiStreamResult> {
-    const ai = this.#requireAiAssistant();
-    const current = await this.#repo.findById(tenantId, id);
-    if (!current) {
-      throw new AppError(404, "PLAYBOOK_NOT_FOUND", "剧本不存在");
-    }
-    const [draftVersion, active] = await Promise.all([
-      this.#repo.findDraftVersion(tenantId, id),
-      this.#repo.findActiveVersion(tenantId, id),
-    ]);
-    const base = resolveEditableVersion(draftVersion, active);
-    const ctx = await this.#prepareCompactedContext(
-      tenantId,
-      id,
-      "test",
-      {
-        ai,
-        model: payload.model,
-        abortSignal: payload.abortSignal,
-      },
-      callbacks,
-    );
-
-    const result = await ai.streamTestsChat(
-      tenantId,
-      {
-        sop: payload.requirements ?? base.requirements,
-        inputSchema: payload.inputSchema ?? base.design.inputSchema,
-        outputSchema: payload.outputSchema ?? base.design.outputSchema,
-        testCases: payload.testCases ?? base.test.cases,
-        instruction: payload.instruction,
-        history: ctx.history,
-        summary: ctx.summary,
-        model: payload.model,
-        abortSignal: payload.abortSignal,
-      },
-      callbacks,
-    );
-
-    if (!payload.abortSignal?.aborted) {
-      await this.#agentMessages.appendMessage({
-        tenantId,
-        targetType: AGENT_TARGET_PLAYBOOK,
-        targetId: id,
-        scope: "test",
-        role: "user",
-        content: payload.instruction,
-        createdBy: actorUsername,
-      });
-      await this.#agentMessages.appendMessage({
-        tenantId,
-        targetType: AGENT_TARGET_PLAYBOOK,
-        targetId: id,
-        scope: "test",
-        role: "assistant",
-        content: result.replyText,
-        metadata: result.metadata,
-        createdBy: actorUsername,
-      });
-    }
-
-    return result;
-  }
-
   async aiGenerateTests(
     tenantId: string,
     id: string,
@@ -1791,77 +1620,6 @@ export class PlaybookService {
       outputSchema: payload.outputSchema ?? base.design.outputSchema,
       model: payload.model,
     });
-  }
-
-  async aiRefineCode(
-    tenantId: string,
-    id: string,
-    actorUsername: string,
-    payload: {
-      code?: string;
-      requirements?: string;
-      inputSchema?: Record<string, unknown>;
-      outputSchema?: Record<string, unknown>;
-      instruction: string;
-      mentions?: PlaybookAiMention[];
-      selectedText?: string;
-      startLine?: number;
-      endLine?: number;
-      model?: ModelRef | null;
-    },
-  ): Promise<{ code: string; model: ModelRef }> {
-    const ai = this.#requireAiAssistant();
-    const current = await this.#repo.findById(tenantId, id);
-    if (!current) {
-      throw new AppError(404, "PLAYBOOK_NOT_FOUND", "剧本不存在");
-    }
-    const [draftVersion, active] = await Promise.all([
-      this.#repo.findDraftVersion(tenantId, id),
-      this.#repo.findActiveVersion(tenantId, id),
-    ]);
-    const base = resolveEditableVersion(draftVersion, active);
-    const history = (
-      await this.#agentMessages.listMessages(
-        tenantId,
-        AGENT_TARGET_PLAYBOOK,
-        id,
-        "develop",
-      )
-    ).slice(-10);
-
-    const result = await ai.refineCode(tenantId, {
-      code: payload.code ?? base.develop.code,
-      sop: payload.requirements ?? base.requirements,
-      inputSchema: payload.inputSchema ?? base.design.inputSchema,
-      outputSchema: payload.outputSchema ?? base.design.outputSchema,
-      instruction: payload.instruction,
-      selectedText: payload.selectedText,
-      startLine: payload.startLine,
-      endLine: payload.endLine,
-      history,
-      model: payload.model,
-    });
-
-    await this.#agentMessages.appendMessage({
-      tenantId,
-      targetType: AGENT_TARGET_PLAYBOOK,
-      targetId: id,
-      scope: "develop",
-      role: "user",
-      content: payload.instruction,
-      createdBy: actorUsername,
-    });
-    await this.#agentMessages.appendMessage({
-      tenantId,
-      targetType: AGENT_TARGET_PLAYBOOK,
-      targetId: id,
-      scope: "develop",
-      role: "assistant",
-      content: result.sourceCode,
-      createdBy: actorUsername,
-    });
-
-    return { code: result.sourceCode, model: result.model };
   }
 
   async aiDevelopStream(

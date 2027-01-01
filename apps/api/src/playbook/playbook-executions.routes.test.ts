@@ -156,7 +156,6 @@ async function createAndPublishPlaybook(
     payload: {
       code: "health-check",
       name: "健康检查剧本",
-      sop: "## 目标\n检查服务状态",
     },
   });
   expect(createRes.statusCode).toBe(201);

@@ -1,7 +1,6 @@
 import type { PageQuery } from "./admin.js";
 import type { AgentBuildJobSummary } from "./agent-build.js";
 import type {
-  AgentMessageItem,
   AgentMessageMetadata,
   AgentMessageRole,
 } from "./agent-message.js";
@@ -21,9 +20,6 @@ export const PLAYBOOK_GATE_STAGES = [
   "test",
 ] as const;
 export type PlaybookGateStage = (typeof PLAYBOOK_GATE_STAGES)[number];
-
-export const PLAYBOOK_VIEW_STAGES = PLAYBOOK_GATE_STAGES;
-export type PlaybookViewStage = PlaybookGateStage;
 
 export const PLAYBOOK_EDITOR_STAGES = [
   "requirements",
@@ -91,11 +87,6 @@ export interface ModelRef {
 export type PlaybookIcon =
   | { type: "emoji"; value: string; bg: string }
   | { type: "image"; key: string };
-
-export interface PlaybookSchemas {
-  input: Record<string, unknown>;
-  output: Record<string, unknown>;
-}
 
 export interface PlaybookTestCase {
   id: string;
@@ -310,7 +301,6 @@ export interface RunPlaybookTestRequest {
 export type PlaybookAiScope = PlaybookGateStage;
 export type PlaybookAiRole = AgentMessageRole;
 export type PlaybookAiMessageMetadata = AgentMessageMetadata;
-export type PlaybookAiMessageItem = AgentMessageItem;
 
 export interface PlaybookAiMention {
   kind: "connector" | "playbook" | "model";

@@ -109,18 +109,6 @@ export function registerJobRoutes(
       });
     },
   );
-
-  app.get<{ Querystring: ListJobLogsQuerystring }>(
-    "/api/admin/job-logs",
-    { preHandler: guards.requirePermission("job:read") },
-    async (request): Promise<PaginatedResult<ScheduledJobLogItem>> => {
-      return schedulerService.listJobLogs({
-        jobId: request.query.jobId,
-        jobCode: request.query.jobCode,
-        ...parseJobLogFilters(request.query),
-      });
-    },
-  );
 }
 
 function parseJobLogFilters(query: ListJobLogsQuerystring) {
