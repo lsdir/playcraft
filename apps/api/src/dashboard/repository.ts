@@ -160,7 +160,7 @@ export class DrizzleDashboardRepository implements DashboardRepository {
         ),
       this.#db
         .select({
-          bucket: sql<Date>`date_trunc(${sql.raw(`'${unit}'`)}, ${playbookInvocations.createdAt} at time zone 'UTC')`,
+          bucket: sql<Date>`date_trunc(${sql.raw(`'${unit}'`)}, ${playbookInvocations.createdAt}, 'UTC')`,
           succeeded: sql<number>`count(*) filter (where ${playbookInvocations.status} = 'succeeded')::int`,
           failed: sql<number>`count(*) filter (where ${playbookInvocations.status} = 'failed')::int`,
           cancelled: sql<number>`count(*) filter (where ${playbookInvocations.status} = 'cancelled')::int`,

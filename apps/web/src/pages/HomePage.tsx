@@ -308,6 +308,20 @@ export function HomePage({ scope = "all" }: HomePageProps) {
   const allow = (target: NonNullable<HomePageProps["scope"]>) =>
     scope === target;
 
+  const canExec = hasPermission("playbook_execution:read");
+  const canPlaybook = hasPermission("playbook:read");
+  const canConnector = hasPermission("connector:read");
+  const canModel = hasPermission("model:read");
+  const canVariable = hasPermission("variable:read");
+  const hasDashboardAccess = canExec || canPlaybook || canConnector || canModel;
+
+  const range = parseDashboardRange(searchParams.get("range"));
+  const overviewQuery = useQuery({
+    queryKey: ["dashboard-overview", user?.tenantId ?? "", range],
+    queryFn: () => getDashboardOverview(range),
+    enabled: scope === "all" && hasDashboardAccess && Boolean(user?.tenantId),
+  });
+
   if (allow("workspace")) {
     if (hasPermission("playbook:read")) {
       return <Navigate to={`/workspace/playbooks${suffix}`} replace />;
@@ -355,20 +369,6 @@ export function HomePage({ scope = "all" }: HomePageProps) {
       return <Navigate to={`/system/operation-logs${suffix}`} replace />;
     }
   }
-
-  const canExec = hasPermission("playbook_execution:read");
-  const canPlaybook = hasPermission("playbook:read");
-  const canConnector = hasPermission("connector:read");
-  const canModel = hasPermission("model:read");
-  const canVariable = hasPermission("variable:read");
-  const hasDashboardAccess = canExec || canPlaybook || canConnector || canModel;
-
-  const range = parseDashboardRange(searchParams.get("range"));
-  const overviewQuery = useQuery({
-    queryKey: ["dashboard-overview", user?.tenantId ?? "", range],
-    queryFn: () => getDashboardOverview(range),
-    enabled: scope === "all" && hasDashboardAccess && Boolean(user?.tenantId),
-  });
 
   if (scope !== "all" || !hasDashboardAccess) {
     return (
