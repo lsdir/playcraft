@@ -32,7 +32,9 @@ import { registerPlaybookRoutes } from "./routes/playbooks.ts";
 import { registerRoleRoutes } from "./routes/roles.ts";
 import { registerTenantRoutes } from "./routes/tenants.ts";
 import { registerUserRoutes } from "./routes/users.ts";
+import { registerVariableRoutes } from "./routes/variables.ts";
 import type { SchedulerService } from "./scheduler/service.ts";
+import type { VariableService } from "./variable/service.ts";
 
 export interface BuildAppOptions {
   readonly authService?: AuthService;
@@ -48,6 +50,7 @@ export interface BuildAppOptions {
   readonly agentBuildService?: AgentBuildService;
   readonly appCredentialService?: AppCredentialService;
   readonly oauthService?: OAuthService;
+  readonly variableService?: VariableService;
   readonly isProduction?: boolean;
   readonly trustProxy?: boolean | string | string[];
   readonly checkReady?: () => Promise<{ ok: boolean; detail?: string }>;
@@ -181,6 +184,12 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     if (options.oauthService) {
       registerOAuthRoutes(app, {
         oauthService: options.oauthService,
+        guards,
+      });
+    }
+    if (options.variableService) {
+      registerVariableRoutes(app, {
+        variableService: options.variableService,
         guards,
       });
     }

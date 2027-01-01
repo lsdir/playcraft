@@ -809,3 +809,63 @@ export const oauthTokens = pgTable(
     index("oauth_tokens_refresh_expires_idx").on(table.refreshExpiresAt),
   ],
 );
+
+export const variableApps = pgTable(
+  "variable_apps",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    code: varchar("code", { length: 64 }).notNull(),
+    name: varchar("name", { length: 128 }).notNull(),
+    description: varchar("description", { length: 500 }).notNull().default(""),
+    createdBy: varchar("created_by", { length: 64 }).notNull().default(""),
+    updatedBy: varchar("updated_by", { length: 64 }).notNull().default(""),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("variable_apps_tenant_code_unique").on(
+      table.tenantId,
+      table.code,
+    ),
+    index("variable_apps_tenant_updated_idx").on(
+      table.tenantId,
+      table.updatedAt,
+    ),
+  ],
+);
+
+export const variables = pgTable(
+  "variables",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    appId: uuid("app_id")
+      .notNull()
+      .references(() => variableApps.id, { onDelete: "cascade" }),
+    key: varchar("key", { length: 64 }).notNull(),
+    encrypted: boolean("encrypted").notNull().default(false),
+    value: text("value").notNull().default(""),
+    description: varchar("description", { length: 500 }).notNull().default(""),
+    createdBy: varchar("created_by", { length: 64 }).notNull().default(""),
+    updatedBy: varchar("updated_by", { length: 64 }).notNull().default(""),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("variables_app_key_unique").on(table.appId, table.key),
+    index("variables_tenant_app_idx").on(table.tenantId, table.appId),
+  ],
+);

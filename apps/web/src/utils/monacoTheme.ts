@@ -63,8 +63,11 @@ ensureMonacoHoverFix();
 const PLAYBOOK_CONTEXT_DTS = `declare interface PlaybookContext {
   readonly tenantId: string;
   readonly invocationId: string;
-  readonly env: Readonly<Record<string, string>>;
   readonly signal: AbortSignal;
+  variable(appCode: string): {
+    get(key: string): string | undefined;
+    getAll(): Readonly<Record<string, string>>;
+  };
   log(level: "info" | "warn" | "error", message: string, data?: unknown): void;
 }
 `;

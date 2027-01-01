@@ -137,6 +137,22 @@ export const PERMISSION_CATALOG = [
     description: "创建、编辑、发布、启停、删除、授权与试运行连接器",
   },
   {
+    code: "variable:read",
+    scope: "tenant",
+    group: "variable",
+    groupLabel: "变量管理",
+    label: "查看变量",
+    description: "查看当前租户的应用及变量列表与说明",
+  },
+  {
+    code: "variable:write",
+    scope: "tenant",
+    group: "variable",
+    groupLabel: "变量管理",
+    label: "管理变量",
+    description: "创建、编辑与删除当前租户的应用及变量",
+  },
+  {
     code: "user:read",
     scope: "platform",
     group: "user",

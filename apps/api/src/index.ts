@@ -14,6 +14,7 @@ import { loadConfig } from "./config.ts";
 import { DrizzleConnectorRepository } from "./connector/repository.ts";
 import { ConnectorService } from "./connector/service.ts";
 import { createDatabase } from "./db/client.ts";
+import { SecretBox } from "./model/crypto.ts";
 import { PgModelProviderRepository } from "./model/repository.ts";
 import { ModelService } from "./model/service.ts";
 import { RedisOAuthCodeStore } from "./oauth/code-store.ts";
@@ -30,6 +31,8 @@ import { BullMqJobScheduler } from "./scheduler/engine.ts";
 import { PgScheduledJobRepository } from "./scheduler/repository.ts";
 import { SchedulerService } from "./scheduler/service.ts";
 import { S3ObjectStorage } from "./storage/object-storage.ts";
+import { DrizzleVariableRepository } from "./variable/repository.ts";
+import { VariableService } from "./variable/service.ts";
 
 const config = loadConfig();
 const { db, pool } = createDatabase(config.databaseUrl);
@@ -126,6 +129,11 @@ const modelService = new ModelService(
   modelProviderRepository,
   config.secretEncryptionKey,
 );
+const variableRepository = new DrizzleVariableRepository(db);
+const variableService = new VariableService(
+  variableRepository,
+  new SecretBox(config.secretEncryptionKey),
+);
 const playbookAiAssistant = new PlaybookAiAssistant(modelService);
 const queuePlaybookRunner = new BullMqPlaybookRunner({
   redisUrl: config.redisUrl,
@@ -138,6 +146,7 @@ const connectorRepository = new DrizzleConnectorRepository(db);
 const connectorService = new ConnectorService(
   connectorRepository,
   queuePlaybookRunner,
+  variableService,
 );
 const playbookService = new PlaybookService(
   playbookRepository,
@@ -151,7 +160,11 @@ const playbookService = new PlaybookService(
     llmUrl: config.playbook.llmCallbackUrl,
   },
   modelService,
-  { maxTimeoutMs: config.playbook.maxTimeoutMs, agentMessageRepository },
+  {
+    maxTimeoutMs: config.playbook.maxTimeoutMs,
+    agentMessageRepository,
+    variableService,
+  },
 );
 const agentBuildJobRepository = new DrizzleAgentBuildJobRepository(db);
 const agentBuildService = new AgentBuildService({
@@ -183,6 +196,7 @@ const app = buildApp({
   agentBuildService,
   appCredentialService,
   oauthService,
+  variableService,
   isProduction: config.isProduction,
   trustProxy: config.trustProxy,
   checkReady: async () => {

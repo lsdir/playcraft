@@ -120,6 +120,11 @@ export interface PlaybookModelHandle {
   chat(request: PlaybookModelChatRequest): Promise<PlaybookModelChatResponse>;
 }
 
+export interface PlaybookVariableHandle {
+  get(key: string): string | undefined;
+  getAll(): Readonly<Record<string, string>>;
+}
+
 /**
  * Standard execution request passed from the control plane (`apps/api`)
  * to any runtime backend (`subprocess`, `docker`, `k8s`, etc.).
@@ -133,8 +138,12 @@ export interface PlaybookExecutionRequest {
   readonly input: Record<string, unknown>;
   readonly timeoutMs: number;
   readonly memoryLimitMb?: number;
-  /** Explicit non-secret env vars allowed inside the execution context. */
-  readonly env?: Readonly<Record<string, string>>;
+  /** Resolved tenant variables grouped by app code (`ctx.variable.<app>.<KEY>`). */
+  readonly variables?: Readonly<
+    Record<string, Readonly<Record<string, string>>>
+  >;
+  /** Encrypted variable plaintexts to redact from execution logs and errors. */
+  readonly secretValues?: readonly string[];
   /** Resolved connector snapshots authorized and bound to this playbook version. */
   readonly resolvedConnectors?: readonly ResolvedPlaybookConnector[];
   /** Resolved child playbook dependencies bound to this playbook version. */
@@ -214,9 +223,9 @@ export interface PlaybookRuntimeHealth {
 export interface PlaybookExecutionContext {
   readonly tenantId: string;
   readonly invocationId: string;
-  readonly env: Readonly<Record<string, string>>;
   readonly signal: AbortSignal;
   log(level: PlaybookLogLevel, message: string, data?: unknown): void;
+  variable(appCode: string): PlaybookVariableHandle;
   connector(alias: string): PlaybookConnectorHandle;
   playbook(alias: string): PlaybookCallHandle;
   model(ref: string): PlaybookModelHandle;

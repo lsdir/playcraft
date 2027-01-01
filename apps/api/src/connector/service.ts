@@ -15,6 +15,11 @@ import type {
 } from "@pc/shared";
 import { AppError } from "../errors.ts";
 import type { ConnectorRuntimeExecutor } from "../playbook/runner.ts";
+import {
+  type VariableService,
+  redactSecretValues,
+  resolveConnectorVariables,
+} from "../variable/service.ts";
 import type {
   ConnectorGrantRecord,
   ConnectorRecord,
@@ -102,13 +107,16 @@ function toGrantItem(row: ConnectorGrantRecord): ConnectorGrantItem {
 export class ConnectorService {
   readonly #repo: ConnectorRepository;
   readonly #runtimeExecutor?: ConnectorRuntimeExecutor;
+  readonly #variableService?: VariableService;
 
   constructor(
     repo: ConnectorRepository,
     runtimeExecutor?: ConnectorRuntimeExecutor,
+    variableService?: VariableService,
   ) {
     this.#repo = repo;
     this.#runtimeExecutor = runtimeExecutor;
+    this.#variableService = variableService;
   }
 
   async listConnectors(
@@ -425,7 +433,47 @@ export class ConnectorService {
       };
     }
     try {
-      return await this.#runtimeExecutor.runConnectorTest(config, params);
+      const resolvedVars = this.#variableService
+        ? await this.#variableService.resolveForExecution(tenantId)
+        : { variables: {}, secretValues: [] };
+      const effectiveConfig = this.#variableService
+        ? resolveConnectorVariables(config, resolvedVars.variables)
+        : config;
+      const result = await this.#runtimeExecutor.runConnectorTest(
+        effectiveConfig,
+        params,
+      );
+      if (resolvedVars.secretValues.length === 0) return result;
+      return {
+        ...result,
+        ...(result.message
+          ? {
+              message: redactSecretValues(
+                result.message,
+                resolvedVars.secretValues,
+              ),
+            }
+          : {}),
+        ...(result.body !== undefined
+          ? {
+              body:
+                typeof result.body === "string"
+                  ? redactSecretValues(result.body, resolvedVars.secretValues)
+                  : (() => {
+                      try {
+                        return JSON.parse(
+                          redactSecretValues(
+                            JSON.stringify(result.body),
+                            resolvedVars.secretValues,
+                          ),
+                        );
+                      } catch {
+                        return result.body;
+                      }
+                    })(),
+            }
+          : {}),
+      };
     } catch (err) {
       return {
         ok: false,
@@ -473,6 +521,10 @@ export class ConnectorService {
     );
     const connectorMap = new Map(connectorEntries);
 
+    const resolvedVars = this.#variableService
+      ? await this.#variableService.resolveForExecution(tenantId)
+      : null;
+
     const resolved: ResolvedPlaybookConnector[] = [];
     for (const binding of bindings) {
       const version = versionMap.get(binding.connectorVersionId);
@@ -482,7 +534,9 @@ export class ConnectorService {
       resolved.push({
         alias: binding.alias,
         type: connector.type,
-        config: version.config,
+        config: resolvedVars
+          ? resolveConnectorVariables(version.config, resolvedVars.variables)
+          : version.config,
         schemas: version.schemas,
       });
     }

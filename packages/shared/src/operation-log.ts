@@ -29,6 +29,12 @@ export const OPERATION_LOG_ACTIONS = [
   "model_provider.update",
   "model_provider.delete",
   "model_provider.test",
+  "variable_app.create",
+  "variable_app.update",
+  "variable_app.delete",
+  "variable.create",
+  "variable.update",
+  "variable.delete",
 ] as const;
 
 export interface OperationLogItem {
