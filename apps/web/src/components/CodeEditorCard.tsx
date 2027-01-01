@@ -11,7 +11,12 @@ import {
   PlayCircleOutlined,
 } from "@ant-design/icons";
 import Editor, { type OnMount } from "@monaco-editor/react";
-import type { AdmissionGateStep, PlaybookReference } from "@pc/shared";
+import type { AdmissionGateStep } from "@pc/shared";
+
+export interface PlaybookCodeRef {
+  code: string;
+  versionNumber: number;
+}
 import {
   Button,
   Card,
@@ -87,7 +92,7 @@ export interface CodeFloatingSelection {
 
 export interface CodeEditorCardProps {
   code: string;
-  references: PlaybookReference[];
+  references: PlaybookCodeRef[];
   canWrite: boolean;
   verifying: boolean;
   generating: boolean;
@@ -361,17 +366,6 @@ export function CodeEditorCard({
                 />
               </Tooltip>
             )}
-            {!aiSidebarOpen && (
-              <Tooltip title={t("playbooks.sop.aiSidebarTitle")}>
-                <Button
-                  type="text"
-                  size="small"
-                  aria-label={t("playbooks.sop.aiSidebarTitle")}
-                  icon={<AiSparkleIcon size={16} tone="gradient" />}
-                  onClick={onOpenAiSidebar}
-                />
-              </Tooltip>
-            )}
           </Space>
         )
       }
@@ -386,6 +380,7 @@ export function CodeEditorCard({
       }}
       styles={{
         header: {
+          height: 48,
           minHeight: 48,
           padding: "0 20px",
           flexShrink: 0,
@@ -520,28 +515,6 @@ export function CodeEditorCard({
                   <AiSparkleIcon size={13} tone="gradient" />
                   <span>{t("playbooks.sop.addToChat")}</span>
                 </button>
-              )}
-
-              {generating && (
-                <div
-                  style={{
-                    position: "absolute",
-                    inset: 0,
-                    background: `color-mix(in srgb, ${token.colorBgContainer} 65%, transparent)`,
-                    backdropFilter: "blur(1px)",
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    zIndex: 10,
-                  }}
-                >
-                  <Space size={10}>
-                    <Spin size="small" />
-                    <Text type="secondary" style={{ fontSize: 13 }}>
-                      {t("playbooks.gate.running")}
-                    </Text>
-                  </Space>
-                </div>
               )}
             </>
           )}

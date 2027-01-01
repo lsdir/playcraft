@@ -4,6 +4,7 @@ export interface HealthResponse {
 
 export * from "./admin.js";
 export * from "./agent-build.js";
+export * from "./agent-message.js";
 export * from "./app-credential.js";
 export * from "./auth.js";
 export * from "./connector.js";

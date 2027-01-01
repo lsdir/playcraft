@@ -221,12 +221,30 @@ async function createTestServer(options?: {
       url: `/api/playbooks/${pb.id}/draft`,
       headers: { cookie },
       payload: {
-        draftCode:
-          "export async function execute(input: Record<string, unknown>) { return { echoed: input }; }",
+        requirements: "Echo input",
+        develop: {
+          code: "export async function execute(input: Record<string, unknown>) { return { echoed: input }; }",
+        },
         testCases: [],
       },
     });
     expect(draftRes.statusCode).toBe(200);
+
+    for (const stage of ["requirements", "design", "develop"] as const) {
+      const confirmRes = await app.inject({
+        method: "POST",
+        url: `/api/playbooks/${pb.id}/stages/${stage}/confirm`,
+        headers: { cookie },
+      });
+      expect(confirmRes.statusCode).toBe(200);
+    }
+    const testRes = await app.inject({
+      method: "POST",
+      url: `/api/playbooks/${pb.id}/test`,
+      headers: { cookie },
+      payload: {},
+    });
+    expect(testRes.statusCode).toBe(200);
 
     const publishRes = await app.inject({
       method: "POST",

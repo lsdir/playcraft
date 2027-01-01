@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import {
   type AdmissionGateStep,
+  type AgentMessageItem,
+  type ConfirmPlaybookStageRequest,
   type CreatePlaybookRequest,
   DEFAULT_PLAYBOOK_TIMEOUT_MS,
   DEFAULT_RUNTIME_MAX_TIMEOUT_MS,
@@ -9,19 +11,21 @@ import {
   type ExternalPlaybookDraft,
   type ExternalPlaybookSummary,
   type ExternalPublishPlaybookRequest,
+  type ExternalTestPlaybookRequest,
   type ExternalUpdatePlaybookDraftRequest,
-  type ExternalVerifyPlaybookRequest,
   type ListExternalExecutionsQuery,
   type ListPlaybooksQuery,
   type ModelRef,
   type PaginatedResult,
   type PlaybookAiMention,
-  type PlaybookAiMessageItem,
   type PlaybookAiScope,
   type PlaybookConnectorBinding,
+  type PlaybookDependencies,
   type PlaybookDependencyBinding,
+  type PlaybookDesign,
   type PlaybookDetail,
-  type PlaybookDraft,
+  type PlaybookDevelop,
+  type PlaybookDiagram,
   type PlaybookExecutionDetail,
   type PlaybookExecutionItem,
   type PlaybookExecutionLog,
@@ -29,25 +33,37 @@ import {
   type PlaybookExecutionResult,
   type PlaybookExecutionSource,
   type PlaybookExecutionTerminalStatus,
+  type PlaybookGateStage,
   type PlaybookIcon,
   type PlaybookInvocationAccepted,
   type PlaybookItem,
   type PlaybookModelBinding,
   type PlaybookRuntimeHealth,
+  type PlaybookStagesMap,
   type PlaybookStatus,
+  type PlaybookTest,
   type PlaybookTestCase,
-  type PlaybookVerifyCaseResult,
-  type PlaybookVerifyResult,
+  type PlaybookTestCaseResult,
+  type PlaybookTestReport,
   type PlaybookVersionItem,
   type PublishPlaybookRequest,
   type ResolvedPlaybookDependency,
   type ResolvedPlaybookModel,
+  type RunPlaybookTestRequest,
   type RuntimeExecutionEvent,
   type StaticCheckResult,
   type UpdatePlaybookDraftRequest,
+  createEmptyStageGate,
+  createPendingStages,
   formatPlaybookModelAlias,
   isPlaybookExecutionTerminal,
+  resolveCurrentPlaybookStage,
 } from "@pc/shared";
+import {
+  type AgentMessageRecord,
+  type AgentMessageRepository,
+  InMemoryAgentMessageRepository,
+} from "../agent-message/repository.ts";
 import type { ConnectorService } from "../connector/service.ts";
 import { AppError } from "../errors.ts";
 import type { ModelService } from "../model/service.ts";
@@ -60,13 +76,21 @@ import type {
 import { issuePlaybookCallbackToken } from "./callback-token.ts";
 import type { PlaybookExecutionRepository } from "./execution-repository.ts";
 import type {
-  PlaybookAiMessageRecord,
   PlaybookRecord,
   PlaybookRepository,
   PlaybookVersionRecord,
 } from "./repository.ts";
 import type { PlaybookExecutionPool, PlaybookRunner } from "./runner.ts";
 import { validateTestCasesAgainstSchemas } from "./schema-validator.ts";
+import {
+  type PlaybookStageSnapshot,
+  applyStageConfirm,
+  applyTestStageResult,
+  buildAllPassedStages,
+  cloneStages,
+  findUnmetReleaseStages,
+  resetStagesFrom,
+} from "./stages.ts";
 import { checkPlaybookSourceCode } from "./static-checker.ts";
 import {
   DEFAULT_PLAYBOOK_CODE,
@@ -82,29 +106,61 @@ import {
   validateTestCases,
 } from "./validation.ts";
 
-function formatLegacyIconUrl(icon: PlaybookIcon | null): string | null {
-  if (!icon) return null;
-  if (icon.type === "emoji") {
-    return `emoji:${icon.value}|${icon.bg}`;
-  }
-  return icon.key;
+const AGENT_TARGET_PLAYBOOK = "playbook";
+
+function createDefaultDesign(): PlaybookDesign {
+  return {
+    inputSchema: structuredClone(DEFAULT_PLAYBOOK_SCHEMA),
+    outputSchema: structuredClone(DEFAULT_PLAYBOOK_SCHEMA),
+    dependencies: {
+      connectors: [],
+      playbooks: [],
+      models: [],
+    },
+  };
+}
+
+function createDefaultDevelop(): PlaybookDevelop {
+  return { code: DEFAULT_PLAYBOOK_CODE };
+}
+
+function createDefaultTest(): PlaybookTest {
+  return { cases: [], report: null };
+}
+
+function createEmptyEditableSnapshot(): PlaybookStageSnapshot & {
+  stages: PlaybookStagesMap;
+} {
+  return {
+    requirements: DEFAULT_PLAYBOOK_SOP,
+    design: createDefaultDesign(),
+    develop: createDefaultDevelop(),
+    test: createDefaultTest(),
+    stages: createPendingStages(),
+  };
 }
 
 function toPlaybookItem(
   row: PlaybookRecord,
   activeVersion: { id: string; version: number } | null,
+  draftVersion: PlaybookVersionRecord | null,
 ): PlaybookItem {
+  const stages = draftVersion?.stages ?? createPendingStages();
   return {
     id: row.id,
     code: row.code,
     name: row.name,
     description: row.description,
     icon: row.icon,
-    iconUrl: formatLegacyIconUrl(row.icon),
     status: row.status,
-    publishedVersionId: activeVersion?.id ?? null,
-    publishedVersionNumber: activeVersion?.version ?? null,
-    hasUnpublishedChanges: row.draft !== null,
+    activeVersionId: activeVersion?.id ?? null,
+    activeVersion: activeVersion?.version ?? null,
+    hasDraft: draftVersion !== null,
+    currentStage: draftVersion
+      ? resolveCurrentPlaybookStage(stages)
+      : activeVersion
+        ? "release"
+        : "requirements",
     createdBy: row.createdBy,
     updatedBy: row.updatedBy,
     createdAt: row.createdAt.toISOString(),
@@ -112,9 +168,11 @@ function toPlaybookItem(
   };
 }
 
-function toAiMessageItem(row: PlaybookAiMessageRecord): PlaybookAiMessageItem {
+function toAiMessageItem(row: AgentMessageRecord): AgentMessageItem {
   return {
     id: row.id,
+    targetType: row.targetType,
+    targetId: row.targetId,
     scope: row.scope,
     role: row.role,
     content: row.content,
@@ -124,89 +182,75 @@ function toAiMessageItem(row: PlaybookAiMessageRecord): PlaybookAiMessageItem {
   };
 }
 
-function toVersionItem(
-  row: PlaybookVersionRecord,
-  activeVersionId: string | null,
-): PlaybookVersionItem {
+function toVersionItem(row: PlaybookVersionRecord): PlaybookVersionItem {
   return {
     id: row.id,
-    versionNumber: row.version,
-    isActive: row.id === activeVersionId,
-    sop: row.sop,
-    code: row.sourceCode,
-    inputSchema: row.schemas.input,
-    outputSchema: row.schemas.output,
-    testCases: row.testCases,
-    connectors: row.dependencies?.connectors ?? [],
-    playbooks: row.dependencies?.playbooks ?? [],
-    models: row.dependencies?.models ?? [],
-    generateModel: row.generateModel,
+    status: row.status,
+    version: row.version,
+    requirements: row.requirements,
+    design: row.design,
+    develop: row.develop,
+    test: row.test,
+    stages: row.stages,
     changelog: row.changelog,
     createdBy: row.createdBy,
     createdAt: row.createdAt.toISOString(),
+    updatedBy: row.updatedBy,
+    updatedAt: row.updatedAt.toISOString(),
   };
 }
 
-function resolveEditableDraft(
-  row: PlaybookRecord,
+function resolveEditableVersion(
+  draftVersion: PlaybookVersionRecord | null,
   activeVersion: PlaybookVersionRecord | null,
-): PlaybookDraft {
-  if (row.draft) return row.draft;
-  if (activeVersion) {
+): PlaybookStageSnapshot & { stages: PlaybookStagesMap } {
+  if (draftVersion) {
     return {
-      sop: activeVersion.sop,
-      schemas: activeVersion.schemas,
-      testCases: activeVersion.testCases,
-      sourceCode: activeVersion.sourceCode,
-      generateModel: activeVersion.generateModel,
-      connectors: activeVersion.dependencies?.connectors ?? [],
-      playbooks: activeVersion.dependencies?.playbooks ?? [],
-      models: activeVersion.dependencies?.models ?? [],
+      requirements: draftVersion.requirements,
+      design: draftVersion.design,
+      develop: draftVersion.develop,
+      test: draftVersion.test,
+      stages: draftVersion.stages,
     };
   }
-  return {
-    sop: DEFAULT_PLAYBOOK_SOP,
-    schemas: {
-      input: structuredClone(DEFAULT_PLAYBOOK_SCHEMA),
-      output: structuredClone(DEFAULT_PLAYBOOK_SCHEMA),
-    },
-    testCases: [],
-    sourceCode: DEFAULT_PLAYBOOK_CODE,
-    generateModel: null,
-  };
+  if (activeVersion) {
+    return {
+      requirements: activeVersion.requirements,
+      design: activeVersion.design,
+      develop: activeVersion.develop,
+      test: activeVersion.test,
+      stages: activeVersion.stages,
+    };
+  }
+  return createEmptyEditableSnapshot();
 }
 
 function toPlaybookDetail(
   row: PlaybookRecord,
-  versions: PlaybookVersionRecord[],
+  draftVersion: PlaybookVersionRecord | null,
+  publishedVersions: PlaybookVersionRecord[],
 ): PlaybookDetail {
   const activeVersion = row.activeVersionId
-    ? (versions.find((v) => v.id === row.activeVersionId) ?? null)
+    ? (publishedVersions.find((v) => v.id === row.activeVersionId) ?? null)
     : null;
-  const currentDraft = resolveEditableDraft(row, activeVersion);
+  const editable = resolveEditableVersion(draftVersion, activeVersion);
 
   return {
     ...toPlaybookItem(
       row,
-      activeVersion
+      activeVersion && activeVersion.version !== null
         ? { id: activeVersion.id, version: activeVersion.version }
         : null,
+      draftVersion,
     ),
-    sop: currentDraft.sop,
-    testCases: currentDraft.testCases,
-    connectors: currentDraft.connectors ?? [],
-    playbooks: currentDraft.playbooks ?? [],
-    models: currentDraft.models ?? [],
-    references: [],
-    generateModel: currentDraft.generateModel,
-    draftCode: currentDraft.sourceCode,
-    draftInputSchema: currentDraft.schemas.input,
-    draftOutputSchema: currentDraft.schemas.output,
-    versions: versions.map((v) => toVersionItem(v, row.activeVersionId)),
+    requirements: editable.requirements,
+    design: editable.design,
+    develop: editable.develop,
+    test: editable.test,
+    stages: editable.stages,
+    versions: publishedVersions.map(toVersionItem),
   };
 }
-
-export type { PlaybookVerifyCaseResult, PlaybookVerifyResult };
 
 export interface PlaybookCallbackOptions {
   readonly secret: string;
@@ -227,6 +271,7 @@ export class PlaybookService {
   readonly #executionRepo?: PlaybookExecutionRepository;
   readonly #callbackOptions?: PlaybookCallbackOptions;
   readonly #modelService?: ModelService;
+  readonly #agentMessages: AgentMessageRepository;
   readonly #maxTimeoutMs: number;
 
   constructor(
@@ -237,7 +282,10 @@ export class PlaybookService {
     executionRepo?: PlaybookExecutionRepository,
     callbackOptions?: PlaybookCallbackOptions,
     modelService?: ModelService,
-    options?: { readonly maxTimeoutMs?: number },
+    options?: {
+      readonly maxTimeoutMs?: number;
+      readonly agentMessageRepository?: AgentMessageRepository;
+    },
   ) {
     this.#repo = repo;
     this.#aiAssistant = aiAssistant;
@@ -246,6 +294,8 @@ export class PlaybookService {
     this.#executionRepo = executionRepo;
     this.#callbackOptions = callbackOptions;
     this.#modelService = modelService;
+    this.#agentMessages =
+      options?.agentMessageRepository ?? new InMemoryAgentMessageRepository();
     this.#maxTimeoutMs = Math.max(
       1_000,
       Math.trunc(options?.maxTimeoutMs ?? DEFAULT_RUNTIME_MAX_TIMEOUT_MS),
@@ -317,13 +367,18 @@ export class PlaybookService {
     },
     callbacks: PlaybookAiStreamCallbacks,
   ) {
-    const allMessages = await this.#repo.listAiMessages(
+    const allMessages = await this.#agentMessages.listMessages(
       tenantId,
+      AGENT_TARGET_PLAYBOOK,
       playbookId,
       scope,
-      200,
     );
-    const existing = await this.#repo.getAiSummary(tenantId, playbookId, scope);
+    const existing = await this.#agentMessages.getSummary(
+      tenantId,
+      AGENT_TARGET_PLAYBOOK,
+      playbookId,
+      scope,
+    );
     let uncovered = allMessages;
     if (existing) {
       const idx = allMessages.findIndex(
@@ -345,9 +400,10 @@ export class PlaybookService {
       callbacks,
     );
     if (res.compacted) {
-      await this.#repo.upsertAiSummary({
+      await this.#agentMessages.upsertSummary({
         tenantId,
-        playbookId,
+        targetType: AGENT_TARGET_PLAYBOOK,
+        targetId: playbookId,
         scope,
         summary: res.compacted.summary,
         coveredUntilId: res.compacted.coveredUntilId,
@@ -373,7 +429,7 @@ export class PlaybookService {
     });
     return {
       items: result.items.map((row) =>
-        toPlaybookItem(row.playbook, row.activeVersion),
+        toPlaybookItem(row.playbook, row.activeVersion, row.draftVersion),
       ),
       total: result.total,
       page: result.page,
@@ -389,49 +445,16 @@ export class PlaybookService {
     if (!row) {
       throw new AppError(404, "PLAYBOOK_NOT_FOUND", "剧本不存在");
     }
-    const versions = await this.#repo.listVersions(tenantId, id);
-    const detail = toPlaybookDetail(row, versions);
-    if (detail.versions.length > 0) {
-      const connectorService = this.#connectorService;
-      detail.versions = await Promise.all(
-        detail.versions.map(async (v) => ({
-          ...v,
-          ...(connectorService
-            ? {
-                connectors: await connectorService.listPlaybookVersionBindings(
-                  tenantId,
-                  v.id,
-                ),
-              }
-            : {}),
-          playbooks: await this.#enrichPlaybookBindings(
-            tenantId,
-            v.playbooks ?? [],
-          ),
-          models: await this.#enrichModelBindings(tenantId, v.models ?? []),
-        })),
-      );
-      if (row.draft === null && row.activeVersionId) {
-        const activeDetail = detail.versions.find(
-          (v) => v.id === row.activeVersionId,
-        );
-        if (connectorService) {
-          detail.connectors = activeDetail?.connectors ?? [];
-        }
-        detail.playbooks = activeDetail?.playbooks ?? [];
-        detail.models = activeDetail?.models ?? [];
-      }
-    }
-    if (row.draft !== null && detail.playbooks && detail.playbooks.length > 0) {
-      detail.playbooks = await this.#enrichPlaybookBindings(
-        tenantId,
-        detail.playbooks,
-      );
-    }
-    if (row.draft !== null && detail.models && detail.models.length > 0) {
-      detail.models = await this.#enrichModelBindings(tenantId, detail.models);
-    }
-    return detail;
+    const [draftVersion, publishedVersions] = await Promise.all([
+      this.#repo.findDraftVersion(tenantId, id),
+      this.#repo.listPublishedVersions(tenantId, id),
+    ]);
+    return this.#buildEnrichedDetail(
+      tenantId,
+      row,
+      draftVersion,
+      publishedVersions,
+    );
   }
 
   async #validatePlaybookBindings(
@@ -663,34 +686,24 @@ export class PlaybookService {
     const code = validatePlaybookCode(payload.code);
     const name = validatePlaybookName(payload.name);
     const description = validatePlaybookDescription(payload.description);
-    const icon = validatePlaybookIcon(payload.icon, payload.iconUrl);
+    const icon = validatePlaybookIcon(payload.icon);
 
     const existing = await this.#repo.findByCode(tenantId, code);
     if (existing) {
       throw new AppError(409, "PLAYBOOK_CODE_EXISTS", "剧本唯一标识已存在");
     }
 
-    const initialDraft: PlaybookDraft = {
-      sop: DEFAULT_PLAYBOOK_SOP,
-      schemas: {
-        input: structuredClone(DEFAULT_PLAYBOOK_SCHEMA),
-        output: structuredClone(DEFAULT_PLAYBOOK_SCHEMA),
-      },
-      testCases: [],
-      sourceCode: DEFAULT_PLAYBOOK_CODE,
-      generateModel: null,
-    };
-
-    const created = await this.#repo.create({
+    const initialDraft = createEmptyEditableSnapshot();
+    const { playbook, draft } = await this.#repo.create({
       tenantId,
       code,
       name,
       description,
       icon,
-      draft: initialDraft,
+      initialDraft,
       createdBy: actorUsername,
     });
-    return toPlaybookDetail(created, []);
+    return toPlaybookDetail(playbook, draft, []);
   }
 
   async updateDraft(
@@ -717,165 +730,318 @@ export class PlaybookService {
         ? validatePlaybookDescription(payload.description)
         : undefined;
     const icon =
-      payload.icon !== undefined || payload.iconUrl !== undefined
-        ? validatePlaybookIcon(payload.icon, payload.iconUrl)
+      payload.icon !== undefined
+        ? validatePlaybookIcon(payload.icon)
         : undefined;
 
-    const draftInputSchema =
-      payload.draftInputSchema !== undefined
-        ? validateJsonObject(
-            payload.draftInputSchema,
-            "INVALID_INPUT_SCHEMA",
-            "输入 Schema ",
-          )
-        : undefined;
-    const draftOutputSchema =
-      payload.draftOutputSchema !== undefined
-        ? validateJsonObject(
-            payload.draftOutputSchema,
-            "INVALID_OUTPUT_SCHEMA",
-            "输出 Schema ",
-          )
-        : undefined;
-    const testCases =
-      payload.testCases !== undefined
-        ? validateTestCases(payload.testCases)
-        : undefined;
+    if (name !== undefined || description !== undefined || icon !== undefined) {
+      await this.#repo.updateMeta(tenantId, id, {
+        name,
+        description,
+        icon,
+        updatedBy: actorUsername,
+      });
+    }
 
-    if (payload.sop !== undefined && typeof payload.sop !== "string") {
-      throw new AppError(400, "INVALID_INPUT", "SOP 内容必须是字符串");
+    if (
+      payload.requirements !== undefined &&
+      typeof payload.requirements !== "string"
+    ) {
+      throw new AppError(400, "INVALID_INPUT", "需求文档必须是字符串");
     }
     if (
-      payload.draftCode !== undefined &&
-      typeof payload.draftCode !== "string"
+      payload.develop?.code !== undefined &&
+      typeof payload.develop.code !== "string"
     ) {
       throw new AppError(400, "INVALID_INPUT", "代码必须是字符串");
     }
 
-    const hasVersionedFieldChange =
-      payload.sop !== undefined ||
-      payload.draftCode !== undefined ||
-      draftInputSchema !== undefined ||
-      draftOutputSchema !== undefined ||
-      testCases !== undefined ||
-      payload.generateModel !== undefined ||
-      payload.connectors !== undefined ||
-      payload.playbooks !== undefined ||
-      payload.models !== undefined;
+    const nextInputSchema =
+      payload.design?.inputSchema !== undefined
+        ? validateJsonObject(
+            payload.design.inputSchema,
+            "INVALID_INPUT_SCHEMA",
+            "输入 Schema ",
+          )
+        : undefined;
+    const nextOutputSchema =
+      payload.design?.outputSchema !== undefined
+        ? validateJsonObject(
+            payload.design.outputSchema,
+            "INVALID_OUTPUT_SCHEMA",
+            "输出 Schema ",
+          )
+        : undefined;
+    const nextTestCases =
+      payload.testCases !== undefined
+        ? validateTestCases(payload.testCases)
+        : undefined;
 
-    let nextDraft: PlaybookDraft | null | undefined;
-    if (hasVersionedFieldChange) {
-      const activeVersion = await this.#repo.findActiveVersion(tenantId, id);
-      const base = resolveEditableDraft(current, activeVersion);
-      if (current.draft === null && activeVersion) {
-        if (this.#connectorService) {
-          base.connectors =
-            await this.#connectorService.listPlaybookVersionBindings(
+    const hasStageContentChange =
+      payload.requirements !== undefined ||
+      payload.design !== undefined ||
+      payload.develop !== undefined ||
+      nextTestCases !== undefined;
+
+    if (hasStageContentChange) {
+      const [existingDraft, activeVersion] = await Promise.all([
+        this.#repo.findDraftVersion(tenantId, id),
+        this.#repo.findActiveVersion(tenantId, id),
+      ]);
+      const base = resolveEditableVersion(existingDraft, activeVersion);
+
+      const baseConnectors =
+        !existingDraft && activeVersion && this.#connectorService
+          ? await this.#connectorService.listPlaybookVersionBindings(
               tenantId,
               activeVersion.id,
-            );
-        }
-        base.playbooks = await this.#enrichPlaybookBindings(
-          tenantId,
-          activeVersion.dependencies?.playbooks ?? [],
-        );
-        base.models = await this.#enrichModelBindings(
-          tenantId,
-          activeVersion.dependencies?.models ?? [],
-        );
-      }
-      if (payload.connectors !== undefined && this.#connectorService) {
+            )
+          : (base.design.dependencies?.connectors ?? []);
+      const basePlaybooks =
+        !existingDraft && activeVersion
+          ? await this.#enrichPlaybookBindings(
+              tenantId,
+              activeVersion.design.dependencies?.playbooks ?? [],
+            )
+          : (base.design.dependencies?.playbooks ?? []);
+      const baseModels =
+        !existingDraft && activeVersion
+          ? await this.#enrichModelBindings(
+              tenantId,
+              activeVersion.design.dependencies?.models ?? [],
+            )
+          : (base.design.dependencies?.models ?? []);
+
+      const incomingDeps = payload.design?.dependencies;
+      if (incomingDeps?.connectors !== undefined && this.#connectorService) {
         const existingVersionIds = new Set(
-          (base.connectors ?? []).map((b) => b.connectorVersionId),
+          baseConnectors.map((b) => b.connectorVersionId),
         );
         await this.#connectorService.validatePlaybookBindings(
           tenantId,
-          payload.connectors,
+          incomingDeps.connectors,
           {
             accessFilter: connectorAccessFilter,
             existingVersionIds,
           },
         );
       }
-      if (payload.playbooks !== undefined) {
-        await this.#validatePlaybookBindings(tenantId, payload.playbooks);
+      if (incomingDeps?.playbooks !== undefined) {
+        await this.#validatePlaybookBindings(tenantId, incomingDeps.playbooks);
       }
       const validatedModels =
-        payload.models !== undefined
-          ? await this.#validateModelBindings(tenantId, payload.models)
+        incomingDeps?.models !== undefined
+          ? await this.#validateModelBindings(tenantId, incomingDeps.models)
           : undefined;
-      const candidate: PlaybookDraft = {
-        sop: payload.sop ?? base.sop,
-        schemas: {
-          input: draftInputSchema ?? base.schemas.input,
-          output: draftOutputSchema ?? base.schemas.output,
+
+      const candidateRequirements = payload.requirements ?? base.requirements;
+      const candidateDiagram =
+        payload.design?.diagram !== undefined
+          ? payload.design.diagram
+          : base.design.diagram;
+      const candidateDesign: PlaybookDesign = {
+        inputSchema: nextInputSchema ?? base.design.inputSchema,
+        outputSchema: nextOutputSchema ?? base.design.outputSchema,
+        dependencies: {
+          connectors: incomingDeps?.connectors ?? baseConnectors,
+          playbooks: incomingDeps?.playbooks ?? basePlaybooks,
+          models: validatedModels ?? baseModels,
         },
-        testCases: testCases ?? base.testCases,
-        sourceCode: payload.draftCode ?? base.sourceCode,
-        generateModel:
-          payload.generateModel !== undefined
-            ? payload.generateModel
-            : base.generateModel,
-        connectors:
-          payload.connectors !== undefined
-            ? payload.connectors
-            : (base.connectors ?? []),
-        playbooks:
-          payload.playbooks !== undefined
-            ? payload.playbooks
-            : (base.playbooks ?? []),
-        models: validatedModels ?? base.models ?? [],
+        ...(candidateDiagram !== undefined
+          ? { diagram: candidateDiagram }
+          : {}),
       };
-      // Compare normalized dependencies so an unchanged active version never materializes a draft
-      const normalizedBase: PlaybookDraft = {
-        ...base,
-        connectors: base.connectors ?? [],
-        playbooks: base.playbooks ?? [],
-        models: base.models ?? [],
+      const candidateDevelop: PlaybookDevelop = {
+        code: payload.develop?.code ?? base.develop.code,
       };
-      if (
-        current.draft !== null ||
-        !isDeepStrictEqual(candidate, normalizedBase)
-      ) {
-        nextDraft = candidate;
+      const candidateCases = nextTestCases ?? base.test.cases;
+
+      const normalizedBaseDesign: PlaybookDesign = {
+        inputSchema: base.design.inputSchema,
+        outputSchema: base.design.outputSchema,
+        dependencies: {
+          connectors: baseConnectors,
+          playbooks: basePlaybooks,
+          models: baseModels,
+        },
+        ...(base.design.diagram !== undefined
+          ? { diagram: base.design.diagram }
+          : {}),
+      };
+
+      const requirementsChanged = candidateRequirements !== base.requirements;
+      const designChanged = !isDeepStrictEqual(
+        candidateDesign,
+        normalizedBaseDesign,
+      );
+      const developChanged = candidateDevelop.code !== base.develop.code;
+      const testCasesChanged = !isDeepStrictEqual(
+        candidateCases,
+        base.test.cases,
+      );
+
+      let earliestChanged: PlaybookGateStage | null = null;
+      if (requirementsChanged) earliestChanged = "requirements";
+      else if (designChanged) earliestChanged = "design";
+      else if (developChanged) earliestChanged = "develop";
+      else if (testCasesChanged) earliestChanged = "test";
+
+      if (existingDraft || earliestChanged !== null) {
+        const nextStages = earliestChanged
+          ? resetStagesFrom(base.stages, earliestChanged)
+          : base.stages;
+        const nextTest: PlaybookTest = {
+          cases: candidateCases,
+          report: earliestChanged ? null : base.test.report,
+        };
+        await this.#repo.upsertDraft(tenantId, id, {
+          requirements: candidateRequirements,
+          design: candidateDesign,
+          develop: candidateDevelop,
+          test: nextTest,
+          stages: nextStages,
+          updatedBy: actorUsername,
+        });
       }
     }
 
-    const updated = await this.#repo.updateDraft(tenantId, id, {
-      name,
-      description,
-      icon,
-      ...(nextDraft !== undefined ? { draft: nextDraft } : {}),
-      updatedBy: actorUsername,
-    });
-    if (!updated) {
-      throw new AppError(404, "PLAYBOOK_NOT_FOUND", "剧本不存在");
+    return this.getPlaybookDetail(tenantId, id);
+  }
+
+  async confirmStage(
+    tenantId: string,
+    id: string,
+    stage: Exclude<PlaybookGateStage, "test">,
+    actorUsername: string,
+    payload?: ConfirmPlaybookStageRequest,
+    connectorAccessFilter?: {
+      readonly userId: string;
+      readonly roleIds: readonly string[];
+    },
+  ): Promise<PlaybookDetail> {
+    if (
+      payload &&
+      (payload.requirements !== undefined ||
+        payload.design !== undefined ||
+        payload.develop !== undefined)
+    ) {
+      await this.updateDraft(
+        tenantId,
+        id,
+        actorUsername,
+        {
+          requirements: payload.requirements,
+          design: payload.design,
+          develop: payload.develop,
+        },
+        connectorAccessFilter,
+      );
     }
 
-    const versions = await this.#repo.listVersions(tenantId, id);
-    return this.#buildEnrichedDetail(tenantId, updated, versions);
+    const current = await this.#repo.findById(tenantId, id);
+    if (!current) {
+      throw new AppError(404, "PLAYBOOK_NOT_FOUND", "剧本不存在");
+    }
+    const [existingDraft, activeVersion] = await Promise.all([
+      this.#repo.findDraftVersion(tenantId, id),
+      this.#repo.findActiveVersion(tenantId, id),
+    ]);
+    const base = resolveEditableVersion(existingDraft, activeVersion);
+
+    if (stage === "develop") {
+      const codeCheck = checkPlaybookSourceCode(
+        base.develop.code,
+        base.design.inputSchema,
+        base.design.outputSchema,
+      );
+      if (!codeCheck.ok) {
+        throw new AppError(
+          400,
+          "STATIC_CHECK_FAILED",
+          codeCheck.issues.find((i) => i.severity === "error")?.message ??
+            "静态检查未通过，无法确认开发阶段",
+        );
+      }
+    }
+
+    const nextStages = applyStageConfirm(
+      base.stages,
+      stage,
+      base,
+      actorUsername,
+    );
+    await this.#repo.upsertDraft(tenantId, id, {
+      requirements: base.requirements,
+      design: base.design,
+      develop: base.develop,
+      test: base.test,
+      stages: nextStages,
+      updatedBy: actorUsername,
+    });
+
+    return this.getPlaybookDetail(tenantId, id);
   }
 
   async #buildEnrichedDetail(
     tenantId: string,
     row: PlaybookRecord,
-    versions: PlaybookVersionRecord[],
+    draftVersion: PlaybookVersionRecord | null,
+    publishedVersions: PlaybookVersionRecord[],
   ): Promise<PlaybookDetail> {
-    const detail = toPlaybookDetail(row, versions);
-    detail.versions = await Promise.all(
-      detail.versions.map(async (v) => ({
-        ...v,
-        models: await this.#enrichModelBindings(tenantId, v.models ?? []),
-      })),
-    );
-    if (row.draft === null && row.activeVersionId) {
+    const detail = toPlaybookDetail(row, draftVersion, publishedVersions);
+    const connectorService = this.#connectorService;
+
+    if (detail.versions.length > 0) {
+      detail.versions = await Promise.all(
+        detail.versions.map(async (v) => ({
+          ...v,
+          design: {
+            ...v.design,
+            dependencies: {
+              connectors: connectorService
+                ? await connectorService.listPlaybookVersionBindings(
+                    tenantId,
+                    v.id,
+                  )
+                : (v.design.dependencies?.connectors ?? []),
+              playbooks: await this.#enrichPlaybookBindings(
+                tenantId,
+                v.design.dependencies?.playbooks ?? [],
+              ),
+              models: await this.#enrichModelBindings(
+                tenantId,
+                v.design.dependencies?.models ?? [],
+              ),
+            },
+          },
+        })),
+      );
+    }
+
+    if (!draftVersion && row.activeVersionId) {
       const activeDetail = detail.versions.find(
         (v) => v.id === row.activeVersionId,
       );
-      detail.models = activeDetail?.models ?? [];
-    } else if (detail.models && detail.models.length > 0) {
-      detail.models = await this.#enrichModelBindings(tenantId, detail.models);
+      if (activeDetail) {
+        detail.design = activeDetail.design;
+      }
+    } else if (draftVersion) {
+      detail.design = {
+        ...detail.design,
+        dependencies: {
+          connectors: detail.design.dependencies?.connectors ?? [],
+          playbooks: await this.#enrichPlaybookBindings(
+            tenantId,
+            detail.design.dependencies?.playbooks ?? [],
+          ),
+          models: await this.#enrichModelBindings(
+            tenantId,
+            detail.design.dependencies?.models ?? [],
+          ),
+        },
+      };
     }
+
     return detail;
   }
 
@@ -893,20 +1059,23 @@ export class PlaybookService {
     if (!current) {
       throw new AppError(404, "PLAYBOOK_NOT_FOUND", "剧本不存在");
     }
-    const active = await this.#repo.findActiveVersion(tenantId, id);
-    const snapshot = resolveEditableDraft(current, active);
-    const check = this.#runStaticAndSchemaCheck(
-      snapshot.sourceCode,
-      snapshot.schemas.input,
-      snapshot.schemas.output,
-      snapshot.testCases,
+    const [draftVersion, active] = await Promise.all([
+      this.#repo.findDraftVersion(tenantId, id),
+      this.#repo.findActiveVersion(tenantId, id),
+    ]);
+    if (!draftVersion) {
+      throw new AppError(409, "NO_DRAFT_TO_PUBLISH", "当前没有可发布的草稿");
+    }
+
+    const unmetStages = findUnmetReleaseStages(
+      draftVersion.stages,
+      draftVersion,
     );
-    if (!check.ok) {
+    if (unmetStages.length > 0) {
       throw new AppError(
-        400,
-        "STATIC_CHECK_FAILED",
-        check.issues.find((i) => i.severity === "error")?.message ??
-          "静态检查未通过，无法发布",
+        409,
+        "PLAYBOOK_STAGE_GATE_NOT_MET",
+        `以下阶段尚未通过验证，无法发布：${unmetStages.join("、")}`,
       );
     }
 
@@ -917,13 +1086,9 @@ export class PlaybookService {
             active.id,
           )
         : [];
-    const publishedConnectors: PlaybookConnectorBinding[] =
-      current.draft !== null
-        ? (current.draft.connectors ?? [])
-        : activeConnectors;
+    const publishedConnectors =
+      draftVersion.design.dependencies?.connectors ?? [];
 
-    // Validate connector bindings BEFORE committing the published version so an
-    // invalid or unauthorized binding never leaves a broken version live or wipes draft.
     if (this.#connectorService && publishedConnectors.length > 0) {
       await this.#connectorService.validatePlaybookBindings(
         tenantId,
@@ -942,11 +1107,13 @@ export class PlaybookService {
         ? payload.changelog.trim().slice(0, MAX_PLAYBOOK_CHANGELOG_LENGTH)
         : "";
 
-    const result = await this.#repo.publishVersion({
+    const finalStages = buildAllPassedStages(draftVersion, actorUsername);
+    const result = await this.#repo.publishDraft({
       tenantId,
       playbookId: id,
       changelog,
-      createdBy: actorUsername,
+      stages: finalStages,
+      publishedBy: actorUsername,
     });
     if (!result) {
       throw new AppError(404, "PLAYBOOK_NOT_FOUND", "剧本不存在");
@@ -958,21 +1125,16 @@ export class PlaybookService {
         publishedConnectors,
       );
     }
-    const versions = await this.#repo.listVersions(tenantId, id);
-    return this.#buildEnrichedDetail(tenantId, result.playbook, versions);
+    return this.getPlaybookDetail(tenantId, id);
   }
 
   #runStaticAndSchemaCheck(
-    sourceCode: string,
+    code: string,
     inputSchema: Record<string, unknown>,
     outputSchema: Record<string, unknown>,
     testCases: PlaybookTestCase[],
   ): StaticCheckResult {
-    const codeCheck = checkPlaybookSourceCode(
-      sourceCode,
-      inputSchema,
-      outputSchema,
-    );
+    const codeCheck = checkPlaybookSourceCode(code, inputSchema, outputSchema);
     const schemaIssues = validateTestCasesAgainstSchemas(
       testCases,
       inputSchema,
@@ -988,24 +1150,22 @@ export class PlaybookService {
   async checkDraft(
     tenantId: string,
     id: string,
-    override?: {
-      sourceCode?: string;
-      inputSchema?: Record<string, unknown>;
-      outputSchema?: Record<string, unknown>;
-      testCases?: PlaybookTestCase[];
-    },
+    override?: RunPlaybookTestRequest,
   ): Promise<StaticCheckResult> {
     const current = await this.#repo.findById(tenantId, id);
     if (!current) {
       throw new AppError(404, "PLAYBOOK_NOT_FOUND", "剧本不存在");
     }
-    const active = await this.#repo.findActiveVersion(tenantId, id);
-    const base = resolveEditableDraft(current, active);
+    const [draftVersion, active] = await Promise.all([
+      this.#repo.findDraftVersion(tenantId, id),
+      this.#repo.findActiveVersion(tenantId, id),
+    ]);
+    const base = resolveEditableVersion(draftVersion, active);
     return this.#runStaticAndSchemaCheck(
-      override?.sourceCode ?? base.sourceCode,
-      override?.inputSchema ?? base.schemas.input,
-      override?.outputSchema ?? base.schemas.output,
-      override?.testCases ?? base.testCases,
+      override?.code ?? base.develop.code,
+      override?.inputSchema ?? base.design.inputSchema,
+      override?.outputSchema ?? base.design.outputSchema,
+      override?.testCases ?? base.test.cases,
     );
   }
 
@@ -1013,13 +1173,18 @@ export class PlaybookService {
     tenantId: string,
     id: string,
     scope: PlaybookAiScope,
-  ): Promise<PlaybookAiMessageItem[]> {
+  ): Promise<AgentMessageItem[]> {
     const current = await this.#repo.findById(tenantId, id);
     if (!current) {
       throw new AppError(404, "PLAYBOOK_NOT_FOUND", "剧本不存在");
     }
-    const rows = await this.#repo.listAiMessages(tenantId, id, scope, 50);
-    return rows.map(toAiMessageItem);
+    const rows = await this.#agentMessages.listMessages(
+      tenantId,
+      AGENT_TARGET_PLAYBOOK,
+      id,
+      scope,
+    );
+    return rows.slice(-50).map(toAiMessageItem);
   }
 
   async clearAiMessages(
@@ -1031,16 +1196,21 @@ export class PlaybookService {
     if (!current) {
       throw new AppError(404, "PLAYBOOK_NOT_FOUND", "剧本不存在");
     }
-    await this.#repo.clearAiMessages(tenantId, id, scope);
+    await this.#agentMessages.clearMessages(
+      tenantId,
+      AGENT_TARGET_PLAYBOOK,
+      id,
+      scope,
+    );
   }
 
-  async aiSop(
+  async aiRequirements(
     tenantId: string,
     id: string,
     actorUsername: string,
     payload: {
       mode: "draft" | "refine";
-      sop?: string;
+      requirements?: string;
       instruction: string;
       selectedText?: string;
       startLine?: number;
@@ -1053,34 +1223,45 @@ export class PlaybookService {
     if (!current) {
       throw new AppError(404, "PLAYBOOK_NOT_FOUND", "剧本不存在");
     }
-    const active = await this.#repo.findActiveVersion(tenantId, id);
-    const base = resolveEditableDraft(current, active);
-    const history = await this.#repo.listAiMessages(tenantId, id, "sop", 10);
+    const [draftVersion, active] = await Promise.all([
+      this.#repo.findDraftVersion(tenantId, id),
+      this.#repo.findActiveVersion(tenantId, id),
+    ]);
+    const base = resolveEditableVersion(draftVersion, active);
+    const history = (
+      await this.#agentMessages.listMessages(
+        tenantId,
+        AGENT_TARGET_PLAYBOOK,
+        id,
+        "requirements",
+      )
+    ).slice(-10);
 
     const result = await ai.draftOrRefineSop(tenantId, {
       mode: payload.mode,
-      sop: payload.sop ?? base.sop,
+      sop: payload.requirements ?? base.requirements,
       instruction: payload.instruction,
       selectedText: payload.selectedText,
       startLine: payload.startLine,
       endLine: payload.endLine,
       history,
       model: payload.model,
-      defaultModel: base.generateModel,
     });
 
-    await this.#repo.appendAiMessage({
+    await this.#agentMessages.appendMessage({
       tenantId,
-      playbookId: id,
-      scope: "sop",
+      targetType: AGENT_TARGET_PLAYBOOK,
+      targetId: id,
+      scope: "requirements",
       role: "user",
       content: payload.instruction,
       createdBy: actorUsername,
     });
-    await this.#repo.appendAiMessage({
+    await this.#agentMessages.appendMessage({
       tenantId,
-      playbookId: id,
-      scope: "sop",
+      targetType: AGENT_TARGET_PLAYBOOK,
+      targetId: id,
+      scope: "requirements",
       role: "assistant",
       content: result.content,
       createdBy: actorUsername,
@@ -1138,7 +1319,7 @@ export class PlaybookService {
           pb.activeVersionId,
         );
         lines.push(
-          `- 子剧本「${pb.name}」（code: ${pb.code}${activeVer ? `，v${activeVer.version}` : ""}）：描述=${pb.description || "无"}；inputSchema=${JSON.stringify(activeVer?.schemas.input ?? null)}；outputSchema=${JSON.stringify(activeVer?.schemas.output ?? null)}`,
+          `- 子剧本「${pb.name}」（code: ${pb.code}${activeVer ? `，v${activeVer.version}` : ""}）：描述=${pb.description || "无"}；inputSchema=${JSON.stringify(activeVer?.design.inputSchema ?? null)}；outputSchema=${JSON.stringify(activeVer?.design.outputSchema ?? null)}`,
         );
       } else if (
         m.kind === "model" &&
@@ -1166,12 +1347,12 @@ export class PlaybookService {
     return `用户通过 @ 引用的资源上下文：\n${lines.join("\n")}\n\n`;
   }
 
-  async aiSopStream(
+  async aiRequirementsStream(
     tenantId: string,
     id: string,
     actorUsername: string,
     payload: {
-      sop?: string;
+      requirements?: string;
       instruction: string;
       mentions?: PlaybookAiMention[];
       connectorAccessFilter?: {
@@ -1191,16 +1372,18 @@ export class PlaybookService {
     if (!current) {
       throw new AppError(404, "PLAYBOOK_NOT_FOUND", "剧本不存在");
     }
-    const active = await this.#repo.findActiveVersion(tenantId, id);
-    const base = resolveEditableDraft(current, active);
+    const [draftVersion, active] = await Promise.all([
+      this.#repo.findDraftVersion(tenantId, id),
+      this.#repo.findActiveVersion(tenantId, id),
+    ]);
+    const base = resolveEditableVersion(draftVersion, active);
     const ctx = await this.#prepareCompactedContext(
       tenantId,
       id,
-      "sop",
+      "requirements",
       {
         ai,
         model: payload.model,
-        defaultModel: base.generateModel,
         abortSignal: payload.abortSignal,
       },
       callbacks,
@@ -1211,10 +1394,10 @@ export class PlaybookService {
       payload.mentions,
       payload.connectorAccessFilter,
     );
-    const result = await ai.streamSopChat(
+    const result = await ai.streamRequirementsChat(
       tenantId,
       {
-        sop: payload.sop ?? base.sop,
+        sop: payload.requirements ?? base.requirements,
         instruction: `${mentionsPrefix}${payload.instruction}`,
         selectedText: payload.selectedText,
         startLine: payload.startLine,
@@ -1222,25 +1405,26 @@ export class PlaybookService {
         history: ctx.history,
         summary: ctx.summary,
         model: payload.model,
-        defaultModel: base.generateModel,
         abortSignal: payload.abortSignal,
       },
       callbacks,
     );
 
     if (!payload.abortSignal?.aborted) {
-      await this.#repo.appendAiMessage({
+      await this.#agentMessages.appendMessage({
         tenantId,
-        playbookId: id,
-        scope: "sop",
+        targetType: AGENT_TARGET_PLAYBOOK,
+        targetId: id,
+        scope: "requirements",
         role: "user",
         content: payload.instruction,
         createdBy: actorUsername,
       });
-      await this.#repo.appendAiMessage({
+      await this.#agentMessages.appendMessage({
         tenantId,
-        playbookId: id,
-        scope: "sop",
+        targetType: AGENT_TARGET_PLAYBOOK,
+        targetId: id,
+        scope: "requirements",
         role: "assistant",
         content: result.replyText,
         metadata: result.metadata,
@@ -1251,10 +1435,61 @@ export class PlaybookService {
     return result;
   }
 
+  async aiGenerateDiagram(
+    tenantId: string,
+    id: string,
+    payload: { requirements?: string; model?: ModelRef | null },
+  ): Promise<{
+    diagram: PlaybookDiagram;
+    model: ModelRef;
+  }> {
+    const ai = this.#requireAiAssistant();
+    const current = await this.#repo.findById(tenantId, id);
+    if (!current) {
+      throw new AppError(404, "PLAYBOOK_NOT_FOUND", "剧本不存在");
+    }
+    const [draftVersion, active] = await Promise.all([
+      this.#repo.findDraftVersion(tenantId, id),
+      this.#repo.findActiveVersion(tenantId, id),
+    ]);
+    const base = resolveEditableVersion(draftVersion, active);
+    return ai.generateDiagram(tenantId, {
+      sop: payload.requirements ?? base.requirements,
+      model: payload.model,
+    });
+  }
+
+  async aiGenerateDesign(
+    tenantId: string,
+    id: string,
+    payload: { requirements?: string; model?: ModelRef | null },
+  ): Promise<{
+    inputSchema: Record<string, unknown>;
+    outputSchema: Record<string, unknown>;
+    testCases: PlaybookTestCase[];
+    diagram: PlaybookDiagram | null;
+    model: ModelRef;
+  }> {
+    const ai = this.#requireAiAssistant();
+    const current = await this.#repo.findById(tenantId, id);
+    if (!current) {
+      throw new AppError(404, "PLAYBOOK_NOT_FOUND", "剧本不存在");
+    }
+    const [draftVersion, active] = await Promise.all([
+      this.#repo.findDraftVersion(tenantId, id),
+      this.#repo.findActiveVersion(tenantId, id),
+    ]);
+    const base = resolveEditableVersion(draftVersion, active);
+    return ai.generateDesign(tenantId, {
+      sop: payload.requirements ?? base.requirements,
+      model: payload.model,
+    });
+  }
+
   async aiExtractSchemas(
     tenantId: string,
     id: string,
-    payload: { sop?: string; model?: ModelRef | null },
+    payload: { requirements?: string; model?: ModelRef | null },
   ): Promise<{
     inputSchema: Record<string, unknown>;
     outputSchema: Record<string, unknown>;
@@ -1265,21 +1500,23 @@ export class PlaybookService {
     if (!current) {
       throw new AppError(404, "PLAYBOOK_NOT_FOUND", "剧本不存在");
     }
-    const active = await this.#repo.findActiveVersion(tenantId, id);
-    const base = resolveEditableDraft(current, active);
-    return ai.extractSchemasFromSop(tenantId, {
-      sop: payload.sop ?? base.sop,
+    const [draftVersion, active] = await Promise.all([
+      this.#repo.findDraftVersion(tenantId, id),
+      this.#repo.findActiveVersion(tenantId, id),
+    ]);
+    const base = resolveEditableVersion(draftVersion, active);
+    return ai.extractSchemasFromRequirements(tenantId, {
+      sop: payload.requirements ?? base.requirements,
       model: payload.model,
-      defaultModel: base.generateModel,
     });
   }
 
-  async aiSchemaStream(
+  async aiDesignStream(
     tenantId: string,
     id: string,
     actorUsername: string,
     payload: {
-      sop?: string;
+      requirements?: string;
       inputSchema?: Record<string, unknown>;
       outputSchema?: Record<string, unknown>;
       instruction: string;
@@ -1298,16 +1535,18 @@ export class PlaybookService {
     if (!current) {
       throw new AppError(404, "PLAYBOOK_NOT_FOUND", "剧本不存在");
     }
-    const active = await this.#repo.findActiveVersion(tenantId, id);
-    const base = resolveEditableDraft(current, active);
+    const [draftVersion, active] = await Promise.all([
+      this.#repo.findDraftVersion(tenantId, id),
+      this.#repo.findActiveVersion(tenantId, id),
+    ]);
+    const base = resolveEditableVersion(draftVersion, active);
     const ctx = await this.#prepareCompactedContext(
       tenantId,
       id,
-      "schema",
+      "design",
       {
         ai,
         model: payload.model,
-        defaultModel: base.generateModel,
         abortSignal: payload.abortSignal,
       },
       callbacks,
@@ -1358,7 +1597,7 @@ export class PlaybookService {
             item.playbook.id,
             item.activeVersion.id,
           );
-          if (!ver) return null;
+          if (!ver || ver.version === null) return null;
           return {
             id: item.playbook.id,
             code: item.playbook.code,
@@ -1366,8 +1605,8 @@ export class PlaybookService {
             description: item.playbook.description,
             activeVersionId: ver.id,
             activeVersion: ver.version,
-            inputSchema: ver.schemas.input,
-            outputSchema: ver.schemas.output,
+            inputSchema: ver.design.inputSchema,
+            outputSchema: ver.design.outputSchema,
           };
         }),
       )
@@ -1398,13 +1637,13 @@ export class PlaybookService {
     const result = await ai.streamSchemaChat(
       tenantId,
       {
-        sop: payload.sop ?? base.sop,
-        inputSchema: payload.inputSchema ?? base.schemas.input,
-        outputSchema: payload.outputSchema ?? base.schemas.output,
-        connectors: base.connectors ?? [],
-        playbooks: base.playbooks ?? [],
-        models: base.models ?? [],
-        testCases: base.testCases,
+        sop: payload.requirements ?? base.requirements,
+        inputSchema: payload.inputSchema ?? base.design.inputSchema,
+        outputSchema: payload.outputSchema ?? base.design.outputSchema,
+        connectors: base.design.dependencies?.connectors ?? [],
+        playbooks: base.design.dependencies?.playbooks ?? [],
+        models: base.design.dependencies?.models ?? [],
+        testCases: base.test.cases,
         availableConnectors,
         availablePlaybooks,
         availableModels,
@@ -1412,25 +1651,26 @@ export class PlaybookService {
         history: ctx.history,
         summary: ctx.summary,
         model: payload.model,
-        defaultModel: base.generateModel,
         abortSignal: payload.abortSignal,
       },
       callbacks,
     );
 
     if (!payload.abortSignal?.aborted) {
-      await this.#repo.appendAiMessage({
+      await this.#agentMessages.appendMessage({
         tenantId,
-        playbookId: id,
-        scope: "schema",
+        targetType: AGENT_TARGET_PLAYBOOK,
+        targetId: id,
+        scope: "design",
         role: "user",
         content: payload.instruction,
         createdBy: actorUsername,
       });
-      await this.#repo.appendAiMessage({
+      await this.#agentMessages.appendMessage({
         tenantId,
-        playbookId: id,
-        scope: "schema",
+        targetType: AGENT_TARGET_PLAYBOOK,
+        targetId: id,
+        scope: "design",
         role: "assistant",
         content: result.replyText,
         metadata: result.metadata,
@@ -1441,12 +1681,12 @@ export class PlaybookService {
     return result;
   }
 
-  async aiTestsStream(
+  async aiTestStream(
     tenantId: string,
     id: string,
     actorUsername: string,
     payload: {
-      sop?: string;
+      requirements?: string;
       inputSchema?: Record<string, unknown>;
       outputSchema?: Record<string, unknown>;
       testCases?: PlaybookTestCase[];
@@ -1466,16 +1706,18 @@ export class PlaybookService {
     if (!current) {
       throw new AppError(404, "PLAYBOOK_NOT_FOUND", "剧本不存在");
     }
-    const active = await this.#repo.findActiveVersion(tenantId, id);
-    const base = resolveEditableDraft(current, active);
+    const [draftVersion, active] = await Promise.all([
+      this.#repo.findDraftVersion(tenantId, id),
+      this.#repo.findActiveVersion(tenantId, id),
+    ]);
+    const base = resolveEditableVersion(draftVersion, active);
     const ctx = await this.#prepareCompactedContext(
       tenantId,
       id,
-      "tests",
+      "test",
       {
         ai,
         model: payload.model,
-        defaultModel: base.generateModel,
         abortSignal: payload.abortSignal,
       },
       callbacks,
@@ -1484,33 +1726,34 @@ export class PlaybookService {
     const result = await ai.streamTestsChat(
       tenantId,
       {
-        sop: payload.sop ?? base.sop,
-        inputSchema: payload.inputSchema ?? base.schemas.input,
-        outputSchema: payload.outputSchema ?? base.schemas.output,
-        testCases: payload.testCases ?? base.testCases,
+        sop: payload.requirements ?? base.requirements,
+        inputSchema: payload.inputSchema ?? base.design.inputSchema,
+        outputSchema: payload.outputSchema ?? base.design.outputSchema,
+        testCases: payload.testCases ?? base.test.cases,
         instruction: payload.instruction,
         history: ctx.history,
         summary: ctx.summary,
         model: payload.model,
-        defaultModel: base.generateModel,
         abortSignal: payload.abortSignal,
       },
       callbacks,
     );
 
     if (!payload.abortSignal?.aborted) {
-      await this.#repo.appendAiMessage({
+      await this.#agentMessages.appendMessage({
         tenantId,
-        playbookId: id,
-        scope: "tests",
+        targetType: AGENT_TARGET_PLAYBOOK,
+        targetId: id,
+        scope: "test",
         role: "user",
         content: payload.instruction,
         createdBy: actorUsername,
       });
-      await this.#repo.appendAiMessage({
+      await this.#agentMessages.appendMessage({
         tenantId,
-        playbookId: id,
-        scope: "tests",
+        targetType: AGENT_TARGET_PLAYBOOK,
+        targetId: id,
+        scope: "test",
         role: "assistant",
         content: result.replyText,
         metadata: result.metadata,
@@ -1525,7 +1768,7 @@ export class PlaybookService {
     tenantId: string,
     id: string,
     payload: {
-      sop?: string;
+      requirements?: string;
       inputSchema?: Record<string, unknown>;
       outputSchema?: Record<string, unknown>;
       model?: ModelRef | null;
@@ -1536,14 +1779,16 @@ export class PlaybookService {
     if (!current) {
       throw new AppError(404, "PLAYBOOK_NOT_FOUND", "剧本不存在");
     }
-    const active = await this.#repo.findActiveVersion(tenantId, id);
-    const base = resolveEditableDraft(current, active);
+    const [draftVersion, active] = await Promise.all([
+      this.#repo.findDraftVersion(tenantId, id),
+      this.#repo.findActiveVersion(tenantId, id),
+    ]);
+    const base = resolveEditableVersion(draftVersion, active);
     return ai.generateTestCases(tenantId, {
-      sop: payload.sop ?? base.sop,
-      inputSchema: payload.inputSchema ?? base.schemas.input,
-      outputSchema: payload.outputSchema ?? base.schemas.output,
+      sop: payload.requirements ?? base.requirements,
+      inputSchema: payload.inputSchema ?? base.design.inputSchema,
+      outputSchema: payload.outputSchema ?? base.design.outputSchema,
       model: payload.model,
-      defaultModel: base.generateModel,
     });
   }
 
@@ -1553,7 +1798,7 @@ export class PlaybookService {
     actorUsername: string,
     payload: {
       code?: string;
-      sop?: string;
+      requirements?: string;
       inputSchema?: Record<string, unknown>;
       outputSchema?: Record<string, unknown>;
       instruction: string;
@@ -1563,57 +1808,68 @@ export class PlaybookService {
       endLine?: number;
       model?: ModelRef | null;
     },
-  ): Promise<{ sourceCode: string; model: ModelRef }> {
+  ): Promise<{ code: string; model: ModelRef }> {
     const ai = this.#requireAiAssistant();
     const current = await this.#repo.findById(tenantId, id);
     if (!current) {
       throw new AppError(404, "PLAYBOOK_NOT_FOUND", "剧本不存在");
     }
-    const active = await this.#repo.findActiveVersion(tenantId, id);
-    const base = resolveEditableDraft(current, active);
-    const history = await this.#repo.listAiMessages(tenantId, id, "code", 10);
+    const [draftVersion, active] = await Promise.all([
+      this.#repo.findDraftVersion(tenantId, id),
+      this.#repo.findActiveVersion(tenantId, id),
+    ]);
+    const base = resolveEditableVersion(draftVersion, active);
+    const history = (
+      await this.#agentMessages.listMessages(
+        tenantId,
+        AGENT_TARGET_PLAYBOOK,
+        id,
+        "develop",
+      )
+    ).slice(-10);
 
     const result = await ai.refineCode(tenantId, {
-      code: payload.code ?? base.sourceCode,
-      sop: payload.sop ?? base.sop,
-      inputSchema: payload.inputSchema ?? base.schemas.input,
-      outputSchema: payload.outputSchema ?? base.schemas.output,
+      code: payload.code ?? base.develop.code,
+      sop: payload.requirements ?? base.requirements,
+      inputSchema: payload.inputSchema ?? base.design.inputSchema,
+      outputSchema: payload.outputSchema ?? base.design.outputSchema,
       instruction: payload.instruction,
       selectedText: payload.selectedText,
       startLine: payload.startLine,
       endLine: payload.endLine,
       history,
       model: payload.model,
-      defaultModel: base.generateModel,
     });
 
-    await this.#repo.appendAiMessage({
+    await this.#agentMessages.appendMessage({
       tenantId,
-      playbookId: id,
-      scope: "code",
+      targetType: AGENT_TARGET_PLAYBOOK,
+      targetId: id,
+      scope: "develop",
       role: "user",
       content: payload.instruction,
       createdBy: actorUsername,
     });
-    await this.#repo.appendAiMessage({
+    await this.#agentMessages.appendMessage({
       tenantId,
-      playbookId: id,
-      scope: "code",
+      targetType: AGENT_TARGET_PLAYBOOK,
+      targetId: id,
+      scope: "develop",
       role: "assistant",
       content: result.sourceCode,
       createdBy: actorUsername,
     });
 
-    return result;
+    return { code: result.sourceCode, model: result.model };
   }
 
-  async aiCodeStream(
+  async aiDevelopStream(
     tenantId: string,
     id: string,
     actorUsername: string,
     payload: {
       code?: string;
-      sop?: string;
+      requirements?: string;
       inputSchema?: Record<string, unknown>;
       outputSchema?: Record<string, unknown>;
       instruction: string;
@@ -1635,16 +1891,18 @@ export class PlaybookService {
     if (!current) {
       throw new AppError(404, "PLAYBOOK_NOT_FOUND", "剧本不存在");
     }
-    const active = await this.#repo.findActiveVersion(tenantId, id);
-    const base = resolveEditableDraft(current, active);
+    const [draftVersion, active] = await Promise.all([
+      this.#repo.findDraftVersion(tenantId, id),
+      this.#repo.findActiveVersion(tenantId, id),
+    ]);
+    const base = resolveEditableVersion(draftVersion, active);
     const ctx = await this.#prepareCompactedContext(
       tenantId,
       id,
-      "code",
+      "develop",
       {
         ai,
         model: payload.model,
-        defaultModel: base.generateModel,
         abortSignal: payload.abortSignal,
       },
       callbacks,
@@ -1652,7 +1910,7 @@ export class PlaybookService {
 
     const enrichedModels = await this.#enrichModelBindings(
       tenantId,
-      base.models ?? [],
+      base.design.dependencies?.models ?? [],
     );
     const mentionsPrefix = await this.#resolveMentionsBlock(
       tenantId,
@@ -1662,10 +1920,10 @@ export class PlaybookService {
     const result = await ai.streamCodeChat(
       tenantId,
       {
-        code: payload.code ?? base.sourceCode,
-        sop: payload.sop ?? base.sop,
-        inputSchema: payload.inputSchema ?? base.schemas.input,
-        outputSchema: payload.outputSchema ?? base.schemas.output,
+        code: payload.code ?? base.develop.code,
+        sop: payload.requirements ?? base.requirements,
+        inputSchema: payload.inputSchema ?? base.design.inputSchema,
+        outputSchema: payload.outputSchema ?? base.design.outputSchema,
         models: enrichedModels,
         instruction: `${mentionsPrefix}${payload.instruction}`,
         selectedText: payload.selectedText,
@@ -1674,25 +1932,26 @@ export class PlaybookService {
         history: ctx.history,
         summary: ctx.summary,
         model: payload.model,
-        defaultModel: base.generateModel,
         abortSignal: payload.abortSignal,
       },
       callbacks,
     );
 
     if (!payload.abortSignal?.aborted) {
-      await this.#repo.appendAiMessage({
+      await this.#agentMessages.appendMessage({
         tenantId,
-        playbookId: id,
-        scope: "code",
+        targetType: AGENT_TARGET_PLAYBOOK,
+        targetId: id,
+        scope: "develop",
         role: "user",
         content: payload.instruction,
         createdBy: actorUsername,
       });
-      await this.#repo.appendAiMessage({
+      await this.#agentMessages.appendMessage({
         tenantId,
-        playbookId: id,
-        scope: "code",
+        targetType: AGENT_TARGET_PLAYBOOK,
+        targetId: id,
+        scope: "develop",
         role: "assistant",
         content: result.replyText,
         metadata: result.metadata,
@@ -1708,7 +1967,7 @@ export class PlaybookService {
     id: string,
     actorUsername: string,
     payload: {
-      sop?: string;
+      requirements?: string;
       inputSchema?: Record<string, unknown>;
       outputSchema?: Record<string, unknown>;
       testCases?: PlaybookTestCase[];
@@ -1722,59 +1981,61 @@ export class PlaybookService {
     if (!current) {
       throw new AppError(404, "PLAYBOOK_NOT_FOUND", "剧本不存在");
     }
-    const active = await this.#repo.findActiveVersion(tenantId, id);
-    const base = resolveEditableDraft(current, active);
+    const [draftVersion, active] = await Promise.all([
+      this.#repo.findDraftVersion(tenantId, id),
+      this.#repo.findActiveVersion(tenantId, id),
+    ]);
+    const base = resolveEditableVersion(draftVersion, active);
 
-    const sop = payload.sop ?? base.sop;
-    const inputSchema = payload.inputSchema ?? base.schemas.input;
-    const outputSchema = payload.outputSchema ?? base.schemas.output;
-    const testCases = payload.testCases ?? base.testCases;
+    const requirements = payload.requirements ?? base.requirements;
+    const inputSchema = payload.inputSchema ?? base.design.inputSchema;
+    const outputSchema = payload.outputSchema ?? base.design.outputSchema;
+    const testCases = payload.testCases ?? base.test.cases;
 
     const enrichedModels = await this.#enrichModelBindings(
       tenantId,
-      base.models ?? [],
+      base.design.dependencies?.models ?? [],
     );
-    const { sourceCode, model, summary, metadata } =
+    const { sourceCode, summary, metadata } =
       await ai.generateWithAdmissionGate(
         tenantId,
         {
-          sop,
+          sop: requirements,
           inputSchema,
           outputSchema,
           testCases,
+          diagram: base.design.diagram ?? null,
           models: enrichedModels,
           model: payload.model,
-          defaultModel: base.generateModel,
           runner: this.#runner,
         },
         onProgress,
         onAssistantDelta,
       );
 
-    const updated = await this.#repo.updateDraft(tenantId, id, {
-      draft: {
-        // Code generation only writes sourceCode + generateModel; preserve the
-        // persisted SOP, Schemas, and testCases unless explicitly supplied non-empty.
-        sop: base.sop,
-        schemas: base.schemas,
-        testCases: base.testCases,
-        sourceCode,
-        generateModel: model,
-        connectors: base.connectors ?? [],
-        playbooks: base.playbooks ?? [],
-        models: enrichedModels,
+    const nextStages = resetStagesFrom(base.stages, "develop");
+    await this.#repo.upsertDraft(tenantId, id, {
+      requirements: base.requirements,
+      design: {
+        ...base.design,
+        dependencies: {
+          connectors: base.design.dependencies?.connectors ?? [],
+          playbooks: base.design.dependencies?.playbooks ?? [],
+          models: enrichedModels,
+        },
       },
+      develop: { code: sourceCode },
+      test: { cases: base.test.cases, report: null },
+      stages: nextStages,
       updatedBy: actorUsername,
     });
-    if (!updated) {
-      throw new AppError(404, "PLAYBOOK_NOT_FOUND", "剧本不存在");
-    }
 
     if (summary.trim()) {
-      await this.#repo.appendAiMessage({
+      await this.#agentMessages.appendMessage({
         tenantId,
-        playbookId: id,
-        scope: "code",
+        targetType: AGENT_TARGET_PLAYBOOK,
+        targetId: id,
+        scope: "develop",
         role: "assistant",
         content: summary,
         metadata,
@@ -1782,8 +2043,7 @@ export class PlaybookService {
       });
     }
 
-    const versions = await this.#repo.listVersions(tenantId, id);
-    return this.#buildEnrichedDetail(tenantId, updated, versions);
+    return this.getPlaybookDetail(tenantId, id);
   }
 
   async rollbackVersion(
@@ -1805,8 +2065,7 @@ export class PlaybookService {
         "剧本或目标版本不存在",
       );
     }
-    const versions = await this.#repo.listVersions(tenantId, id);
-    return this.#buildEnrichedDetail(tenantId, updated, versions);
+    return this.getPlaybookDetail(tenantId, id);
   }
 
   async restoreVersionToDraft(
@@ -1815,21 +2074,20 @@ export class PlaybookService {
     versionId: string,
     actorUsername: string,
   ): Promise<PlaybookDetail> {
-    const updated = await this.#repo.restoreVersionToDraft(
+    const restored = await this.#repo.restoreVersionToDraft(
       tenantId,
       id,
       versionId,
       actorUsername,
     );
-    if (!updated) {
+    if (!restored) {
       throw new AppError(
         404,
         "PLAYBOOK_VERSION_NOT_FOUND",
         "剧本或目标版本不存在",
       );
     }
-    const versions = await this.#repo.listVersions(tenantId, id);
-    return this.#buildEnrichedDetail(tenantId, updated, versions);
+    return this.getPlaybookDetail(tenantId, id);
   }
 
   async toggleStatus(
@@ -1861,8 +2119,7 @@ export class PlaybookService {
     if (!updated) {
       throw new AppError(404, "PLAYBOOK_NOT_FOUND", "剧本不存在");
     }
-    const versions = await this.#repo.listVersions(tenantId, id);
-    return this.#buildEnrichedDetail(tenantId, updated, versions);
+    return this.getPlaybookDetail(tenantId, id);
   }
 
   async deletePlaybook(tenantId: string, id: string): Promise<void> {
@@ -1870,6 +2127,11 @@ export class PlaybookService {
     if (!ok) {
       throw new AppError(404, "PLAYBOOK_NOT_FOUND", "剧本不存在");
     }
+    await this.#agentMessages.deleteByTarget(
+      tenantId,
+      AGENT_TARGET_PLAYBOOK,
+      id,
+    );
   }
 
   #buildCallbackRunFields(params: {
@@ -2026,7 +2288,7 @@ export class PlaybookService {
       pb.id,
       pb.activeVersionId,
     );
-    if (!active) {
+    if (!active || active.version === null) {
       throw new AppError(
         409,
         "PLAYBOOK_NOT_AVAILABLE",
@@ -2040,8 +2302,8 @@ export class PlaybookService {
       description: pb.description,
       activeVersion: active.version,
       activeVersionId: active.id,
-      inputSchema: active.schemas.input,
-      outputSchema: active.schemas.output,
+      inputSchema: active.design.inputSchema,
+      outputSchema: active.design.outputSchema,
       updatedAt: pb.updatedAt.toISOString(),
     };
   }
@@ -2077,7 +2339,7 @@ export class PlaybookService {
 
     let targetVersionId = pb.activeVersionId;
     if (payload.version !== undefined) {
-      const versions = await this.#repo.listVersions(tenantId, pb.id);
+      const versions = await this.#repo.listPublishedVersions(tenantId, pb.id);
       const matched = versions.find((v) => v.version === payload.version);
       if (!matched) {
         throw new AppError(404, "PLAYBOOK_VERSION_NOT_FOUND", "目标版本不存在");
@@ -2226,8 +2488,11 @@ export class PlaybookService {
     code: string,
   ): Promise<ExternalPlaybookDraft> {
     const pb = await this.#requirePlaybookByCode(tenantId, code);
-    const active = await this.#repo.findActiveVersion(tenantId, pb.id);
-    const editable = resolveEditableDraft(pb, active);
+    const [draftVersion, active] = await Promise.all([
+      this.#repo.findDraftVersion(tenantId, pb.id),
+      this.#repo.findActiveVersion(tenantId, pb.id),
+    ]);
+    const editable = resolveEditableVersion(draftVersion, active);
     return {
       id: pb.id,
       code: pb.code,
@@ -2235,12 +2500,12 @@ export class PlaybookService {
       description: pb.description,
       status: pb.status,
       activeVersion: active?.version ?? null,
-      hasDraft: pb.draft !== null,
-      sop: editable.sop,
-      sourceCode: editable.sourceCode,
-      inputSchema: editable.schemas.input,
-      outputSchema: editable.schemas.output,
-      testCases: editable.testCases,
+      hasDraft: draftVersion !== null,
+      requirements: editable.requirements,
+      design: editable.design,
+      develop: editable.develop,
+      test: editable.test,
+      stages: editable.stages,
       updatedAt: pb.updatedAt.toISOString(),
     };
   }
@@ -2263,10 +2528,9 @@ export class PlaybookService {
       {
         name: payload.name,
         description: payload.description,
-        sop: payload.sop,
-        draftCode: payload.sourceCode,
-        draftInputSchema: payload.inputSchema,
-        draftOutputSchema: payload.outputSchema,
+        requirements: payload.requirements,
+        design: payload.design,
+        develop: payload.develop,
         testCases: payload.testCases,
       },
       connectorAccessFilter,
@@ -2274,13 +2538,37 @@ export class PlaybookService {
     return this.getExternalPlaybookDraftByCode(tenantId, code);
   }
 
-  async verifyExternalPlaybookByCode(
+  async confirmExternalPlaybookStageByCode(
     tenantId: string,
     code: string,
-    override?: ExternalVerifyPlaybookRequest,
-  ): Promise<PlaybookVerifyResult> {
+    stage: Exclude<PlaybookGateStage, "test">,
+    actorUsername: string,
+    payload?: ConfirmPlaybookStageRequest,
+    connectorAccessFilter?: {
+      readonly userId: string;
+      readonly roleIds: readonly string[];
+    },
+  ): Promise<ExternalPlaybookDraft> {
     const pb = await this.#requirePlaybookByCode(tenantId, code);
-    return this.verifyDraft(tenantId, pb.id, override);
+    await this.confirmStage(
+      tenantId,
+      pb.id,
+      stage,
+      actorUsername,
+      payload,
+      connectorAccessFilter,
+    );
+    return this.getExternalPlaybookDraftByCode(tenantId, code);
+  }
+
+  async testExternalPlaybookByCode(
+    tenantId: string,
+    code: string,
+    override: ExternalTestPlaybookRequest | undefined,
+    actorUsername: string,
+  ): Promise<PlaybookTestReport> {
+    const pb = await this.#requirePlaybookByCode(tenantId, code);
+    return this.testDraft(tenantId, pb.id, override, actorUsername);
   }
 
   async publishExternalPlaybookByCode(
@@ -2348,15 +2636,18 @@ export class PlaybookService {
       if (!version) {
         throw new AppError(404, "PLAYBOOK_VERSION_NOT_FOUND", "目标版本不存在");
       }
-      sourceCode = version.sourceCode;
+      sourceCode = version.develop.code;
       targetVersionId = version.id;
-      bindings = version.dependencies?.connectors ?? [];
-      playbookBindings = version.dependencies?.playbooks ?? [];
-      modelBindings = version.dependencies?.models ?? [];
+      bindings = version.design.dependencies?.connectors ?? [];
+      playbookBindings = version.design.dependencies?.playbooks ?? [];
+      modelBindings = version.design.dependencies?.models ?? [];
     } else if (payload.useDraft) {
-      const active = await this.#repo.findActiveVersion(tenantId, id);
-      const draft = resolveEditableDraft(current, active);
-      const draftCheck = checkPlaybookSourceCode(draft.sourceCode);
+      const [draftVersion, active] = await Promise.all([
+        this.#repo.findDraftVersion(tenantId, id),
+        this.#repo.findActiveVersion(tenantId, id),
+      ]);
+      const base = resolveEditableVersion(draftVersion, active);
+      const draftCheck = checkPlaybookSourceCode(base.develop.code);
       if (!draftCheck.ok) {
         throw new AppError(
           400,
@@ -2365,26 +2656,20 @@ export class PlaybookService {
             "草稿代码静态检查未通过，无法执行",
         );
       }
-      sourceCode = draft.sourceCode;
-      if (current.draft !== null) {
-        bindings = current.draft.connectors ?? [];
-        playbookBindings = current.draft.playbooks ?? [];
-        modelBindings = current.draft.models ?? [];
-      } else if (active) {
-        bindings = active.dependencies?.connectors ?? [];
-        playbookBindings = active.dependencies?.playbooks ?? [];
-        modelBindings = active.dependencies?.models ?? [];
-      }
+      sourceCode = base.develop.code;
+      bindings = base.design.dependencies?.connectors ?? [];
+      playbookBindings = base.design.dependencies?.playbooks ?? [];
+      modelBindings = base.design.dependencies?.models ?? [];
     } else {
       const active = await this.#repo.findActiveVersion(tenantId, id);
       sourceCode = active
-        ? active.sourceCode
-        : resolveEditableDraft(current, null).sourceCode;
+        ? active.develop.code
+        : createEmptyEditableSnapshot().develop.code;
       targetVersionId = active?.id ?? null;
       if (active) {
-        bindings = active.dependencies?.connectors ?? [];
-        playbookBindings = active.dependencies?.playbooks ?? [];
-        modelBindings = active.dependencies?.models ?? [];
+        bindings = active.design.dependencies?.connectors ?? [];
+        playbookBindings = active.design.dependencies?.playbooks ?? [];
+        modelBindings = active.design.dependencies?.models ?? [];
       }
     }
 
@@ -2896,130 +3181,184 @@ export class PlaybookService {
     return { ...result, traceId };
   }
 
-  async verifyDraft(
+  async testDraft(
     tenantId: string,
     id: string,
-    override?: {
-      sourceCode?: string;
-      inputSchema?: Record<string, unknown>;
-      outputSchema?: Record<string, unknown>;
-      testCases?: PlaybookTestCase[];
-    },
-  ): Promise<PlaybookVerifyResult> {
+    override?: RunPlaybookTestRequest,
+    actorUsername = "system",
+  ): Promise<PlaybookTestReport> {
     const runner = this.#requireRunner();
     const current = await this.#repo.findById(tenantId, id);
     if (!current) {
       throw new AppError(404, "PLAYBOOK_NOT_FOUND", "剧本不存在");
     }
-    const active = await this.#repo.findActiveVersion(tenantId, id);
-    const base = resolveEditableDraft(current, active);
+    const [draftVersion, active] = await Promise.all([
+      this.#repo.findDraftVersion(tenantId, id),
+      this.#repo.findActiveVersion(tenantId, id),
+    ]);
+    const base = resolveEditableVersion(draftVersion, active);
 
-    const sourceCode = override?.sourceCode ?? base.sourceCode;
-    const inputSchema = override?.inputSchema ?? base.schemas.input;
-    const outputSchema = override?.outputSchema ?? base.schemas.output;
-    const testCases = override?.testCases ?? base.testCases;
+    const code = override?.code ?? base.develop.code;
+    const inputSchema = override?.inputSchema ?? base.design.inputSchema;
+    const outputSchema = override?.outputSchema ?? base.design.outputSchema;
+    const testCases = override?.testCases ?? base.test.cases;
+    const targetCaseId = override?.caseId?.trim() || undefined;
+
+    if (
+      targetCaseId !== undefined &&
+      !testCases.some((c) => c.id === targetCaseId)
+    ) {
+      throw new AppError(400, "TEST_CASE_NOT_FOUND", "指定的测试用例不存在");
+    }
 
     const staticCheck = this.#runStaticAndSchemaCheck(
-      sourceCode,
+      code,
       inputSchema,
       outputSchema,
       testCases,
     );
 
-    const logs: PlaybookExecutionLog[] = [
-      {
-        timestamp: new Date().toISOString(),
-        level: staticCheck.ok ? "info" : "error",
-        message: staticCheck.ok
-          ? "静态检查与 Schema 校验通过"
-          : `静态检查发现 ${staticCheck.issues.filter((i) => i.severity === "error").length} 个错误`,
-      },
-    ];
+    const staticLogEntry: PlaybookExecutionLog = {
+      timestamp: new Date().toISOString(),
+      level: staticCheck.ok ? "info" : "error",
+      message: staticCheck.ok
+        ? "静态检查与 Schema 校验通过"
+        : `静态检查发现 ${staticCheck.issues.filter((i) => i.severity === "error").length} 个错误`,
+    };
+    const logs: PlaybookExecutionLog[] = [staticLogEntry];
+
+    const persistReport = async (
+      report: PlaybookTestReport,
+      options?: { partialPending?: boolean },
+    ) => {
+      const nextDesign: PlaybookDesign = {
+        ...base.design,
+        inputSchema,
+        outputSchema,
+      };
+      const nextDevelop: PlaybookDevelop = { code };
+      const nextTest: PlaybookTest = { cases: testCases, report };
+      const snapshot: PlaybookStageSnapshot = {
+        requirements: base.requirements,
+        design: nextDesign,
+        develop: nextDevelop,
+        test: nextTest,
+      };
+      const nextStages = options?.partialPending
+        ? {
+            ...cloneStages(base.stages),
+            test: createEmptyStageGate("pending"),
+          }
+        : applyTestStageResult(base.stages, snapshot, report, actorUsername);
+      await this.#repo.upsertDraft(tenantId, id, {
+        requirements: snapshot.requirements,
+        design: snapshot.design,
+        develop: snapshot.develop,
+        test: snapshot.test,
+        stages: nextStages,
+        updatedBy: actorUsername,
+      });
+    };
 
     if (!staticCheck.ok) {
-      return {
+      const report: PlaybookTestReport = {
         ok: false,
         staticCheck,
         testResults: [],
         logs,
+        ranAt: new Date().toISOString(),
+        ranBy: actorUsername,
       };
+      await persistReport(report);
+      return report;
     }
 
-    const verifyBindings =
-      current.draft !== null
-        ? (current.draft.connectors ?? [])
+    // Rule: 0 test cases skips runner execution; compile/static check pass = test passed.
+    if (testCases.length === 0) {
+      logs.push({
+        timestamp: new Date().toISOString(),
+        level: "info",
+        message: "当前无测试用例，仅执行编译与静态检查并视为通过",
+      });
+      const report: PlaybookTestReport = {
+        ok: true,
+        staticCheck,
+        testResults: [],
+        logs,
+        ranAt: new Date().toISOString(),
+        ranBy: actorUsername,
+      };
+      await persistReport(report);
+      return report;
+    }
+
+    const bindings =
+      draftVersion !== null
+        ? (draftVersion.design.dependencies?.connectors ?? [])
         : active && this.#connectorService
           ? await this.#connectorService.listPlaybookVersionBindings(
               tenantId,
               active.id,
             )
           : [];
-    const verifyResolvedConnectors = await this.#resolveConnectors(
+    const resolvedConnectors = await this.#resolveConnectors(
       tenantId,
-      verifyBindings,
+      bindings,
     );
-    const verifyPlaybookBindings =
-      current.draft !== null
-        ? (current.draft.playbooks ?? [])
-        : (active?.dependencies?.playbooks ?? []);
-    const verifyResolvedPlaybooks: ResolvedPlaybookDependency[] =
-      verifyPlaybookBindings.map((b) => ({
+    const playbookBindings: PlaybookDependencyBinding[] =
+      base.design.dependencies?.playbooks ?? [];
+    const resolvedPlaybooks: ResolvedPlaybookDependency[] =
+      playbookBindings.map((b) => ({
         alias: b.alias,
         playbookId: b.playbookId,
         playbookVersionId: b.playbookVersionId,
       }));
-    const verifyModelBindings =
-      current.draft !== null
-        ? (current.draft.models ?? [])
-        : (active?.dependencies?.models ?? []);
-    const verifyResolvedModels: ResolvedPlaybookModel[] =
-      verifyModelBindings.map((b) => ({
-        alias: b.alias,
-        providerId: b.providerId,
-        modelId: b.modelId,
-      }));
-    const verifyTraceId = randomUUID();
+    const modelBindings: PlaybookModelBinding[] =
+      base.design.dependencies?.models ?? [];
+    const resolvedModels: ResolvedPlaybookModel[] = modelBindings.map((b) => ({
+      alias: b.alias,
+      providerId: b.providerId,
+      modelId: b.modelId,
+    }));
+    const testTraceId = randomUUID();
 
-    const testResults: PlaybookVerifyCaseResult[] = [];
-    for (const tc of testCases) {
+    const casesToExecute = targetCaseId
+      ? testCases.filter((tc) => tc.id === targetCaseId)
+      : testCases;
+
+    const executedMap = new Map<string, PlaybookTestCaseResult>();
+    for (const tc of casesToExecute) {
       const invocationId = randomUUID();
       const callbackFields = this.#buildCallbackRunFields({
         tenantId,
         invocationId,
-        traceId: verifyTraceId,
+        traceId: testTraceId,
         callDepth: 0,
-        actorUsername: "verify",
-        resolvedPlaybooks: verifyResolvedPlaybooks,
-        resolvedModels: verifyResolvedModels,
+        actorUsername: "test",
+        resolvedPlaybooks,
+        resolvedModels,
       });
       const exec = await runner.run({
         invocationId,
-        traceId: verifyTraceId,
+        traceId: testTraceId,
         tenantId,
-        sourceCode,
+        sourceCode: code,
         input: tc.input,
         timeoutMs: 15_000,
-        ...(verifyResolvedConnectors
-          ? { resolvedConnectors: verifyResolvedConnectors }
-          : {}),
+        ...(resolvedConnectors ? { resolvedConnectors } : {}),
         ...callbackFields,
       });
 
-      for (const entry of exec.logs) {
-        logs.push({
-          ...entry,
-          message: `[${tc.name}] ${entry.message}`,
-        });
-      }
+      const caseLogs: PlaybookExecutionLog[] = [...exec.logs];
 
       if (!exec.ok) {
         const errorMessage = exec.error?.message ?? "运行时执行失败";
-        logs.push({
+        caseLogs.push({
           timestamp: new Date().toISOString(),
           level: "error",
-          message: `[${tc.name}] 未通过：${errorMessage}`,
+          message: `未通过：${errorMessage}`,
         });
-        testResults.push({
+        executedMap.set(tc.id, {
           id: tc.id,
           name: tc.name,
           passed: false,
@@ -3027,19 +3366,21 @@ export class PlaybookService {
           actualOutput: exec.output,
           expectedOutput: tc.expectedOutput,
           errorMessage,
+          runtimeError: true,
+          logs: caseLogs,
         });
         continue;
       }
 
       const matched = isDeepStrictEqual(exec.output, tc.expectedOutput);
-      logs.push({
+      caseLogs.push({
         timestamp: new Date().toISOString(),
         level: matched ? "info" : "warn",
         message: matched
-          ? `[${tc.name}] 通过（${exec.durationMs}ms）`
-          : `[${tc.name}] 输出与期望不一致（${exec.durationMs}ms）`,
+          ? `通过（${exec.durationMs}ms）`
+          : `输出与期望不一致（${exec.durationMs}ms）`,
       });
-      testResults.push({
+      executedMap.set(tc.id, {
         id: tc.id,
         name: tc.name,
         passed: matched,
@@ -3047,16 +3388,73 @@ export class PlaybookService {
         actualOutput: exec.output,
         expectedOutput: tc.expectedOutput,
         ...(matched ? {} : { errorMessage: "实际输出与期望输出不一致" }),
+        logs: caseLogs,
       });
     }
 
-    const allPassed = testResults.every((r) => r.passed);
-    return {
+    const sameUpstream =
+      targetCaseId !== undefined &&
+      code === base.develop.code &&
+      isDeepStrictEqual(inputSchema, base.design.inputSchema) &&
+      isDeepStrictEqual(outputSchema, base.design.outputSchema) &&
+      Boolean(base.test.report?.staticCheck.ok);
+
+    const testResults: PlaybookTestCaseResult[] = [];
+    for (const tc of testCases) {
+      const freshlyRun = executedMap.get(tc.id);
+      if (freshlyRun) {
+        testResults.push(freshlyRun);
+        continue;
+      }
+      if (sameUpstream) {
+        const prevCase = base.test.cases.find((c) => c.id === tc.id);
+        const prevResult = base.test.report?.testResults.find(
+          (r) => r.id === tc.id,
+        );
+        if (
+          prevCase &&
+          prevResult &&
+          isDeepStrictEqual(prevCase.input, tc.input) &&
+          isDeepStrictEqual(prevCase.expectedOutput, tc.expectedOutput)
+        ) {
+          testResults.push({ ...prevResult, name: tc.name });
+        }
+      }
+    }
+
+    for (const res of testResults) {
+      if (res.logs && res.logs.length > 0) {
+        for (const entry of res.logs) {
+          logs.push({
+            ...entry,
+            message: `[${res.name}] ${entry.message}`,
+          });
+        }
+      } else if (base.test.report?.logs) {
+        const prefix = `[${res.name}] `;
+        for (const entry of base.test.report.logs) {
+          if (entry.message.startsWith(prefix)) {
+            logs.push(entry);
+          }
+        }
+      }
+    }
+
+    const allCovered = testResults.length === testCases.length;
+    const allPassed = allCovered && testResults.every((r) => r.passed);
+    const anyFailed = testResults.some((r) => !r.passed);
+    const report: PlaybookTestReport = {
       ok: staticCheck.ok && allPassed,
       staticCheck,
       testResults,
       logs,
+      ranAt: new Date().toISOString(),
+      ranBy: actorUsername,
     };
+    await persistReport(report, {
+      partialPending: staticCheck.ok && !allCovered && !anyFailed,
+    });
+    return report;
   }
 }
 

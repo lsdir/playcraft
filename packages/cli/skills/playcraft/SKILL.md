@@ -73,24 +73,28 @@ playcraft executions cancel <execution-id> --json
 
 ## 4. Local Playbook Authoring Workflow (OAuth User + `playbook:write`)
 
-Pull, edit, verify in the cloud sandbox, and publish playbooks directly from
-the local workspace (requires OAuth user login with `playbook:write`; App
-Credentials cannot edit or publish playbooks):
+Playbooks follow 5 stages: `requirements` → `design` → `develop` → `test` → `release`.
+Modifying any stage resets that stage and all downstream stages to `pending`.
 
 ```bash
-# 1. Pull playbook into local files (playbook.json, index.ts, SOP.md)
+# 1. Pull playbook into local files (playbook.json, index.ts, REQUIREMENTS.md)
 playcraft playbooks pull <playbook-code> --dir ./<playbook-code> --json
 
-# 2. Edit index.ts, SOP.md, or playbook.json locally
+# 2. Edit REQUIREMENTS.md, index.ts, or playbook.json locally
 
-# 3. Verify local changes via cloud static check + sandbox test cases (exit 0 = passed)
-playcraft playbooks verify <playbook-code> --dir ./<playbook-code> --json
-
-# 4. Push local changes to server draft
+# 3. Push local changes to server draft
 playcraft playbooks push <playbook-code> --dir ./<playbook-code> --json
 
-# 5. Publish a new immutable version (pass --dir to push & publish in one step)
-playcraft playbooks publish <playbook-code> --dir ./<playbook-code> --changelog "Describe change" --json
+# 4. Confirm requirements, design, and develop stage gates
+playcraft playbooks confirm requirements <playbook-code> --json
+playcraft playbooks confirm design <playbook-code> --json
+playcraft playbooks confirm develop <playbook-code> --json
+
+# 5. Run cloud static check + sandbox test cases (0 cases = compile-only pass)
+playcraft playbooks test <playbook-code> --dir ./<playbook-code> --json
+
+# 6. Publish a new immutable version (enforces all 4 stages passed)
+playcraft playbooks publish <playbook-code> --changelog "Describe change" --json
 ```
 
 ## 5. Configuration & Session Management

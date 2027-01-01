@@ -102,21 +102,39 @@ export async function execute(input: { idx: number }) {
       (
         await page.request.patch(`/api/playbooks/${slowPb.id}/draft`, {
           data: {
-            draftCode: slowCode,
-            draftInputSchema: {
-              type: "object",
-              properties: { idx: { type: "number" } },
-              required: ["idx"],
-            },
-            draftOutputSchema: {
-              type: "object",
-              properties: {
-                idx: { type: "number" },
-                startedAtMs: { type: "number" },
-                endedAtMs: { type: "number" },
+            develop: { code: slowCode },
+            design: {
+              inputSchema: {
+                type: "object",
+                properties: { idx: { type: "number" } },
+                required: ["idx"],
+              },
+              outputSchema: {
+                type: "object",
+                properties: {
+                  idx: { type: "number" },
+                  startedAtMs: { type: "number" },
+                  endedAtMs: { type: "number" },
+                },
               },
             },
           },
+        })
+      ).ok(),
+    ).toBe(true);
+    for (const stage of ["requirements", "design", "develop"] as const) {
+      expect(
+        (
+          await page.request.post(
+            `/api/playbooks/${slowPb.id}/stages/${stage}/confirm`,
+          )
+        ).ok(),
+      ).toBe(true);
+    }
+    expect(
+      (
+        await page.request.post(`/api/playbooks/${slowPb.id}/test`, {
+          data: {},
         })
       ).ok(),
     ).toBe(true);
@@ -201,13 +219,31 @@ export async function execute(input: { idx: number }) {
       (
         await page.request.patch(`/api/playbooks/${cancelPb.id}/draft`, {
           data: {
-            draftCode: `
+            develop: {
+              code: `
 export async function execute() {
   await new Promise((r) => setTimeout(r, 20_000));
   return { done: true };
 }
 `.trim(),
+            },
           },
+        })
+      ).ok(),
+    ).toBe(true);
+    for (const stage of ["requirements", "design", "develop"] as const) {
+      expect(
+        (
+          await page.request.post(
+            `/api/playbooks/${cancelPb.id}/stages/${stage}/confirm`,
+          )
+        ).ok(),
+      ).toBe(true);
+    }
+    expect(
+      (
+        await page.request.post(`/api/playbooks/${cancelPb.id}/test`, {
+          data: {},
         })
       ).ok(),
     ).toBe(true);

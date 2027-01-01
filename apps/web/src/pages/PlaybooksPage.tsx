@@ -188,7 +188,7 @@ export function PlaybooksPage() {
       invalidateList();
       navigate(
         withTenantQuery(
-          `/workspace/playbooks/edit?id=${encodeURIComponent(created.id)}&step=sop`,
+          `/workspace/playbooks/edit?id=${encodeURIComponent(created.id)}&step=requirements`,
           activeTenantCode,
         ),
       );
@@ -252,7 +252,7 @@ export function PlaybooksPage() {
 
   const buildCardMenu = (record: PlaybookItem): MenuProps["items"] => {
     const items: NonNullable<MenuProps["items"]> = [];
-    if (record.publishedVersionId) {
+    if (record.activeVersionId) {
       items.push(
         {
           key: "view",
@@ -285,7 +285,7 @@ export function PlaybooksPage() {
         openWorkbench(record);
       },
     });
-    if (record.status === "disabled" && record.publishedVersionId) {
+    if (record.status === "disabled" && record.activeVersionId) {
       items.push({
         key: "enable",
         icon: <CheckCircleOutlined />,
@@ -646,7 +646,7 @@ export function PlaybooksPage() {
                         });
                         return;
                       }
-                      if (record.publishedVersionId) {
+                      if (record.activeVersionId) {
                         openDetail(record);
                       } else {
                         openWorkbench(record);
@@ -700,7 +700,7 @@ export function PlaybooksPage() {
                         }}
                       >
                         <PlaybookIconAvatar
-                          iconUrl={record.iconUrl}
+                          iconUrl={null}
                           name={record.name}
                           size={38}
                         />
@@ -795,21 +795,20 @@ export function PlaybooksPage() {
                       }}
                     >
                       <Space size={6}>
-                        {record.publishedVersionNumber ? (
+                        {record.activeVersion ? (
                           <Tag color="blue" style={{ marginInlineEnd: 0 }}>
-                            v{record.publishedVersionNumber}
+                            v{record.activeVersion}
                           </Tag>
                         ) : (
                           <Text type="secondary" style={{ fontSize: 12 }}>
                             {t("playbooks.unpublished")}
                           </Text>
                         )}
-                        {record.publishedVersionNumber &&
-                          record.hasUnpublishedChanges && (
-                            <Tag color="warning" style={{ marginInlineEnd: 0 }}>
-                              {t("playbooks.badge.draftDirty")}
-                            </Tag>
-                          )}
+                        {record.activeVersion && record.hasDraft && (
+                          <Tag color="warning" style={{ marginInlineEnd: 0 }}>
+                            {t("playbooks.badge.draftDirty")}
+                          </Tag>
+                        )}
                       </Space>
 
                       <Text type="secondary" style={{ fontSize: 12 }}>
@@ -876,7 +875,6 @@ export function PlaybooksPage() {
             code: values.code,
             name: values.name,
             description: values.description,
-            iconUrl: values.iconUrl ?? null,
           });
         }}
         onBuildStarted={() => {
@@ -919,12 +917,12 @@ export function PlaybooksPage() {
           const item = (listQuery.data?.items ?? []).find(
             (x) => x.id === entityId,
           );
-          if (item?.publishedVersionId) {
+          if (item?.activeVersionId) {
             openDetail(item);
           } else {
             navigate(
               withTenantQuery(
-                `/workspace/playbooks/edit?id=${encodeURIComponent(entityId)}&step=sop`,
+                `/workspace/playbooks/edit?id=${encodeURIComponent(entityId)}&step=requirements`,
                 activeTenantCode,
               ),
             );

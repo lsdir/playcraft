@@ -31,6 +31,7 @@ import type { ModelService } from "../model/service.ts";
 import {
   PLAYBOOK_CONTEXT_CONTRACT,
   extractStreamErrorMessage,
+  formatDiagramSection,
   parseJsonObjectFromModel,
   stripCodeFence,
 } from "../playbook/ai-assistant-helpers.ts";
@@ -99,11 +100,11 @@ function formatClarificationsText(history: ClarifyRoundRecord[]): string {
 function initialStages(targetType: AgentBuildTargetType): AgentBuildStage[] {
   if (targetType === "playbook") {
     return [
-      { key: "sop", label: "流程说明", status: "pending", events: [] },
-      { key: "spec", label: "规格定义", status: "pending", events: [] },
-      { key: "code", label: "执行代码", status: "pending", events: [] },
-      { key: "verify", label: "校验测试", status: "pending", events: [] },
-      { key: "finalize", label: "完成发布", status: "pending", events: [] },
+      { key: "requirements", label: "需求", status: "pending", events: [] },
+      { key: "design", label: "设计", status: "pending", events: [] },
+      { key: "develop", label: "开发", status: "pending", events: [] },
+      { key: "test", label: "测试", status: "pending", events: [] },
+      { key: "release", label: "发布", status: "pending", events: [] },
     ];
   }
   return [
@@ -274,8 +275,7 @@ export class AgentBuildService {
         const items = await Promise.all(
           res.items
             .filter(
-              (item) =>
-                item.publishedVersionId && item.publishedVersionNumber !== null,
+              (item) => item.activeVersionId && item.activeVersion !== null,
             )
             .map(async (item) => {
               const detail = await this.#playbookService.getPlaybookDetail(
@@ -283,17 +283,17 @@ export class AgentBuildService {
                 item.id,
               );
               const activeVer = detail.versions.find(
-                (v) => v.id === item.publishedVersionId,
+                (v) => v.id === item.activeVersionId,
               );
               return {
                 playbookId: item.id,
                 playbookCode: item.code,
                 playbookName: item.name,
                 description: item.description,
-                playbookVersionId: item.publishedVersionId,
-                playbookVersion: item.publishedVersionNumber,
-                inputSchema: activeVer?.inputSchema ?? null,
-                outputSchema: activeVer?.outputSchema ?? null,
+                playbookVersionId: item.activeVersionId,
+                playbookVersion: item.activeVersion,
+                inputSchema: activeVer?.design.inputSchema ?? null,
+                outputSchema: activeVer?.design.outputSchema ?? null,
               };
             }),
         );
@@ -480,7 +480,6 @@ ${formatClarificationsText(history)}`;
         code: req.code,
         name: req.name,
         description: req.description,
-        iconUrl: req.iconUrl,
         icon: req.icon,
       },
     );
@@ -825,10 +824,10 @@ ${formatClarificationsText(history)}`;
         .filter(Boolean)
         .join("\n\n");
 
-      // Stage 1: SOP (with on-demand search_connectors tool)
+      // Stage 1: Requirements (with on-demand search tools)
       await assertNotAborted();
-      setStage("sop", { status: "running", liveText: "生成中…" });
-      addEvent("sop", "info", "开始生成流程说明");
+      setStage("requirements", { status: "running", liveText: "生成中…" });
+      addEvent("requirements", "info", "开始生成需求文档");
       await flush("running");
       const searchConnectorsTool = this.#buildSearchConnectorsTool(
         job.tenantId,
@@ -839,20 +838,20 @@ ${formatClarificationsText(history)}`;
       const sopGen = await generateText({
         model: languageModel,
         abortSignal: signal,
-        system: `你是 Playcraft 的剧本流程说明（SOP）编写专家。
+        system: `你是 Playcraft 的剧本需求文档编写专家。
 核心原则：
 1. 先查后写，优先复用：
    - 剧本运行在受控沙箱中（入口为 \`export async function execute(input, ctx)\`），不能自由发起网络请求，也不能在运行时动态搜索连接器、剧本或模型目录。
    - 若需求可能涉及外部系统、接口或健康检查，必须先调用 \`search_connectors\` 查询已启用的连接器。
    - 若需求可能复用平台已有能力，必须先调用 \`search_playbooks\` 查询已发布的子剧本。
-   - 若需求需要语义分类、摘要、抽取等 LLM 推理能力，调用 \`search_models\` 查询已启用的 chat 模型，并在 SOP 中写明调用方式 \`ctx.model("<modelId>@<providerCode>").chat(...)\`。
-   - 若已有连接器或子剧本能直接满足需求，SOP 的输入与输出应直接对齐它，明确写明调用方式（\`ctx.connector("<编码>").call(params)\` 或 \`ctx.playbook("<编码>").call(input)\`），不要重复造轮子。
+   - 若需求需要语义分类、摘要、抽取等 LLM 推理能力，调用 \`search_models\` 查询已启用的 chat 模型，并在需求文档中写明调用方式 \`ctx.model("<modelId>@<providerCode>").chat(...)\`。
+   - 若已有连接器或子剧本能直接满足需求，输入与输出应直接对齐它，明确写明调用方式（\`ctx.connector("<编码>").call(params)\` 或 \`ctx.playbook("<编码>").call(input)\`），不要重复造轮子。
 2. 最小够用与边界三分法：
    - 不要写平台已兜底的内容：超时控制、网络重试、耗时统计（duration_ms）、时间戳（timestamp）、敏感信息脱敏（redacted）、连接器查找与权限校验。
    - 不要编造用户未要求的包装字段或架构：如 candidates、metadata、message、排序规则或虚构的 \`ctx.redact\` 等 API。
    - 只保留真正影响业务输出口径的边界与异常处理（判别标准：去掉它，平台兜不了底且会改变业务返回结果 → 用一两句话写清；否则不写）。
 3. 篇幅服从复杂度：简单需求用简短直白的几句话说清即可，不要强行凑章节。输出简洁、可执行的 Markdown。`,
-        prompt: `请根据以下信息编写剧本流程说明：\n\n${brief}`,
+        prompt: `请根据以下信息编写剧本需求文档：\n\n${brief}`,
         tools: {
           search_connectors: searchConnectorsTool,
           search_playbooks: searchPlaybooksTool,
@@ -860,24 +859,25 @@ ${formatClarificationsText(history)}`;
         },
         stopWhen: stepCountIs(5),
       });
-      const sop = sopGen.text.trim();
-      setStage("sop", {
+      const requirements = sopGen.text.trim();
+      setStage("requirements", {
         status: "passed",
         liveText: undefined,
-        output: { type: "markdown", content: sop },
+        output: { type: "markdown", content: requirements },
       });
-      addEvent("sop", "ok", "流程说明生成完成");
-      await this.#playbookService.updateDraft(
+      addEvent("requirements", "ok", "需求文档生成完成");
+      await this.#playbookService.confirmStage(
         job.tenantId,
         job.targetId,
+        "requirements",
         job.createdBy,
-        { sop, generateModel: modelRef },
+        { requirements },
       );
 
-      // Stage 2: Spec (extract schemas, select draft connectors, generate test cases)
+      // Stage 2: Design (extract schemas, select dependencies, generate test cases)
       await assertNotAborted();
-      setStage("spec", { status: "running", liveText: "提取中…" });
-      addEvent("spec", "info", "开始提取参数定义、依赖连接器与测试用例");
+      setStage("design", { status: "running", liveText: "设计中…" });
+      addEvent("design", "info", "开始提取参数定义、依赖与测试用例");
       await flush("running");
       let draftConnectors: PlaybookConnectorBinding[] = [];
       let draftPlaybooks: PlaybookDependencyBinding[] = [];
@@ -952,7 +952,7 @@ ${formatClarificationsText(history)}`;
             if (!ver || detail.status !== "published") continue;
             valid.push(binding);
             notes.push(
-              `- child playbook alias="${binding.alias}" (${binding.playbookName}) input=${JSON.stringify(ver.inputSchema)} output=${JSON.stringify(ver.outputSchema)}`,
+              `- child playbook alias="${binding.alias}" (${binding.playbookName}) input=${JSON.stringify(ver.design.inputSchema)} output=${JSON.stringify(ver.design.outputSchema)}`,
             );
           }
           draftPlaybooks = valid;
@@ -1005,8 +1005,8 @@ ${formatClarificationsText(history)}`;
         model: languageModel,
         abortSignal: signal,
         system:
-          "请检查以下剧本流程说明是否需要调用外部连接器、已有已发布子剧本或租户 chat 模型。如果需要连接器，先调用 search_connectors 再调用 set_connectors；如果需要子剧本，先调用 search_playbooks 再调用 set_playbooks；如果需要模型推理，先调用 search_models 再调用 set_models；如果都不需要，直接回复「无需依赖」。",
-        prompt: `剧本名称：${meta.name}\n流程说明：\n${sop}`,
+          "请检查以下剧本需求文档是否需要调用外部连接器、已有已发布子剧本或租户 chat 模型。如果需要连接器，先调用 search_connectors 再调用 set_connectors；如果需要子剧本，先调用 search_playbooks 再调用 set_playbooks；如果需要模型推理，先调用 search_models 再调用 set_models；如果都不需要，直接回复「无需依赖」。",
+        prompt: `剧本名称：${meta.name}\n需求文档：\n${requirements}`,
         tools: {
           search_connectors: searchConnectorsTool,
           set_connectors: setConnectorsTool,
@@ -1019,21 +1019,21 @@ ${formatClarificationsText(history)}`;
       });
       if (draftConnectors.length > 0) {
         addEvent(
-          "spec",
+          "design",
           "ok",
           `已设置依赖连接器：${draftConnectors.map((b) => b.connectorCode).join("、")}`,
         );
       }
       if (draftPlaybooks.length > 0) {
         addEvent(
-          "spec",
+          "design",
           "ok",
           `已设置子剧本依赖：${draftPlaybooks.map((b) => b.playbookCode).join("、")}`,
         );
       }
       if (draftModels.length > 0) {
         addEvent(
-          "spec",
+          "design",
           "ok",
           `已设置模型依赖：${draftModels.map((b) => b.alias).join("、")}`,
         );
@@ -1043,65 +1043,61 @@ ${formatClarificationsText(history)}`;
         ...connectorSchemasNote,
         ...playbookSchemasNote,
       ];
-      const schemaAlignHint =
+      const designHintParts = [
         allDependencyNotes.length > 0
           ? `若本剧本直接复用以下连接器或子剧本，请尽量对齐它们的真实输入/输出 Schema，不要凭空添加多余包装字段：\n${allDependencyNotes.join("\n")}`
-          : undefined;
-      const schemaRes = await this.#playbookAi.extractSchemasFromSop(
-        job.tenantId,
-        {
-          sop,
-          model: modelRef,
-          defaultModel: modelRef,
-          ...(schemaAlignHint ? { feedback: schemaAlignHint } : {}),
-        },
-      );
-      const testsHint = [
-        schemaAlignHint,
+          : "",
         "仅针对输出可确定、有明确依据的场景生成测试用例；若预期输出依赖未提供示例的外部实时响应或无法避免猜测，允许返回空数组 []，不要强行编造字面量。",
-      ]
-        .filter(Boolean)
-        .join("\n\n");
-      const testsRes = await this.#playbookAi.generateTestCases(job.tenantId, {
-        sop,
-        inputSchema: schemaRes.inputSchema,
-        outputSchema: schemaRes.outputSchema,
+      ].filter(Boolean);
+      const designRes = await this.#playbookAi.generateDesign(job.tenantId, {
+        sop: requirements,
         model: modelRef,
         defaultModel: modelRef,
-        feedback: testsHint,
+        feedback: designHintParts.join("\n\n"),
       });
-      let testCases = testsRes.testCases;
-      setStage("spec", {
+      let testCases = designRes.testCases;
+      const diagram = designRes.diagram;
+      setStage("design", {
         status: "passed",
         liveText: undefined,
         output: {
           type: "spec",
-          inputSchema: schemaRes.inputSchema,
-          outputSchema: schemaRes.outputSchema,
+          inputSchema: designRes.inputSchema,
+          outputSchema: designRes.outputSchema,
           testCases,
         },
       });
-      addEvent("spec", "ok", "规格定义完成");
+      addEvent("design", "ok", "设计完成");
       await this.#playbookService.updateDraft(
         job.tenantId,
         job.targetId,
         job.createdBy,
         {
-          sop,
-          draftInputSchema: schemaRes.inputSchema,
-          draftOutputSchema: schemaRes.outputSchema,
+          requirements,
+          design: {
+            inputSchema: designRes.inputSchema,
+            outputSchema: designRes.outputSchema,
+            diagram,
+            dependencies: {
+              connectors: draftConnectors,
+              playbooks: draftPlaybooks,
+              models: draftModels,
+            },
+          },
           testCases,
-          connectors: draftConnectors,
-          playbooks: draftPlaybooks,
-          models: draftModels,
-          generateModel: modelRef,
         },
       );
+      await this.#playbookService.confirmStage(
+        job.tenantId,
+        job.targetId,
+        "design",
+        job.createdBy,
+      );
 
-      // Stage 3: Generate Code (using real execute contract + draft connectors)
+      // Stage 3: Develop Code (using real execute contract + bound dependencies + reviewed flowchart)
       await assertNotAborted();
-      setStage("code", { status: "running", liveText: "生成中…" });
-      addEvent("code", "info", "开始生成执行代码");
+      setStage("develop", { status: "running", liveText: "开发中…" });
+      addEvent("develop", "info", "开始生成代码");
       await flush("running");
       const boundParts: string[] = [];
       if (draftConnectors.length > 0) {
@@ -1140,6 +1136,8 @@ ${formatClarificationsText(history)}`;
         boundParts.length > 0
           ? boundParts.join("\n\n")
           : "当前剧本未依赖任何外部连接器、子剧本或模型。";
+      const diagramText = formatDiagramSection(diagram);
+      const diagramSection = diagramText ? `\n\n${diagramText}` : "";
       const codeGen = await generateText({
         model: languageModel,
         abortSignal: signal,
@@ -1151,32 +1149,33 @@ ${formatClarificationsText(history)}`;
 4. 只输出可直接执行的 TypeScript 源码，禁止输出 Markdown 代码围栏或多余说明
 
 ${PLAYBOOK_CONTEXT_CONTRACT}`,
-        prompt: `流程说明：\n${sop}\n\n${boundSummary}\n\n输入 Schema：\n${JSON.stringify(schemaRes.inputSchema, null, 2)}\n\n输出 Schema：\n${JSON.stringify(schemaRes.outputSchema, null, 2)}\n\n参考测试用例：\n${JSON.stringify(testCases, null, 2)}`,
+        prompt: `需求文档：\n${requirements}${diagramSection}\n\n${boundSummary}\n\n输入 Schema：\n${JSON.stringify(designRes.inputSchema, null, 2)}\n\n输出 Schema：\n${JSON.stringify(designRes.outputSchema, null, 2)}\n\n参考测试用例：\n${JSON.stringify(testCases, null, 2)}`,
       });
       let currentCode = stripCodeFence(codeGen.text);
-      setStage("code", {
+      setStage("develop", {
         status: "passed",
         liveText: undefined,
         output: { type: "code", content: currentCode },
       });
-      addEvent("code", "ok", "代码生成完成");
+      addEvent("develop", "ok", "代码开发完成");
 
-      // Stage 4: Verify with up to 3 auto-repair rounds
+      // Stage 4: Test with up to 3 auto-repair rounds
       await assertNotAborted();
-      setStage("verify", { status: "running", liveText: "验证中…" });
-      addEvent("verify", "info", "开始执行静态检查与测试用例");
+      setStage("test", { status: "running", liveText: "测试中…" });
+      addEvent("test", "info", "开始执行静态检查与测试用例");
       await flush("running");
 
-      const runVerify = async (codeToCheck: string) => {
-        const res = await this.#playbookService.verifyDraft(
+      const runTest = async (codeToCheck: string) => {
+        const res = await this.#playbookService.testDraft(
           job.tenantId,
           job.targetId,
           {
-            sourceCode: codeToCheck,
-            inputSchema: schemaRes.inputSchema,
-            outputSchema: schemaRes.outputSchema,
+            code: codeToCheck,
+            inputSchema: designRes.inputSchema,
+            outputSchema: designRes.outputSchema,
             testCases,
           },
+          job.createdBy,
         );
         if (!res.staticCheck.ok) {
           return {
@@ -1212,28 +1211,28 @@ ${PLAYBOOK_CONTEXT_CONTRACT}`,
         job.tenantId,
         job.targetId,
         job.createdBy,
-        { draftCode: currentCode },
+        { develop: { code: currentCode } },
       );
 
       let lastFailure = "";
       let verified = false;
       for (let attempt = 0; attempt <= MAX_AUTO_REPAIR_ATTEMPTS; attempt++) {
         await assertNotAborted();
-        const check = await runVerify(currentCode);
+        const check = await runTest(currentCode);
         if (check.ok) {
-          addEvent("verify", "ok", "静态检查通过");
+          addEvent("test", "ok", "静态检查通过");
           addEvent(
-            "verify",
+            "test",
             testCases.length > 0 ? "ok" : "info",
             testCases.length > 0
               ? "全部测试用例通过"
-              : "未配置测试用例，已完成静态检查",
+              : "未配置测试用例，仅执行编译与静态检查并视为通过",
           );
           verified = true;
           break;
         }
         lastFailure = check.firstError;
-        addEvent("verify", "err", check.firstError);
+        addEvent("test", "err", check.firstError);
         if (attempt === MAX_AUTO_REPAIR_ATTEMPTS) {
           break;
         }
@@ -1249,9 +1248,9 @@ ${PLAYBOOK_CONTEXT_CONTRACT}`,
               system: `你是 Playcraft 的校验失败归因助手。请严格判断本次失败的根因，只输出合法 JSON 对象（不要 Markdown 围栏）：
 { "action": "fix_code" | "revise_test", "reason": "不超过 40 字的简短原因" }
 判定标准：
-- 默认选 "fix_code"：运行报错、违反 SOP 或 Schema 契约、逻辑缺陷时必须修代码。
-- 仅当代码严格符合 SOP 与已声明的外部契约，且失败明显是因为测试用例自身的预期输出缺乏依据/属于猜测时，才选 "revise_test"。严禁为了掩盖代码错误而修改测试用例。`,
-              prompt: `SOP：\n${sop}\n\n${boundSummary}\n\n当前代码：\n${currentCode}\n\n失败详情：\n${check.summary}`,
+- 默认选 "fix_code"：运行报错、违反需求文档或 Schema 契约、逻辑缺陷时必须修代码。
+- 仅当代码严格符合需求文档与已声明的外部契约，且失败明显是因为测试用例自身的预期输出缺乏依据/属于猜测时，才选 "revise_test"。严禁为了掩盖代码错误而修改测试用例。`,
+              prompt: `需求文档：\n${requirements}\n\n${boundSummary}\n\n当前代码：\n${currentCode}\n\n失败详情：\n${check.summary}`,
             });
             const parsed = parseJsonObjectFromModel(
               triageRes.text,
@@ -1268,9 +1267,9 @@ ${PLAYBOOK_CONTEXT_CONTRACT}`,
         }
 
         if (action === "revise_test") {
-          setStage("verify", { liveText: "修正测试用例…" });
+          setStage("test", { liveText: "修正测试用例…" });
           addEvent(
-            "verify",
+            "test",
             "info",
             triageReason
               ? `已修正缺乏依据的测试用例：${triageReason}`
@@ -1280,13 +1279,13 @@ ${PLAYBOOK_CONTEXT_CONTRACT}`,
           const revised = await this.#playbookAi.generateTestCases(
             job.tenantId,
             {
-              sop,
-              inputSchema: schemaRes.inputSchema,
-              outputSchema: schemaRes.outputSchema,
+              sop: requirements,
+              inputSchema: designRes.inputSchema,
+              outputSchema: designRes.outputSchema,
               model: modelRef,
               defaultModel: modelRef,
               existingTestCases: testCases,
-              feedback: `以下用例在严格遵循 SOP 与外部契约的运行结果下出现差异：\n${check.summary}\n归因：${triageReason}\n请仅修正预期输出缺乏依据的用例，或移除无法确定预期值的用例（允许返回空数组 []）。`,
+              feedback: `以下用例在严格遵循需求文档与外部契约的运行结果下出现差异：\n${check.summary}\n归因：${triageReason}\n请仅修正预期输出缺乏依据的用例，或移除无法确定预期值的用例（允许返回空数组 []）。`,
             },
           );
           testCases = revised.testCases;
@@ -1296,27 +1295,27 @@ ${PLAYBOOK_CONTEXT_CONTRACT}`,
             job.createdBy,
             { testCases },
           );
-          setStage("spec", {
+          setStage("design", {
             output: {
               type: "spec",
-              inputSchema: schemaRes.inputSchema,
-              outputSchema: schemaRes.outputSchema,
+              inputSchema: designRes.inputSchema,
+              outputSchema: designRes.outputSchema,
               testCases,
             },
           });
-          setStage("verify", { liveText: "重新验证中…" });
+          setStage("test", { liveText: "重新测试中…" });
           await flush("running");
           continue;
         }
 
-        setStage("verify", { liveText: "自动修复中…" });
-        addEvent("verify", "info", "正在根据报错自动修复代码");
+        setStage("test", { liveText: "自动修复中…" });
+        addEvent("test", "info", "正在根据报错自动修复代码");
         await flush("running");
         const repaired = await this.#playbookAi.refineCode(job.tenantId, {
           code: currentCode,
-          sop,
-          inputSchema: schemaRes.inputSchema,
-          outputSchema: schemaRes.outputSchema,
+          sop: requirements,
+          inputSchema: designRes.inputSchema,
+          outputSchema: designRes.outputSchema,
           instruction: `${boundSummary}\n\n请修复以下${check.kind === "static" ? "静态检查错误" : "测试用例未通过问题"}，确保入口函数为 export async function execute(input, ctx)，只返回完整修复后的 TypeScript 源码：\n${check.summary}`,
           model: modelRef,
         });
@@ -1325,16 +1324,16 @@ ${PLAYBOOK_CONTEXT_CONTRACT}`,
           job.tenantId,
           job.targetId,
           job.createdBy,
-          { draftCode: currentCode },
+          { develop: { code: currentCode } },
         );
-        setStage("code", { output: { type: "code", content: currentCode } });
-        setStage("verify", { liveText: "重新验证中…" });
-        addEvent("verify", "info", "已更新代码，重新执行校验测试");
+        setStage("develop", { output: { type: "code", content: currentCode } });
+        setStage("test", { liveText: "重新测试中…" });
+        addEvent("test", "info", "已更新代码，重新执行测试");
         await flush("running");
       }
 
       if (!verified) {
-        const failReason = lastFailure || "校验测试未通过";
+        const failReason = lastFailure || "测试未通过";
         const failSummary = await this.#summarizeFailure(
           job.tenantId,
           modelRef,
@@ -1342,7 +1341,7 @@ ${PLAYBOOK_CONTEXT_CONTRACT}`,
           meta,
           failReason,
         );
-        setStage("verify", {
+        setStage("test", {
           status: "failed",
           liveText: undefined,
           output: { type: "markdown", content: failSummary },
@@ -1351,11 +1350,24 @@ ${PLAYBOOK_CONTEXT_CONTRACT}`,
         return;
       }
 
-      setStage("verify", { status: "passed", liveText: undefined });
+      // Confirm develop stage and re-run test report on final snapshot so all 4 gates are passed
+      await this.#playbookService.confirmStage(
+        job.tenantId,
+        job.targetId,
+        "develop",
+        job.createdBy,
+      );
+      await this.#playbookService.testDraft(
+        job.tenantId,
+        job.targetId,
+        undefined,
+        job.createdBy,
+      );
+      setStage("test", { status: "passed", liveText: undefined });
 
-      // Stage 5: Finalize (auto-publish + AI summary)
+      // Stage 5: Release (auto-publish + AI summary)
       await assertNotAborted();
-      setStage("finalize", { status: "running", liveText: "发布中…" });
+      setStage("release", { status: "running", liveText: "发布中…" });
       await flush("running");
       await assertNotAborted();
       await this.#playbookService.publishPlaybook(
@@ -1371,20 +1383,20 @@ ${PLAYBOOK_CONTEXT_CONTRACT}`,
           abortSignal: signal,
           system:
             "你是 Playcraft 助手。请用 2-3 句简明、口语化的中文总结刚刚构建并发布的剧本：它能解决什么问题、需要传入什么、会输出什么。不要使用套话，不要输出标题。",
-          prompt: `剧本名称：${meta.name}\n描述：${meta.description || "（未填写）"}\n流程说明：\n${sop.slice(0, 1200)}\n输入 Schema：${JSON.stringify(schemaRes.inputSchema)}\n输出 Schema：${JSON.stringify(schemaRes.outputSchema)}`,
+          prompt: `剧本名称：${meta.name}\n描述：${meta.description || "（未填写）"}\n需求文档：\n${requirements.slice(0, 1200)}\n输入 Schema：${JSON.stringify(designRes.inputSchema)}\n输出 Schema：${JSON.stringify(designRes.outputSchema)}`,
         });
         finalizeSummary = sumRes.text.trim();
       } catch {
         // Non-fatal: already published
       }
-      setStage("finalize", {
+      setStage("release", {
         status: "passed",
         liveText: undefined,
         ...(finalizeSummary
           ? { output: { type: "markdown", content: finalizeSummary } }
           : {}),
       });
-      addEvent("finalize", "ok", "已发布为正式版本");
+      addEvent("release", "ok", "已发布为正式版本");
       await flush("succeeded", null);
     } catch (error) {
       if (

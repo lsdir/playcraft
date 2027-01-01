@@ -150,16 +150,16 @@ export function PlaybookRunDrawer({
     if (inputSchema) return inputSchema;
     const detail = detailQuery.data;
     if (!detail) return {};
-    const activeVersion = detail.publishedVersionId
-      ? detail.versions.find((v) => v.id === detail.publishedVersionId)
+    const activeVersion = detail.activeVersionId
+      ? detail.versions.find((v) => v.id === detail.activeVersionId)
       : null;
-    return activeVersion?.inputSchema ?? detail.draftInputSchema ?? {};
+    return activeVersion?.design.inputSchema ?? detail.design.inputSchema ?? {};
   }, [inputSchema, detailQuery.data]);
 
   const resolvedDefaultInput = useMemo(() => {
     if (initialInput) return initialInput;
     const detail = detailQuery.data;
-    if (detail?.testCases[0]?.input) return detail.testCases[0].input;
+    if (detail?.test.cases[0]?.input) return detail.test.cases[0].input;
     return buildSampleFromJsonSchema(resolvedSchema);
   }, [initialInput, detailQuery.data, resolvedSchema]);
 

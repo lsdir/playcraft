@@ -1,28 +1,31 @@
 import type {
   AdmissionGateStep,
+  AgentMessageItem,
+  AgentMessageMetadata,
+  ConfirmPlaybookStageRequest,
   CreatePlaybookRequest,
   ListPlaybooksQuery,
   ModelRef,
   PaginatedResult,
   PlaybookAiMention,
-  PlaybookAiMessageItem,
-  PlaybookAiMessageMetadata,
   PlaybookAiScope,
   PlaybookDetail,
+  PlaybookDiagram,
   PlaybookExecutionDetail,
+  PlaybookGateStage,
   PlaybookInvocationAccepted,
   PlaybookItem,
-  PlaybookReference,
   PlaybookStatus,
   PlaybookTestCase,
+  PlaybookTestReport,
   PublishPlaybookRequest,
-  StaticCheckIssue,
+  RunPlaybookTestRequest,
   StaticCheckResult,
   UpdatePlaybookDraftRequest,
 } from "@pc/shared";
 import { apiRequest, apiSseRequest } from "./client.ts";
 
-export const SOP_TEMPLATE = `## 1. 目标
+export const REQUIREMENTS_TEMPLATE = `## 1. 目标
 用一两句话说明这个 Playbook 要解决什么问题。
 
 ## 2. 输入说明
@@ -195,31 +198,85 @@ export async function deletePlaybook(id: string): Promise<void> {
   });
 }
 
-export async function extractSchemasFromSopWithAiRemote(
+export async function confirmPlaybookStage(
   id: string,
-  sop: string,
+  stage: Exclude<PlaybookGateStage, "test">,
+  payload?: ConfirmPlaybookStageRequest,
+): Promise<PlaybookDetail> {
+  return apiRequest<PlaybookDetail>(
+    `/api/playbooks/${encodeURIComponent(id)}/stages/${encodeURIComponent(stage)}/confirm`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload ?? {}),
+    },
+  );
+}
+
+export async function generateDiagramWithAiRemote(
+  id: string,
+  requirements: string,
+  model?: ModelRef | null,
+): Promise<{
+  diagram: PlaybookDiagram;
+  model: ModelRef;
+}> {
+  return apiRequest(
+    `/api/playbooks/${encodeURIComponent(id)}/ai/diagram/generate`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        requirements,
+        ...(model ? { model } : {}),
+      }),
+    },
+  );
+}
+
+export async function generateDesignWithAiRemote(
+  id: string,
+  requirements: string,
+  model?: ModelRef | null,
+): Promise<{
+  inputSchema: Record<string, unknown>;
+  outputSchema: Record<string, unknown>;
+  testCases: PlaybookTestCase[];
+  diagram: PlaybookDiagram | null;
+  model: ModelRef;
+}> {
+  return apiRequest(
+    `/api/playbooks/${encodeURIComponent(id)}/ai/design/generate`,
+    {
+      method: "POST",
+      body: JSON.stringify({ requirements, model }),
+    },
+  );
+}
+
+export async function extractSchemasFromRequirementsWithAiRemote(
+  id: string,
+  requirements: string,
   model?: ModelRef | null,
 ): Promise<{
   inputSchema: Record<string, unknown>;
   outputSchema: Record<string, unknown>;
   model: ModelRef;
 }> {
-  return apiRequest(`/api/playbooks/${encodeURIComponent(id)}/ai/schema`, {
+  return apiRequest(`/api/playbooks/${encodeURIComponent(id)}/ai/design`, {
     method: "POST",
-    body: JSON.stringify({ sop, model }),
+    body: JSON.stringify({ requirements, model }),
   });
 }
 
 export async function generateTestCasesWithAiRemote(
   id: string,
   payload: {
-    sop: string;
+    requirements: string;
     inputSchema: Record<string, unknown>;
     outputSchema: Record<string, unknown>;
     model?: ModelRef | null;
   },
 ): Promise<{ testCases: PlaybookTestCase[]; model: ModelRef }> {
-  return apiRequest(`/api/playbooks/${encodeURIComponent(id)}/ai/tests`, {
+  return apiRequest(`/api/playbooks/${encodeURIComponent(id)}/ai/test`, {
     method: "POST",
     body: JSON.stringify(payload),
   });
@@ -228,8 +285,8 @@ export async function generateTestCasesWithAiRemote(
 export async function fetchPlaybookAiMessages(
   id: string,
   scope: PlaybookAiScope,
-): Promise<PlaybookAiMessageItem[]> {
-  const res = await apiRequest<{ items: PlaybookAiMessageItem[] }>(
+): Promise<AgentMessageItem[]> {
+  const res = await apiRequest<{ items: AgentMessageItem[] }>(
     `/api/playbooks/${encodeURIComponent(id)}/ai/messages?scope=${encodeURIComponent(scope)}`,
   );
   return res.items;
@@ -245,67 +302,72 @@ export async function clearPlaybookAiMessages(
   );
 }
 
-interface RemoteVerifyCaseResult {
-  id: string;
-  name: string;
-  passed: boolean;
-  durationMs: number;
-  actualOutput?: Record<string, unknown> | null;
-  expectedOutput?: Record<string, unknown>;
-  errorMessage?: string;
+export function testReportToCodeVerificationResult(
+  report: PlaybookTestReport,
+  testCases: PlaybookTestCase[],
+  elapsedMs?: number,
+): CodeVerificationResult {
+  const formatEntry = (
+    entry: PlaybookTestReport["logs"][number],
+  ): CodeVerificationLogEntry => ({
+    timestamp: entry.timestamp.includes("T")
+      ? entry.timestamp.slice(11, 19)
+      : entry.timestamp,
+    level: entry.level === "warn" ? "info" : entry.level,
+    message: entry.message,
+  });
+
+  const sumDurationMs = report.testResults.reduce(
+    (sum, tc) => sum + (tc.durationMs ?? 0),
+    0,
+  );
+
+  return {
+    ok: report.ok,
+    staticCheck: report.staticCheck,
+    testResults: report.testResults.map((tc) => ({
+      id: tc.id,
+      name: tc.name,
+      passed: tc.passed,
+      durationMs: tc.durationMs,
+      input:
+        testCases.find((item) => item.id === tc.id)?.input ??
+        ({} as Record<string, unknown>),
+      actualOutput: tc.actualOutput ?? undefined,
+      expectedOutput: tc.expectedOutput ?? {},
+      error: tc.errorMessage,
+      runtimeError: tc.runtimeError,
+      logs: tc.logs?.map(formatEntry),
+    })),
+    totalDurationMs:
+      sumDurationMs > 0
+        ? sumDurationMs
+        : elapsedMs !== undefined
+          ? Math.max(1, elapsedMs)
+          : 0,
+    logs: report.logs.map(formatEntry),
+  };
 }
 
-interface RemoteVerifyResult {
-  ok: boolean;
-  staticCheck: StaticCheckResult;
-  testResults: RemoteVerifyCaseResult[];
-  logs: Array<{
-    timestamp: string;
-    level: "info" | "warn" | "error";
-    message: string;
-  }>;
-}
-
-export async function verifyPlaybookDraftRemote(
+export async function testPlaybookDraftRemote(
   id: string,
-  payload: {
-    sourceCode: string;
-    inputSchema: Record<string, unknown>;
-    outputSchema: Record<string, unknown>;
-    testCases: PlaybookTestCase[];
-  },
-): Promise<CodeVerificationResult> {
+  payload: RunPlaybookTestRequest,
+): Promise<{ result: CodeVerificationResult; report: PlaybookTestReport }> {
   const started = Date.now();
-  const res = await apiRequest<RemoteVerifyResult>(
-    `/api/playbooks/${encodeURIComponent(id)}/verify`,
+  const report = await apiRequest<PlaybookTestReport>(
+    `/api/playbooks/${encodeURIComponent(id)}/test`,
     {
       method: "POST",
       body: JSON.stringify(payload),
     },
   );
   return {
-    ok: res.ok,
-    staticCheck: res.staticCheck,
-    testResults: res.testResults.map((tc) => ({
-      id: tc.id,
-      name: tc.name,
-      passed: tc.passed,
-      durationMs: tc.durationMs,
-      input:
-        payload.testCases.find((item) => item.id === tc.id)?.input ??
-        ({} as Record<string, unknown>),
-      actualOutput: tc.actualOutput ?? undefined,
-      expectedOutput: tc.expectedOutput ?? {},
-      error: tc.errorMessage,
-    })),
-    totalDurationMs: Math.max(1, Date.now() - started),
-    logs: res.logs.map((entry) => ({
-      timestamp: entry.timestamp.includes("T")
-        ? entry.timestamp.slice(11, 19)
-        : entry.timestamp,
-      level: entry.level === "warn" ? "info" : entry.level,
-      message: entry.message,
-    })),
+    report,
+    result: testReportToCodeVerificationResult(
+      report,
+      payload.testCases ?? [],
+      Date.now() - started,
+    ),
   };
 }
 
@@ -406,7 +468,7 @@ export interface StreamAiChatDone {
   replyText: string;
   hasDocumentUpdate: boolean;
   model: ModelRef;
-  metadata?: PlaybookAiMessageMetadata;
+  metadata?: AgentMessageMetadata;
 }
 
 async function consumeAiChatSse(
@@ -445,7 +507,7 @@ async function consumeAiChatSse(
           hasDocumentUpdate: Boolean(parsed.hasDocumentUpdate),
           model: parsed.model as ModelRef,
           ...(parsed.metadata && typeof parsed.metadata === "object"
-            ? { metadata: parsed.metadata as PlaybookAiMessageMetadata }
+            ? { metadata: parsed.metadata as AgentMessageMetadata }
             : {}),
         };
       }
@@ -458,10 +520,10 @@ async function consumeAiChatSse(
   return doneResult;
 }
 
-export async function streamSopWithAiRemote(
+export async function streamRequirementsWithAiRemote(
   id: string,
   payload: {
-    sop: string;
+    requirements: string;
     instruction: string;
     mentions?: PlaybookAiMention[];
     selectedText?: string;
@@ -473,18 +535,18 @@ export async function streamSopWithAiRemote(
   signal?: AbortSignal,
 ): Promise<StreamAiChatDone> {
   return consumeAiChatSse(
-    `/api/playbooks/${encodeURIComponent(id)}/ai/sop/stream`,
+    `/api/playbooks/${encodeURIComponent(id)}/ai/requirements/stream`,
     payload,
     callbacks,
     signal,
   );
 }
 
-export async function streamCodeWithAiRemote(
+export async function streamDevelopWithAiRemote(
   id: string,
   payload: {
     code: string;
-    sop: string;
+    requirements: string;
     inputSchema: Record<string, unknown>;
     outputSchema: Record<string, unknown>;
     instruction: string;
@@ -498,17 +560,17 @@ export async function streamCodeWithAiRemote(
   signal?: AbortSignal,
 ): Promise<StreamAiChatDone> {
   return consumeAiChatSse(
-    `/api/playbooks/${encodeURIComponent(id)}/ai/code/stream`,
+    `/api/playbooks/${encodeURIComponent(id)}/ai/develop/stream`,
     payload,
     callbacks,
     signal,
   );
 }
 
-export async function streamSchemaWithAiRemote(
+export async function streamDesignWithAiRemote(
   id: string,
   payload: {
-    sop: string;
+    requirements: string;
     inputSchema: Record<string, unknown>;
     outputSchema: Record<string, unknown>;
     instruction: string;
@@ -519,7 +581,28 @@ export async function streamSchemaWithAiRemote(
   signal?: AbortSignal,
 ): Promise<StreamAiChatDone> {
   return consumeAiChatSse(
-    `/api/playbooks/${encodeURIComponent(id)}/ai/schema/stream`,
+    `/api/playbooks/${encodeURIComponent(id)}/ai/design/stream`,
+    payload,
+    callbacks,
+    signal,
+  );
+}
+
+export async function streamTestWithAiRemote(
+  id: string,
+  payload: {
+    requirements: string;
+    inputSchema: Record<string, unknown>;
+    outputSchema: Record<string, unknown>;
+    testCases: PlaybookTestCase[];
+    instruction: string;
+    model?: ModelRef | null;
+  },
+  callbacks: StreamAiChatCallbacks,
+  signal?: AbortSignal,
+): Promise<StreamAiChatDone> {
+  return consumeAiChatSse(
+    `/api/playbooks/${encodeURIComponent(id)}/ai/test/stream`,
     payload,
     callbacks,
     signal,
@@ -529,7 +612,7 @@ export async function streamSchemaWithAiRemote(
 export async function runAdmissionGenerationRemote(
   id: string,
   payload: {
-    sop: string;
+    requirements: string;
     inputSchema: Record<string, unknown>;
     outputSchema: Record<string, unknown>;
     testCases: PlaybookTestCase[];
@@ -579,6 +662,8 @@ export interface CodeTestCaseRunResult {
   expectedOutput: Record<string, unknown>;
   actualOutput?: Record<string, unknown>;
   error?: string;
+  runtimeError?: boolean;
+  logs?: CodeVerificationLogEntry[];
 }
 
 export interface CodeVerificationLogEntry {

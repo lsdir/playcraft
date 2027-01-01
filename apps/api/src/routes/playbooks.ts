@@ -1,14 +1,17 @@
 import {
+  type AgentMessageItem,
+  type ConfirmPlaybookStageRequest,
   type CreatePlaybookRequest,
   type ModelRef,
   type PaginatedResult,
   type PlaybookAiMention,
-  type PlaybookAiMessageItem,
   type PlaybookAiScope,
   type PlaybookDetail,
+  type PlaybookGateStage,
   type PlaybookItem,
   type PlaybookTestCase,
   type PublishPlaybookRequest,
+  type RunPlaybookTestRequest,
   type StaticCheckResult,
   type UpdatePlaybookDraftRequest,
   isSystemAdmin,
@@ -374,37 +377,59 @@ export function registerPlaybookRoutes(
     },
   );
 
-  // Stage C: run static check + execute all test cases via PlaybookRunner
   app.post<{
-    Params: { id: string };
-    Body: {
-      sourceCode?: string;
-      inputSchema?: Record<string, unknown>;
-      outputSchema?: Record<string, unknown>;
-      testCases?: PlaybookTestCase[];
-    };
+    Params: { id: string; stage: string };
+    Body: ConfirmPlaybookStageRequest;
   }>(
-    "/api/playbooks/:id/verify",
-    { preHandler: guards.requirePermission("playbook:write") },
-    async (request) => {
+    "/api/playbooks/:id/stages/:stage/confirm",
+    {
+      preHandler: guards.requirePermission("playbook:write"),
+      config: {
+        audit: {
+          action: "playbook.confirm_stage",
+          saveRequest: false,
+          saveResponse: false,
+        },
+      },
+    },
+    async (request): Promise<PlaybookDetail> => {
       const tenantId = requireTenantId(request);
-      return playbookService.verifyDraft(
+      const username = request.authUser?.username ?? "unknown";
+      const stage = parseConfirmStage(request.params.stage);
+      return playbookService.confirmStage(
         tenantId,
         request.params.id,
-        request.body,
+        stage,
+        username,
+        request.body ?? {},
+        resolveConnectorAccessFilter(request.authUser),
       );
     },
   );
 
-  // Stage B: static check + Ajv schema validation
+  // Run static check + execute all test cases via PlaybookRunner (0 cases = compile-only pass)
   app.post<{
     Params: { id: string };
-    Body: {
-      sourceCode?: string;
-      inputSchema?: Record<string, unknown>;
-      outputSchema?: Record<string, unknown>;
-      testCases?: PlaybookTestCase[];
-    };
+    Body: RunPlaybookTestRequest;
+  }>(
+    "/api/playbooks/:id/test",
+    { preHandler: guards.requirePermission("playbook:write") },
+    async (request) => {
+      const tenantId = requireTenantId(request);
+      const username = request.authUser?.username ?? "unknown";
+      return playbookService.testDraft(
+        tenantId,
+        request.params.id,
+        request.body,
+        username,
+      );
+    },
+  );
+
+  // Static check + Ajv schema validation
+  app.post<{
+    Params: { id: string };
+    Body: RunPlaybookTestRequest;
   }>(
     "/api/playbooks/:id/check",
     { preHandler: guards.requirePermission("playbook:write") },
@@ -418,11 +443,11 @@ export function registerPlaybookRoutes(
     },
   );
 
-  // Stage B: AI conversation history (multi-turn, scoped to sop | code)
+  // AI conversation history (multi-turn, scoped to requirements | design | develop | test)
   app.get<{ Params: { id: string }; Querystring: { scope?: string } }>(
     "/api/playbooks/:id/ai/messages",
     { preHandler: guards.requirePermission("playbook:read") },
-    async (request): Promise<{ items: PlaybookAiMessageItem[] }> => {
+    async (request): Promise<{ items: AgentMessageItem[] }> => {
       const tenantId = requireTenantId(request);
       const scope = parseAiScope(request.query.scope);
       const items = await playbookService.listAiMessages(
@@ -445,11 +470,11 @@ export function registerPlaybookRoutes(
     },
   );
 
-  // Stage B: streaming AI assistant endpoints (SSE + Tool Calling)
+  // Streaming AI assistant endpoints (SSE + Tool Calling)
   app.post<{
     Params: { id: string };
     Body: {
-      sop?: string;
+      requirements?: string;
       instruction: string;
       selectedText?: string;
       startLine?: number;
@@ -458,7 +483,7 @@ export function registerPlaybookRoutes(
       mentions?: PlaybookAiMention[];
     };
   }>(
-    "/api/playbooks/:id/ai/sop/stream",
+    "/api/playbooks/:id/ai/requirements/stream",
     { preHandler: guards.requirePermission("playbook:write") },
     async (request, reply) => {
       const tenantId = requireTenantId(request);
@@ -467,7 +492,7 @@ export function registerPlaybookRoutes(
         request.authUser,
       );
       await runSseStream(request, reply, async ({ signal, writeEvent }) => {
-        const result = await playbookService.aiSopStream(
+        const result = await playbookService.aiRequirementsStream(
           tenantId,
           request.params.id,
           username,
@@ -499,7 +524,7 @@ export function registerPlaybookRoutes(
     Params: { id: string };
     Body: {
       code?: string;
-      sop?: string;
+      requirements?: string;
       inputSchema?: Record<string, unknown>;
       outputSchema?: Record<string, unknown>;
       instruction: string;
@@ -510,7 +535,7 @@ export function registerPlaybookRoutes(
       mentions?: PlaybookAiMention[];
     };
   }>(
-    "/api/playbooks/:id/ai/code/stream",
+    "/api/playbooks/:id/ai/develop/stream",
     { preHandler: guards.requirePermission("playbook:write") },
     async (request, reply) => {
       const tenantId = requireTenantId(request);
@@ -519,7 +544,7 @@ export function registerPlaybookRoutes(
         request.authUser,
       );
       await runSseStream(request, reply, async ({ signal, writeEvent }) => {
-        const result = await playbookService.aiCodeStream(
+        const result = await playbookService.aiDevelopStream(
           tenantId,
           request.params.id,
           username,
@@ -550,7 +575,7 @@ export function registerPlaybookRoutes(
   app.post<{
     Params: { id: string };
     Body: {
-      sop?: string;
+      requirements?: string;
       inputSchema?: Record<string, unknown>;
       outputSchema?: Record<string, unknown>;
       instruction: string;
@@ -558,7 +583,7 @@ export function registerPlaybookRoutes(
       mentions?: PlaybookAiMention[];
     };
   }>(
-    "/api/playbooks/:id/ai/schema/stream",
+    "/api/playbooks/:id/ai/design/stream",
     { preHandler: guards.requirePermission("playbook:write") },
     async (request, reply) => {
       const tenantId = requireTenantId(request);
@@ -567,7 +592,7 @@ export function registerPlaybookRoutes(
         request.authUser,
       );
       await runSseStream(request, reply, async ({ signal, writeEvent }) => {
-        const result = await playbookService.aiSchemaStream(
+        const result = await playbookService.aiDesignStream(
           tenantId,
           request.params.id,
           username,
@@ -598,7 +623,7 @@ export function registerPlaybookRoutes(
   app.post<{
     Params: { id: string };
     Body: {
-      sop?: string;
+      requirements?: string;
       inputSchema?: Record<string, unknown>;
       outputSchema?: Record<string, unknown>;
       testCases?: PlaybookTestCase[];
@@ -606,13 +631,13 @@ export function registerPlaybookRoutes(
       model?: ModelRef | null;
     };
   }>(
-    "/api/playbooks/:id/ai/tests/stream",
+    "/api/playbooks/:id/ai/test/stream",
     { preHandler: guards.requirePermission("playbook:write") },
     async (request, reply) => {
       const tenantId = requireTenantId(request);
       const username = request.authUser?.username ?? "unknown";
       await runSseStream(request, reply, async ({ signal, writeEvent }) => {
-        const result = await playbookService.aiTestsStream(
+        const result = await playbookService.aiTestStream(
           tenantId,
           request.params.id,
           username,
@@ -636,12 +661,12 @@ export function registerPlaybookRoutes(
     },
   );
 
-  // Stage B: AI assistant endpoints powered by Vercel AI SDK + ModelService
+  // Non-streaming AI assistant endpoints powered by Vercel AI SDK + ModelService
   app.post<{
     Params: { id: string };
     Body: {
       mode: "draft" | "refine";
-      sop?: string;
+      requirements?: string;
       instruction: string;
       selectedText?: string;
       startLine?: number;
@@ -649,12 +674,12 @@ export function registerPlaybookRoutes(
       model?: ModelRef | null;
     };
   }>(
-    "/api/playbooks/:id/ai/sop",
+    "/api/playbooks/:id/ai/requirements",
     { preHandler: guards.requirePermission("playbook:write") },
     async (request) => {
       const tenantId = requireTenantId(request);
       const username = request.authUser?.username ?? "unknown";
-      return playbookService.aiSop(
+      return playbookService.aiRequirements(
         tenantId,
         request.params.id,
         username,
@@ -665,9 +690,41 @@ export function registerPlaybookRoutes(
 
   app.post<{
     Params: { id: string };
-    Body: { sop?: string; model?: ModelRef | null };
+    Body: { requirements?: string; model?: ModelRef | null };
   }>(
-    "/api/playbooks/:id/ai/schema",
+    "/api/playbooks/:id/ai/diagram/generate",
+    { preHandler: guards.requirePermission("playbook:write") },
+    async (request) => {
+      const tenantId = requireTenantId(request);
+      return playbookService.aiGenerateDiagram(
+        tenantId,
+        request.params.id,
+        request.body ?? {},
+      );
+    },
+  );
+
+  app.post<{
+    Params: { id: string };
+    Body: { requirements?: string; model?: ModelRef | null };
+  }>(
+    "/api/playbooks/:id/ai/design/generate",
+    { preHandler: guards.requirePermission("playbook:write") },
+    async (request) => {
+      const tenantId = requireTenantId(request);
+      return playbookService.aiGenerateDesign(
+        tenantId,
+        request.params.id,
+        request.body ?? {},
+      );
+    },
+  );
+
+  app.post<{
+    Params: { id: string };
+    Body: { requirements?: string; model?: ModelRef | null };
+  }>(
+    "/api/playbooks/:id/ai/design",
     { preHandler: guards.requirePermission("playbook:write") },
     async (request) => {
       const tenantId = requireTenantId(request);
@@ -682,13 +739,13 @@ export function registerPlaybookRoutes(
   app.post<{
     Params: { id: string };
     Body: {
-      sop?: string;
+      requirements?: string;
       inputSchema?: Record<string, unknown>;
       outputSchema?: Record<string, unknown>;
       model?: ModelRef | null;
     };
   }>(
-    "/api/playbooks/:id/ai/tests",
+    "/api/playbooks/:id/ai/test",
     { preHandler: guards.requirePermission("playbook:write") },
     async (request) => {
       const tenantId = requireTenantId(request);
@@ -704,7 +761,7 @@ export function registerPlaybookRoutes(
     Params: { id: string };
     Body: {
       code?: string;
-      sop?: string;
+      requirements?: string;
       inputSchema?: Record<string, unknown>;
       outputSchema?: Record<string, unknown>;
       instruction: string;
@@ -714,7 +771,7 @@ export function registerPlaybookRoutes(
       model?: ModelRef | null;
     };
   }>(
-    "/api/playbooks/:id/ai/code",
+    "/api/playbooks/:id/ai/develop",
     { preHandler: guards.requirePermission("playbook:write") },
     async (request) => {
       const tenantId = requireTenantId(request);
@@ -728,11 +785,11 @@ export function registerPlaybookRoutes(
     },
   );
 
-  // Stage B: 6-step admission gate generation with SSE progress streaming
+  // 6-step admission gate generation with SSE progress streaming
   app.post<{
     Params: { id: string };
     Body: {
-      sop?: string;
+      requirements?: string;
       inputSchema?: Record<string, unknown>;
       outputSchema?: Record<string, unknown>;
       testCases?: PlaybookTestCase[];
@@ -771,12 +828,30 @@ export function registerPlaybookRoutes(
 }
 
 function parseAiScope(raw: string | undefined): PlaybookAiScope {
-  if (raw === "sop" || raw === "schema" || raw === "tests" || raw === "code") {
+  if (
+    raw === "requirements" ||
+    raw === "design" ||
+    raw === "develop" ||
+    raw === "test"
+  ) {
     return raw;
   }
   throw new AppError(
     400,
     "INVALID_AI_SCOPE",
-    "scope 参数仅支持 sop、schema、tests 或 code",
+    "scope 参数仅支持 requirements、design、develop 或 test",
+  );
+}
+
+function parseConfirmStage(
+  raw: string | undefined,
+): Exclude<PlaybookGateStage, "test"> {
+  if (raw === "requirements" || raw === "design" || raw === "develop") {
+    return raw;
+  }
+  throw new AppError(
+    400,
+    "INVALID_STAGE",
+    "stage 参数仅支持 requirements、design 或 develop；test 阶段请调用 POST /test",
   );
 }

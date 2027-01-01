@@ -328,7 +328,7 @@ export class DrizzleConnectorRepository implements ConnectorRepository {
     playbookVersionId: string,
   ) {
     const [versionRow] = await this.#db
-      .select({ dependencies: playbookVersions.dependencies })
+      .select({ design: playbookVersions.design })
       .from(playbookVersions)
       .where(
         and(
@@ -338,7 +338,7 @@ export class DrizzleConnectorRepository implements ConnectorRepository {
       )
       .limit(1);
 
-    const rawBindings = versionRow?.dependencies?.connectors ?? [];
+    const rawBindings = versionRow?.design?.dependencies?.connectors ?? [];
     if (rawBindings.length === 0) return [];
 
     const versionIds = rawBindings.map((b) => b.connectorVersionId);
@@ -385,7 +385,7 @@ export class DrizzleConnectorRepository implements ConnectorRepository {
   ): Promise<void> {
     await this.#db.transaction(async (tx) => {
       const [existing] = await tx
-        .select({ dependencies: playbookVersions.dependencies })
+        .select({ design: playbookVersions.design })
         .from(playbookVersions)
         .where(
           and(
@@ -427,11 +427,13 @@ export class DrizzleConnectorRepository implements ConnectorRepository {
       await tx
         .update(playbookVersions)
         .set({
-          dependencies: {
-            ...existing.dependencies,
-            connectors: nextConnectors,
-            playbooks: existing.dependencies?.playbooks ?? [],
-            models: existing.dependencies?.models ?? [],
+          design: {
+            ...existing.design,
+            dependencies: {
+              connectors: nextConnectors,
+              playbooks: existing.design?.dependencies?.playbooks ?? [],
+              models: existing.design?.dependencies?.models ?? [],
+            },
           },
         })
         .where(
@@ -574,14 +576,16 @@ export class DrizzleConnectorRepository implements ConnectorRepository {
     tenantId: string,
     connectorId: string,
   ): Promise<number> {
-    const matchJson = JSON.stringify({ connectors: [{ connectorId }] });
+    const matchJson = JSON.stringify({
+      dependencies: { connectors: [{ connectorId }] },
+    });
     const [row] = await this.#db
       .select({ total: count() })
       .from(playbookVersions)
       .where(
         and(
           eq(playbookVersions.tenantId, tenantId),
-          sql`${playbookVersions.dependencies} @> ${matchJson}::jsonb`,
+          sql`${playbookVersions.design} @> ${matchJson}::jsonb`,
         ),
       );
     return Number(row?.total ?? 0);

@@ -2,6 +2,8 @@ import type {
   AgentBuildJobStatus,
   AgentBuildStage,
   AgentBuildTargetType,
+  AgentMessageMetadata,
+  AgentMessageRole,
   AppCredentialLogOutcome,
   AppCredentialStatus,
   ClarifyRoundRecord,
@@ -17,15 +19,14 @@ import type {
   ModelRef,
   OperationLogOutcome,
   PermissionCode,
-  PlaybookAiMessageMetadata,
-  PlaybookDraft,
+  PlaybookDesign,
+  PlaybookDevelop,
   PlaybookExecutionLog,
   PlaybookExecutorInfo,
   PlaybookIcon,
-  PlaybookSchemas,
+  PlaybookStagesMap,
   PlaybookStatus,
-  PlaybookTestCase,
-  PlaybookVersionDependencies,
+  PlaybookVersionStatus,
   ScheduleConfig,
   ScheduleType,
   TenantStatus,
@@ -329,8 +330,6 @@ export const playbooks = pgTable(
       (): AnyPgColumn => playbookVersions.id,
       { onDelete: "set null" },
     ),
-    // Stored as raw JSON text so valid RFC 8259 sequences like \u0000 never hit jsonb limits
-    draft: text("draft"),
     createdBy: varchar("created_by", { length: 64 }).notNull().default(""),
     updatedBy: varchar("updated_by", { length: 64 }).notNull().default(""),
     createdAt: timestamp("created_at", { withTimezone: true })
@@ -363,20 +362,24 @@ export const playbookVersions = pgTable(
     playbookId: uuid("playbook_id")
       .notNull()
       .references(() => playbooks.id, { onDelete: "cascade" }),
-    version: integer("version").notNull(),
-    sop: text("sop").notNull().default(""),
-    schemas: jsonb("schemas").$type<PlaybookSchemas>().notNull(),
-    // Stored as raw JSON text so valid RFC 8259 sequences like \u0000 never hit jsonb limits
-    testCases: text("test_cases").notNull().default("[]"),
-    sourceCode: text("source_code").notNull().default(""),
-    dependencies: jsonb("dependencies")
-      .$type<PlaybookVersionDependencies>()
+    status: varchar("status", { length: 16 })
+      .$type<PlaybookVersionStatus>()
       .notNull()
-      .default({ connectors: [], playbooks: [], models: [] }),
-    generateModel: jsonb("generate_model").$type<ModelRef | null>(),
+      .default("draft"),
+    version: integer("version"),
+    requirements: text("requirements").notNull().default(""),
+    design: jsonb("design").$type<PlaybookDesign>().notNull(),
+    develop: jsonb("develop").$type<PlaybookDevelop>().notNull(),
+    // Stored as raw JSON text so valid RFC 8259 sequences like \u0000 never hit jsonb limits
+    test: text("test").notNull().default('{"cases":[],"report":null}'),
+    stages: jsonb("stages").$type<PlaybookStagesMap>().notNull(),
     changelog: text("changelog").notNull().default(""),
     createdBy: varchar("created_by", { length: 64 }).notNull().default(""),
+    updatedBy: varchar("updated_by", { length: 64 }).notNull().default(""),
     createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
   },
@@ -388,6 +391,10 @@ export const playbookVersions = pgTable(
     index("playbook_versions_tenant_id_playbook_id_idx").on(
       table.tenantId,
       table.playbookId,
+    ),
+    index("playbook_versions_playbook_id_status_idx").on(
+      table.playbookId,
+      table.status,
     ),
   ],
 );
@@ -455,45 +462,44 @@ export const playbookInvocations = pgTable(
   ],
 );
 
-export const playbookAiMessages = pgTable(
-  "playbook_ai_messages",
+export const agentMessages = pgTable(
+  "agent_messages",
   {
     id: uuid("id").defaultRandom().primaryKey(),
     tenantId: uuid("tenant_id")
       .notNull()
       .references(() => tenants.id, { onDelete: "cascade" }),
-    playbookId: uuid("playbook_id")
-      .notNull()
-      .references(() => playbooks.id, { onDelete: "cascade" }),
-    scope: varchar("scope", { length: 16 }).notNull(),
-    role: varchar("role", { length: 16 }).notNull(),
+    targetType: varchar("target_type", { length: 32 }).notNull(),
+    targetId: uuid("target_id").notNull(),
+    scope: varchar("scope", { length: 32 }).notNull(),
+    role: varchar("role", { length: 16 }).$type<AgentMessageRole>().notNull(),
     content: text("content").notNull(),
-    metadata: jsonb("metadata").$type<PlaybookAiMessageMetadata | null>(),
+    metadata: jsonb("metadata").$type<AgentMessageMetadata | null>(),
     createdBy: varchar("created_by", { length: 64 }).notNull().default(""),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
   },
   (table) => [
-    index("playbook_ai_messages_lookup_idx").on(
+    index("agent_messages_lookup_idx").on(
       table.tenantId,
-      table.playbookId,
+      table.targetType,
+      table.targetId,
       table.scope,
       table.createdAt,
     ),
   ],
 );
 
-export const playbookAiSummaries = pgTable(
-  "playbook_ai_summaries",
+export const agentSummaries = pgTable(
+  "agent_summaries",
   {
     tenantId: uuid("tenant_id")
       .notNull()
       .references(() => tenants.id, { onDelete: "cascade" }),
-    playbookId: uuid("playbook_id")
-      .notNull()
-      .references(() => playbooks.id, { onDelete: "cascade" }),
-    scope: varchar("scope", { length: 16 }).notNull(),
+    targetType: varchar("target_type", { length: 32 }).notNull(),
+    targetId: uuid("target_id").notNull(),
+    scope: varchar("scope", { length: 32 }).notNull(),
     summary: text("summary").notNull(),
     coveredUntilId: uuid("covered_until_id").notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true })
@@ -502,7 +508,7 @@ export const playbookAiSummaries = pgTable(
   },
   (table) => [
     primaryKey({
-      columns: [table.tenantId, table.playbookId, table.scope],
+      columns: [table.tenantId, table.targetType, table.targetId, table.scope],
     }),
   ],
 );

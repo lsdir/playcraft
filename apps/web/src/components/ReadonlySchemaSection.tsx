@@ -88,10 +88,12 @@ export function ReadonlySchemaSection({
   title,
   schema,
   showTopBorder,
+  flat = false,
 }: {
   title: string;
   schema: Record<string, unknown>;
   showTopBorder?: boolean;
+  flat?: boolean;
 }) {
   const { t } = useI18n();
   const { token } = theme.useToken();
@@ -165,27 +167,30 @@ export function ReadonlySchemaSection({
   return (
     <div
       style={{
-        borderTop: showTopBorder
-          ? `1px solid ${token.colorBorderSecondary}`
-          : undefined,
+        borderTop:
+          !flat && showTopBorder
+            ? `1px solid ${token.colorBorderSecondary}`
+            : undefined,
       }}
     >
-      <div
-        style={{
-          padding: "10px 20px",
-          background: token.colorFillAlter,
-          borderBottom: `1px solid ${token.colorBorderSecondary}`,
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-        }}
-      >
-        <Text strong style={{ fontSize: 13 }}>
-          {title}
-        </Text>
-      </div>
+      {!flat && (
+        <div
+          style={{
+            padding: "10px 20px",
+            background: token.colorFillAlter,
+            borderBottom: `1px solid ${token.colorBorderSecondary}`,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+          }}
+        >
+          <Text strong style={{ fontSize: 13 }}>
+            {title}
+          </Text>
+        </div>
+      )}
       {nodes.length === 0 ? (
-        <div style={{ padding: "18px 20px" }}>
+        <div style={{ padding: flat ? "18px 0" : "18px 20px" }}>
           <Text type="secondary" style={{ fontSize: 13 }}>
             {t("playbooks.schema.empty")}
           </Text>

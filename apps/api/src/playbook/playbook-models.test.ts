@@ -168,13 +168,17 @@ describe("playbook model bindings and internal llm route", () => {
       url: `/api/playbooks/${pbId}/draft`,
       headers: { cookie },
       payload: {
-        models: [
-          {
-            alias: "wrong",
-            providerId: provider.id,
-            modelId: "text-embedding-3-small",
+        design: {
+          dependencies: {
+            models: [
+              {
+                alias: "wrong",
+                providerId: provider.id,
+                modelId: "text-embedding-3-small",
+              },
+            ],
           },
-        ],
+        },
       },
     });
     expect(badRes.statusCode).toBe(400);
@@ -189,20 +193,25 @@ describe("playbook model bindings and internal llm route", () => {
       url: `/api/playbooks/${pbId}/draft`,
       headers: { cookie },
       payload: {
-        draftCode:
-          "export async function execute(input: any) { return input; }",
-        models: [
-          {
-            alias: "ignored-custom-alias",
-            providerId: provider.id,
-            modelId: "anthropic/claude-sonnet-4",
+        develop: {
+          code: "export async function execute(input: any) { return input; }",
+        },
+        design: {
+          dependencies: {
+            models: [
+              {
+                alias: "ignored-custom-alias",
+                providerId: provider.id,
+                modelId: "anthropic/claude-sonnet-4",
+              },
+            ],
           },
-        ],
+        },
       },
     });
     expect(saveRes.statusCode).toBe(200);
     const saved = saveRes.json() as PlaybookDetail;
-    expect(saved.models).toEqual([
+    expect(saved.design.dependencies.models).toEqual([
       {
         alias: expectedAlias,
         providerId: provider.id,
@@ -213,6 +222,20 @@ describe("playbook model bindings and internal llm route", () => {
       },
     ]);
 
+    for (const stage of ["requirements", "design", "develop"] as const) {
+      await app.inject({
+        method: "POST",
+        url: `/api/playbooks/${pbId}/stages/${stage}/confirm`,
+        headers: { cookie },
+      });
+    }
+    await app.inject({
+      method: "POST",
+      url: `/api/playbooks/${pbId}/test`,
+      headers: { cookie },
+      payload: {},
+    });
+
     const publishRes = await app.inject({
       method: "POST",
       url: `/api/playbooks/${pbId}/publish`,
@@ -221,8 +244,8 @@ describe("playbook model bindings and internal llm route", () => {
     });
     expect(publishRes.statusCode).toBe(200);
     const published = publishRes.json() as PlaybookDetail;
-    const v1Id = published.publishedVersionId ?? "";
-    expect(published.models).toEqual([
+    const v1Id = published.activeVersionId ?? "";
+    expect(published.design.dependencies.models).toEqual([
       {
         alias: expectedAlias,
         providerId: provider.id,
@@ -235,7 +258,7 @@ describe("playbook model bindings and internal llm route", () => {
 
     // Stored version dependencies strip display metadata to minimal fields.
     const storedV1 = await playbookRepo.findVersionById(tenantId, pbId, v1Id);
-    expect(storedV1?.dependencies.models).toEqual([
+    expect(storedV1?.design.dependencies.models).toEqual([
       {
         alias: expectedAlias,
         providerId: provider.id,
@@ -250,7 +273,9 @@ describe("playbook model bindings and internal llm route", () => {
       headers: { cookie },
     });
     expect(detailRes.statusCode).toBe(200);
-    expect((detailRes.json() as PlaybookDetail).models).toEqual([
+    expect(
+      (detailRes.json() as PlaybookDetail).design.dependencies.models,
+    ).toEqual([
       {
         alias: expectedAlias,
         providerId: provider.id,
@@ -266,7 +291,20 @@ describe("playbook model bindings and internal llm route", () => {
       method: "PATCH",
       url: `/api/playbooks/${pbId}/draft`,
       headers: { cookie },
-      payload: { models: [] },
+      payload: { design: { dependencies: { models: [] } } },
+    });
+    for (const stage of ["requirements", "design", "develop"] as const) {
+      await app.inject({
+        method: "POST",
+        url: `/api/playbooks/${pbId}/stages/${stage}/confirm`,
+        headers: { cookie },
+      });
+    }
+    await app.inject({
+      method: "POST",
+      url: `/api/playbooks/${pbId}/test`,
+      headers: { cookie },
+      payload: {},
     });
     await app.inject({
       method: "POST",
@@ -280,7 +318,9 @@ describe("playbook model bindings and internal llm route", () => {
       headers: { cookie },
     });
     expect(restoreRes.statusCode).toBe(200);
-    expect((restoreRes.json() as PlaybookDetail).models).toEqual([
+    expect(
+      (restoreRes.json() as PlaybookDetail).design.dependencies.models,
+    ).toEqual([
       {
         alias: expectedAlias,
         providerId: provider.id,

@@ -6,7 +6,7 @@ import {
   type ExternalPlaybookDraft,
   type ExternalPlaybookSummary,
   type ExternalSubmitExecutionResponse,
-  type ExternalVerifyPlaybookResponse,
+  type ExternalTestPlaybookResponse,
   type ExternalWhoamiResponse,
   OAUTH_ACCESS_TOKEN_PREFIX,
   OAUTH_CLI_CLIENT_ID,
@@ -172,10 +172,24 @@ async function createOAuthTestEnv() {
       url: `/api/playbooks/${pb.id}/draft`,
       headers: { cookie: adminCookie },
       payload: {
-        draftCode:
-          "export async function execute(input: Record<string, unknown>) { return { ok: true, received: input }; }",
+        develop: {
+          code: "export async function execute(input: Record<string, unknown>) { return { ok: true, received: input }; }",
+        },
         testCases: [],
       },
+    });
+    for (const stage of ["requirements", "design", "develop"] as const) {
+      await app.inject({
+        method: "POST",
+        url: `/api/playbooks/${pb.id}/stages/${stage}/confirm`,
+        headers: { cookie: adminCookie },
+      });
+    }
+    await app.inject({
+      method: "POST",
+      url: `/api/playbooks/${pb.id}/test`,
+      headers: { cookie: adminCookie },
+      payload: {},
     });
     const pubRes = await app.inject({
       method: "POST",
@@ -375,7 +389,7 @@ describe("OAuth 2.0 PKCE routes & unified external API", () => {
       accepted.executionId,
     );
 
-    // Local authoring workflow: GET draft -> PATCH draft -> POST verify -> POST publish
+    // Local authoring workflow: GET draft -> PATCH draft -> confirm -> test -> publish
     const draftRes = await app.inject({
       method: "GET",
       url: `/api/v1/playbooks/${pb.code}/draft`,
@@ -392,21 +406,34 @@ describe("OAuth 2.0 PKCE routes & unified external API", () => {
       method: "PATCH",
       url: `/api/v1/playbooks/${pb.code}/draft`,
       headers: { authorization: `Bearer ${tokens.accessToken}` },
-      payload: { sourceCode: nextCode, sop: "Updated via CLI" },
+      payload: {
+        develop: { code: nextCode },
+        requirements: "Updated via CLI",
+      },
     });
     expect(patchDraftRes.statusCode).toBe(200);
     const patched = patchDraftRes.json() as ExternalPlaybookDraft;
     expect(patched.hasDraft).toBe(true);
-    expect(patched.sop).toBe("Updated via CLI");
+    expect(patched.requirements).toBe("Updated via CLI");
 
-    const verifyRes = await app.inject({
+    for (const stage of ["requirements", "design", "develop"] as const) {
+      const confirmRes = await app.inject({
+        method: "POST",
+        url: `/api/v1/playbooks/${pb.code}/confirm`,
+        headers: { authorization: `Bearer ${tokens.accessToken}` },
+        payload: { stage },
+      });
+      expect(confirmRes.statusCode).toBe(200);
+    }
+
+    const testRes = await app.inject({
       method: "POST",
-      url: `/api/v1/playbooks/${pb.code}/verify`,
+      url: `/api/v1/playbooks/${pb.code}/test`,
       headers: { authorization: `Bearer ${tokens.accessToken}` },
       payload: {},
     });
-    expect(verifyRes.statusCode).toBe(200);
-    expect((verifyRes.json() as ExternalVerifyPlaybookResponse).ok).toBe(true);
+    expect(testRes.statusCode).toBe(200);
+    expect((testRes.json() as ExternalTestPlaybookResponse).ok).toBe(true);
 
     const publishRes = await app.inject({
       method: "POST",

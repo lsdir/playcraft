@@ -1,7 +1,15 @@
 import type { OnMount } from "@monaco-editor/react";
 import type { PlaybookStatus } from "@pc/shared";
 
-export const STEP_KEYS = ["sop", "spec", "code"] as const;
+export const STEP_KEYS = [
+  "requirements",
+  "design",
+  "develop",
+  "test",
+  "release",
+] as const;
+
+export type PlaybookEditorStepKey = (typeof STEP_KEYS)[number];
 
 export function StepsFlowIcon({
   size = 14,

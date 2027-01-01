@@ -345,18 +345,51 @@ describe("playcraft CLI", () => {
           status: "published",
           activeVersion: 1,
           hasDraft: false,
-          sop: "# Demo SOP",
-          sourceCode: "export async function execute() { return { v: 1 }; }",
-          inputSchema: { type: "object", properties: {} },
-          outputSchema: { type: "object", properties: {} },
-          testCases: [],
+          requirements: "# Demo Requirements",
+          design: {
+            inputSchema: { type: "object", properties: {} },
+            outputSchema: { type: "object", properties: {} },
+            dependencies: { connectors: [], playbooks: [], models: [] },
+          },
+          develop: {
+            code: "export async function execute() { return { v: 1 }; }",
+          },
+          test: { cases: [], report: null },
+          stages: {
+            requirements: {
+              status: "passed",
+              hash: null,
+              confirmedBy: null,
+              confirmedAt: null,
+            },
+            design: {
+              status: "passed",
+              hash: null,
+              confirmedBy: null,
+              confirmedAt: null,
+            },
+            develop: {
+              status: "passed",
+              hash: null,
+              confirmedBy: null,
+              confirmedAt: null,
+            },
+            test: {
+              status: "passed",
+              hash: null,
+              confirmedBy: null,
+              confirmedAt: null,
+            },
+          },
           updatedAt: "2026-12-30T00:00:00.000Z",
         });
       }
 
       if (url.endsWith("/api/v1/playbooks/demo/draft") && method === "PATCH") {
-        const body = JSON.parse(String(init?.body)) as { sourceCode?: string };
-        pushedCode = body.sourceCode ?? "";
+        const body = JSON.parse(String(init?.body)) as {
+          develop?: { code?: string };
+        };
+        pushedCode = body.develop?.code ?? "";
         return jsonResponse({
           id: "pb-1",
           code: "demo",
@@ -365,21 +398,52 @@ describe("playcraft CLI", () => {
           status: "published",
           activeVersion: 1,
           hasDraft: true,
-          sop: "# Demo SOP",
-          sourceCode: pushedCode,
-          inputSchema: { type: "object", properties: {} },
-          outputSchema: { type: "object", properties: {} },
-          testCases: [],
+          requirements: "# Demo Requirements",
+          design: {
+            inputSchema: { type: "object", properties: {} },
+            outputSchema: { type: "object", properties: {} },
+            dependencies: { connectors: [], playbooks: [], models: [] },
+          },
+          develop: { code: pushedCode },
+          test: { cases: [], report: null },
+          stages: {
+            requirements: {
+              status: "pending",
+              hash: null,
+              confirmedBy: null,
+              confirmedAt: null,
+            },
+            design: {
+              status: "pending",
+              hash: null,
+              confirmedBy: null,
+              confirmedAt: null,
+            },
+            develop: {
+              status: "pending",
+              hash: null,
+              confirmedBy: null,
+              confirmedAt: null,
+            },
+            test: {
+              status: "pending",
+              hash: null,
+              confirmedBy: null,
+              confirmedAt: null,
+            },
+          },
           updatedAt: "2026-12-30T00:01:00.000Z",
         });
       }
 
-      if (url.endsWith("/api/v1/playbooks/demo/verify")) {
+      if (url.endsWith("/api/v1/playbooks/demo/test")) {
         return jsonResponse({
           ok: true,
           staticCheck: { ok: true, issues: [] },
           testResults: [],
           logs: [],
+          ranAt: "2026-12-30T00:01:30.000Z",
+          ranBy: "admin",
         });
       }
 
@@ -463,7 +527,7 @@ describe("playcraft CLI", () => {
 
     out = "";
     expect(
-      await runCli(["playbooks", "verify", "--dir", workspaceDir, "--json"], {
+      await runCli(["playbooks", "test", "--dir", workspaceDir, "--json"], {
         stdout: (s) => {
           out += s;
         },
@@ -513,7 +577,9 @@ describe("playcraft CLI", () => {
       }),
     ).toBe(0);
     expect(topHelp).toContain("Sign in via browser OAuth 2.0 PKCE");
-    expect(topHelp).toContain("Pull code, SOP, and manifest into local files");
+    expect(topHelp).toContain(
+      "Pull code, REQUIREMENTS.md, and manifest into local files",
+    );
 
     let runHelp = "";
     expect(

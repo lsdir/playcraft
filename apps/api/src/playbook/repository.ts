@@ -1,15 +1,12 @@
 import type {
-  ModelRef,
   PaginatedResult,
-  PlaybookAiMessageMetadata,
-  PlaybookAiRole,
-  PlaybookAiScope,
-  PlaybookDraft,
+  PlaybookDesign,
+  PlaybookDevelop,
   PlaybookIcon,
-  PlaybookSchemas,
+  PlaybookStagesMap,
   PlaybookStatus,
-  PlaybookTestCase,
-  PlaybookVersionDependencies,
+  PlaybookTest,
+  PlaybookVersionStatus,
 } from "@pc/shared";
 import {
   type SQL,
@@ -24,32 +21,55 @@ import {
 } from "drizzle-orm";
 import type { Database } from "../db/client.ts";
 import { escapeLike } from "../db/query.ts";
-import {
-  playbookAiMessages,
-  playbookAiSummaries,
-  playbookVersions,
-  playbooks,
-} from "../db/schema.ts";
-function decodePlaybookRow(row: typeof playbooks.$inferSelect): PlaybookRecord {
-  return {
-    ...row,
-    draft: row.draft ? (JSON.parse(row.draft) as PlaybookDraft) : null,
-  };
-}
+import { playbookVersions, playbooks } from "../db/schema.ts";
 
 function decodeVersionRow(
   row: typeof playbookVersions.$inferSelect,
 ): PlaybookVersionRecord {
-  return {
-    ...row,
-    testCases: row.testCases
-      ? (JSON.parse(row.testCases) as PlaybookTestCase[])
-      : [],
-    dependencies: row.dependencies ?? {
-      connectors: [],
-      playbooks: [],
-      models: [],
+  const design: PlaybookDesign = {
+    inputSchema: row.design?.inputSchema ?? {
+      type: "object",
+      properties: {},
     },
+    outputSchema: row.design?.outputSchema ?? {
+      type: "object",
+      properties: {},
+    },
+    dependencies: {
+      connectors: row.design?.dependencies?.connectors ?? [],
+      playbooks: row.design?.dependencies?.playbooks ?? [],
+      models: row.design?.dependencies?.models ?? [],
+    },
+    ...(row.design?.diagram !== undefined
+      ? { diagram: row.design.diagram }
+      : {}),
+  };
+  const develop: PlaybookDevelop = {
+    code: row.develop?.code ?? "",
+  };
+  const test: PlaybookTest = row.test
+    ? (JSON.parse(row.test) as PlaybookTest)
+    : { cases: [], report: null };
+
+  return {
+    id: row.id,
+    tenantId: row.tenantId,
+    playbookId: row.playbookId,
+    status: row.status as PlaybookVersionStatus,
+    version: row.version,
+    requirements: row.requirements,
+    design,
+    develop,
+    test: {
+      cases: Array.isArray(test.cases) ? test.cases : [],
+      report: test.report ?? null,
+    },
+    stages: row.stages,
+    changelog: row.changelog,
+    createdBy: row.createdBy,
+    updatedBy: row.updatedBy,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
   };
 }
 
@@ -65,16 +85,18 @@ export interface PlaybookVersionRecord {
   id: string;
   tenantId: string;
   playbookId: string;
-  version: number;
-  sop: string;
-  schemas: PlaybookSchemas;
-  testCases: PlaybookTestCase[];
-  sourceCode: string;
-  dependencies: PlaybookVersionDependencies;
-  generateModel: ModelRef | null;
+  status: PlaybookVersionStatus;
+  version: number | null;
+  requirements: string;
+  design: PlaybookDesign;
+  develop: PlaybookDevelop;
+  test: PlaybookTest;
+  stages: PlaybookStagesMap;
   changelog: string;
   createdBy: string;
+  updatedBy: string;
   createdAt: Date;
+  updatedAt: Date;
 }
 
 export interface PlaybookRecord {
@@ -86,7 +108,6 @@ export interface PlaybookRecord {
   icon: PlaybookIcon | null;
   status: PlaybookStatus;
   activeVersionId: string | null;
-  draft: PlaybookDraft | null;
   createdBy: string;
   updatedBy: string;
   createdAt: Date;
@@ -96,6 +117,15 @@ export interface PlaybookRecord {
 export interface PlaybookListRow {
   playbook: PlaybookRecord;
   activeVersion: { id: string; version: number } | null;
+  draftVersion: PlaybookVersionRecord | null;
+}
+
+export interface CreatePlaybookDraftContent {
+  readonly requirements: string;
+  readonly design: PlaybookDesign;
+  readonly develop: PlaybookDevelop;
+  readonly test: PlaybookTest;
+  readonly stages: PlaybookStagesMap;
 }
 
 export interface CreatePlaybookRecordInput {
@@ -104,62 +134,59 @@ export interface CreatePlaybookRecordInput {
   readonly name: string;
   readonly description: string;
   readonly icon: PlaybookIcon | null;
-  readonly draft: PlaybookDraft;
+  readonly initialDraft: CreatePlaybookDraftContent;
   readonly createdBy: string;
 }
 
-export interface UpdatePlaybookDraftRecordPatch {
+export interface UpdatePlaybookMetaPatch {
   readonly name?: string;
   readonly description?: string;
   readonly icon?: PlaybookIcon | null;
-  readonly draft?: PlaybookDraft | null;
   readonly updatedBy: string;
 }
 
-export interface PlaybookAiMessageRecord {
-  id: string;
-  tenantId: string;
-  playbookId: string;
-  scope: PlaybookAiScope;
-  role: PlaybookAiRole;
-  content: string;
-  metadata: PlaybookAiMessageMetadata | null;
-  createdBy: string;
-  createdAt: Date;
-}
-
-export interface AppendPlaybookAiMessageInput {
-  readonly tenantId: string;
-  readonly playbookId: string;
-  readonly scope: PlaybookAiScope;
-  readonly role: PlaybookAiRole;
-  readonly content: string;
-  readonly metadata?: PlaybookAiMessageMetadata | null;
-  readonly createdBy: string;
-}
-
-export interface PlaybookAiSummaryRecord {
-  tenantId: string;
-  playbookId: string;
-  scope: PlaybookAiScope;
-  summary: string;
-  coveredUntilId: string;
-  updatedAt: Date;
-}
-
-export interface UpsertPlaybookAiSummaryInput {
-  readonly tenantId: string;
-  readonly playbookId: string;
-  readonly scope: PlaybookAiScope;
-  readonly summary: string;
-  readonly coveredUntilId: string;
+export interface UpsertPlaybookDraftInput {
+  readonly requirements: string;
+  readonly design: PlaybookDesign;
+  readonly develop: PlaybookDevelop;
+  readonly test: PlaybookTest;
+  readonly stages: PlaybookStagesMap;
+  readonly updatedBy: string;
 }
 
 export interface PublishPlaybookRecordInput {
   readonly tenantId: string;
   readonly playbookId: string;
   readonly changelog: string;
-  readonly createdBy: string;
+  readonly stages: PlaybookStagesMap;
+  readonly publishedBy: string;
+}
+
+export function stripDesignDependencyDisplayMeta(
+  design: PlaybookDesign,
+): PlaybookDesign {
+  return {
+    inputSchema: design.inputSchema,
+    outputSchema: design.outputSchema,
+    ...(design.diagram !== undefined ? { diagram: design.diagram } : {}),
+    dependencies: {
+      connectors: (design.dependencies?.connectors ?? []).map((c) => ({
+        alias: c.alias,
+        connectorId: c.connectorId,
+        connectorVersionId: c.connectorVersionId,
+      })),
+      playbooks: (design.dependencies?.playbooks ?? []).map((p) => ({
+        alias: p.alias,
+        playbookId: p.playbookId,
+        playbookVersionId: p.playbookVersionId,
+      })),
+      models: (design.dependencies?.models ?? []).map((m) => ({
+        alias: m.alias,
+        providerId: m.providerId,
+        modelId: m.modelId,
+      })),
+    },
+  };
 }
 
 export interface PlaybookRepository {
@@ -168,7 +195,11 @@ export interface PlaybookRepository {
   ): Promise<PaginatedResult<PlaybookListRow>>;
   findById(tenantId: string, id: string): Promise<PlaybookRecord | null>;
   findByCode(tenantId: string, code: string): Promise<PlaybookRecord | null>;
-  listVersions(
+  findDraftVersion(
+    tenantId: string,
+    playbookId: string,
+  ): Promise<PlaybookVersionRecord | null>;
+  listPublishedVersions(
     tenantId: string,
     playbookId: string,
   ): Promise<PlaybookVersionRecord[]>;
@@ -193,13 +224,22 @@ export interface PlaybookRepository {
       playbookVersion: number;
     }>
   >;
-  create(input: CreatePlaybookRecordInput): Promise<PlaybookRecord>;
-  updateDraft(
+  create(input: CreatePlaybookRecordInput): Promise<{
+    playbook: PlaybookRecord;
+    draft: PlaybookVersionRecord;
+  }>;
+  updateMeta(
     tenantId: string,
     id: string,
-    patch: UpdatePlaybookDraftRecordPatch,
+    patch: UpdatePlaybookMetaPatch,
   ): Promise<PlaybookRecord | null>;
-  publishVersion(input: PublishPlaybookRecordInput): Promise<{
+  upsertDraft(
+    tenantId: string,
+    playbookId: string,
+    input: UpsertPlaybookDraftInput,
+  ): Promise<PlaybookVersionRecord | null>;
+  deleteDraft(tenantId: string, playbookId: string): Promise<boolean>;
+  publishDraft(input: PublishPlaybookRecordInput): Promise<{
     playbook: PlaybookRecord;
     version: PlaybookVersionRecord;
   } | null>;
@@ -214,7 +254,7 @@ export interface PlaybookRepository {
     playbookId: string,
     versionId: string,
     updatedBy: string,
-  ): Promise<PlaybookRecord | null>;
+  ): Promise<PlaybookVersionRecord | null>;
   updateStatus(
     tenantId: string,
     playbookId: string,
@@ -222,28 +262,6 @@ export interface PlaybookRepository {
     updatedBy: string,
   ): Promise<PlaybookRecord | null>;
   delete(tenantId: string, id: string): Promise<boolean>;
-  listAiMessages(
-    tenantId: string,
-    playbookId: string,
-    scope: PlaybookAiScope,
-    limit?: number,
-  ): Promise<PlaybookAiMessageRecord[]>;
-  appendAiMessage(
-    input: AppendPlaybookAiMessageInput,
-  ): Promise<PlaybookAiMessageRecord>;
-  clearAiMessages(
-    tenantId: string,
-    playbookId: string,
-    scope: PlaybookAiScope,
-  ): Promise<number>;
-  getAiSummary(
-    tenantId: string,
-    playbookId: string,
-    scope: PlaybookAiScope,
-  ): Promise<PlaybookAiSummaryRecord | null>;
-  upsertAiSummary(
-    input: UpsertPlaybookAiSummaryInput,
-  ): Promise<PlaybookAiSummaryRecord>;
 }
 
 export class PgPlaybookRepository implements PlaybookRepository {
@@ -296,13 +314,32 @@ export class PgPlaybookRepository implements PlaybookRepository {
       .limit(filter.pageSize)
       .offset(offset);
 
+    const playbookIds = rows.map((r) => r.playbook.id);
+    const draftMap = new Map<string, PlaybookVersionRecord>();
+    if (playbookIds.length > 0) {
+      const draftRows = await this.#db
+        .select()
+        .from(playbookVersions)
+        .where(
+          and(
+            eq(playbookVersions.tenantId, filter.tenantId),
+            eq(playbookVersions.status, "draft"),
+            inArray(playbookVersions.playbookId, playbookIds),
+          ),
+        );
+      for (const draftRow of draftRows) {
+        draftMap.set(draftRow.playbookId, decodeVersionRow(draftRow));
+      }
+    }
+
     return {
       items: rows.map((row) => ({
-        playbook: decodePlaybookRow(row.playbook),
+        playbook: row.playbook,
         activeVersion:
           row.activeVersionId && row.activeVersionNumber !== null
             ? { id: row.activeVersionId, version: row.activeVersionNumber }
             : null,
+        draftVersion: draftMap.get(row.playbook.id) ?? null,
       })),
       total: Number(totalRow?.total ?? 0),
       page: filter.page,
@@ -316,7 +353,7 @@ export class PgPlaybookRepository implements PlaybookRepository {
       .from(playbooks)
       .where(and(eq(playbooks.tenantId, tenantId), eq(playbooks.id, id)))
       .limit(1);
-    return row ? decodePlaybookRow(row) : null;
+    return row ?? null;
   }
 
   async findByCode(
@@ -328,10 +365,28 @@ export class PgPlaybookRepository implements PlaybookRepository {
       .from(playbooks)
       .where(and(eq(playbooks.tenantId, tenantId), eq(playbooks.code, code)))
       .limit(1);
-    return row ? decodePlaybookRow(row) : null;
+    return row ?? null;
   }
 
-  async listVersions(
+  async findDraftVersion(
+    tenantId: string,
+    playbookId: string,
+  ): Promise<PlaybookVersionRecord | null> {
+    const [row] = await this.#db
+      .select()
+      .from(playbookVersions)
+      .where(
+        and(
+          eq(playbookVersions.tenantId, tenantId),
+          eq(playbookVersions.playbookId, playbookId),
+          eq(playbookVersions.status, "draft"),
+        ),
+      )
+      .limit(1);
+    return row ? decodeVersionRow(row) : null;
+  }
+
+  async listPublishedVersions(
     tenantId: string,
     playbookId: string,
   ): Promise<PlaybookVersionRecord[]> {
@@ -342,6 +397,7 @@ export class PgPlaybookRepository implements PlaybookRepository {
         and(
           eq(playbookVersions.tenantId, tenantId),
           eq(playbookVersions.playbookId, playbookId),
+          eq(playbookVersions.status, "published"),
         ),
       )
       .orderBy(desc(playbookVersions.version));
@@ -352,25 +408,18 @@ export class PgPlaybookRepository implements PlaybookRepository {
     tenantId: string,
     playbookId: string,
   ): Promise<PlaybookVersionRecord | null> {
-    const [pb] = await this.#db
-      .select({ activeVersionId: playbooks.activeVersionId })
+    const [row] = await this.#db
+      .select({ version: playbookVersions })
       .from(playbooks)
+      .innerJoin(
+        playbookVersions,
+        eq(playbookVersions.id, playbooks.activeVersionId),
+      )
       .where(
         and(eq(playbooks.tenantId, tenantId), eq(playbooks.id, playbookId)),
       )
       .limit(1);
-    if (!pb?.activeVersionId) return null;
-    const [row] = await this.#db
-      .select()
-      .from(playbookVersions)
-      .where(
-        and(
-          eq(playbookVersions.tenantId, tenantId),
-          eq(playbookVersions.id, pb.activeVersionId),
-        ),
-      )
-      .limit(1);
-    return row ? decodeVersionRow(row) : null;
+    return row ? decodeVersionRow(row.version) : null;
   }
 
   async findVersionById(
@@ -395,9 +444,17 @@ export class PgPlaybookRepository implements PlaybookRepository {
   async listBindingMetaByVersionIds(
     tenantId: string,
     versionIds: readonly string[],
-  ) {
+  ): Promise<
+    Array<{
+      playbookVersionId: string;
+      playbookId: string;
+      playbookCode: string;
+      playbookName: string;
+      playbookVersion: number;
+    }>
+  > {
     if (versionIds.length === 0) return [];
-    return this.#db
+    const rows = await this.#db
       .select({
         playbookVersionId: playbookVersions.id,
         playbookId: playbooks.id,
@@ -413,35 +470,64 @@ export class PgPlaybookRepository implements PlaybookRepository {
           inArray(playbookVersions.id, [...versionIds]),
         ),
       );
+    return rows
+      .filter((r) => r.playbookVersion !== null)
+      .map((r) => ({
+        ...r,
+        playbookVersion: r.playbookVersion ?? 0,
+      }));
   }
 
-  async create(input: CreatePlaybookRecordInput): Promise<PlaybookRecord> {
-    const [row] = await this.#db
-      .insert(playbooks)
-      .values({
-        tenantId: input.tenantId,
-        code: input.code,
-        name: input.name,
-        description: input.description,
-        icon: input.icon,
-        status: "draft",
-        draft: JSON.stringify(input.draft),
-        createdBy: input.createdBy,
-        updatedBy: input.createdBy,
-      })
-      .returning();
-    if (!row) {
-      throw new Error("Failed to insert playbook");
-    }
-    return decodePlaybookRow(row);
+  async create(input: CreatePlaybookRecordInput): Promise<{
+    playbook: PlaybookRecord;
+    draft: PlaybookVersionRecord;
+  }> {
+    return this.#db.transaction(async (tx) => {
+      const [playbook] = await tx
+        .insert(playbooks)
+        .values({
+          tenantId: input.tenantId,
+          code: input.code,
+          name: input.name,
+          description: input.description,
+          icon: input.icon,
+          status: "draft",
+          activeVersionId: null,
+          createdBy: input.createdBy,
+          updatedBy: input.createdBy,
+        })
+        .returning();
+      if (!playbook) throw new Error("Failed to insert playbook");
+
+      const [draft] = await tx
+        .insert(playbookVersions)
+        .values({
+          tenantId: input.tenantId,
+          playbookId: playbook.id,
+          status: "draft",
+          version: null,
+          requirements: input.initialDraft.requirements,
+          design: input.initialDraft.design,
+          develop: input.initialDraft.develop,
+          test: JSON.stringify(input.initialDraft.test),
+          stages: input.initialDraft.stages,
+          changelog: "",
+          createdBy: input.createdBy,
+          updatedBy: input.createdBy,
+        })
+        .returning();
+      if (!draft) throw new Error("Failed to insert initial playbook draft");
+
+      return { playbook, draft: decodeVersionRow(draft) };
+    });
   }
 
-  async updateDraft(
+  async updateMeta(
     tenantId: string,
     id: string,
-    patch: UpdatePlaybookDraftRecordPatch,
+    patch: UpdatePlaybookMetaPatch,
   ): Promise<PlaybookRecord | null> {
-    const [row] = await this.#db
+    const [updated] = await this.#db
       .update(playbooks)
       .set({
         ...(patch.name !== undefined ? { name: patch.name } : {}),
@@ -449,23 +535,107 @@ export class PgPlaybookRepository implements PlaybookRepository {
           ? { description: patch.description }
           : {}),
         ...(patch.icon !== undefined ? { icon: patch.icon } : {}),
-        ...(patch.draft !== undefined
-          ? { draft: patch.draft ? JSON.stringify(patch.draft) : null }
-          : {}),
         updatedBy: patch.updatedBy,
         updatedAt: new Date(),
       })
       .where(and(eq(playbooks.tenantId, tenantId), eq(playbooks.id, id)))
       .returning();
-    return row ? decodePlaybookRow(row) : null;
+    return updated ?? null;
   }
 
-  async publishVersion(input: PublishPlaybookRecordInput): Promise<{
+  async upsertDraft(
+    tenantId: string,
+    playbookId: string,
+    input: UpsertPlaybookDraftInput,
+  ): Promise<PlaybookVersionRecord | null> {
+    return this.#db.transaction(async (tx) => {
+      const [playbook] = await tx
+        .select()
+        .from(playbooks)
+        .where(
+          and(eq(playbooks.tenantId, tenantId), eq(playbooks.id, playbookId)),
+        )
+        .limit(1);
+      if (!playbook) return null;
+
+      const now = new Date();
+      const [existingDraft] = await tx
+        .select({ id: playbookVersions.id })
+        .from(playbookVersions)
+        .where(
+          and(
+            eq(playbookVersions.tenantId, tenantId),
+            eq(playbookVersions.playbookId, playbookId),
+            eq(playbookVersions.status, "draft"),
+          ),
+        )
+        .limit(1);
+
+      let saved: typeof playbookVersions.$inferSelect | undefined;
+      if (existingDraft) {
+        [saved] = await tx
+          .update(playbookVersions)
+          .set({
+            requirements: input.requirements,
+            design: input.design,
+            develop: input.develop,
+            test: JSON.stringify(input.test),
+            stages: input.stages,
+            updatedBy: input.updatedBy,
+            updatedAt: now,
+          })
+          .where(eq(playbookVersions.id, existingDraft.id))
+          .returning();
+      } else {
+        [saved] = await tx
+          .insert(playbookVersions)
+          .values({
+            tenantId,
+            playbookId,
+            status: "draft",
+            version: null,
+            requirements: input.requirements,
+            design: input.design,
+            develop: input.develop,
+            test: JSON.stringify(input.test),
+            stages: input.stages,
+            changelog: "",
+            createdBy: input.updatedBy,
+            updatedBy: input.updatedBy,
+            createdAt: now,
+            updatedAt: now,
+          })
+          .returning();
+      }
+
+      await tx
+        .update(playbooks)
+        .set({ updatedBy: input.updatedBy, updatedAt: now })
+        .where(eq(playbooks.id, playbookId));
+
+      return saved ? decodeVersionRow(saved) : null;
+    });
+  }
+
+  async deleteDraft(tenantId: string, playbookId: string): Promise<boolean> {
+    const deleted = await this.#db
+      .delete(playbookVersions)
+      .where(
+        and(
+          eq(playbookVersions.tenantId, tenantId),
+          eq(playbookVersions.playbookId, playbookId),
+          eq(playbookVersions.status, "draft"),
+        ),
+      )
+      .returning({ id: playbookVersions.id });
+    return deleted.length > 0;
+  }
+
+  async publishDraft(input: PublishPlaybookRecordInput): Promise<{
     playbook: PlaybookRecord;
     version: PlaybookVersionRecord;
   } | null> {
     return this.#db.transaction(async (tx) => {
-      // Lock the parent playbook row so concurrent publishes serialize version numbering
       const [current] = await tx
         .select()
         .from(playbooks)
@@ -475,115 +645,67 @@ export class PgPlaybookRepository implements PlaybookRepository {
             eq(playbooks.id, input.playbookId),
           ),
         )
-        .for("update")
         .limit(1);
       if (!current) return null;
 
-      const [active] = current.activeVersionId
-        ? await tx
-            .select()
-            .from(playbookVersions)
-            .where(eq(playbookVersions.id, current.activeVersionId))
-            .limit(1)
-        : [];
-
-      const parsedDraft = current.draft
-        ? (JSON.parse(current.draft) as PlaybookDraft)
-        : null;
-      const parsedActiveTests = active?.testCases
-        ? (JSON.parse(active.testCases) as PlaybookTestCase[])
-        : [];
-      const snapshot = parsedDraft ?? {
-        sop: active?.sop ?? "",
-        schemas: active?.schemas ?? {
-          input: {
-            type: "object",
-            properties: {},
-            additionalProperties: false,
-          },
-          output: {
-            type: "object",
-            properties: {},
-            additionalProperties: false,
-          },
-        },
-        testCases: parsedActiveTests,
-        sourceCode: active?.sourceCode ?? "",
-        generateModel: active?.generateModel ?? null,
-        connectors: active?.dependencies?.connectors ?? [],
-        playbooks: active?.dependencies?.playbooks ?? [],
-        models: active?.dependencies?.models ?? [],
-      };
+      const [draftRow] = await tx
+        .select()
+        .from(playbookVersions)
+        .where(
+          and(
+            eq(playbookVersions.tenantId, input.tenantId),
+            eq(playbookVersions.playbookId, input.playbookId),
+            eq(playbookVersions.status, "draft"),
+          ),
+        )
+        .limit(1);
+      if (!draftRow) return null;
 
       const [maxRow] = await tx
         .select({
-          maxVer: sql<number>`COALESCE(MAX(${playbookVersions.version}), 0)`,
+          maxVersion: sql<number>`coalesce(max(${playbookVersions.version}), 0)`,
         })
         .from(playbookVersions)
-        .where(eq(playbookVersions.playbookId, input.playbookId));
-
-      const nextVersion = Number(maxRow?.maxVer ?? 0) + 1;
-      const changelog = input.changelog.trim() || `发布 v${nextVersion}`;
-
-      const [version] = await tx
-        .insert(playbookVersions)
-        .values({
-          tenantId: input.tenantId,
-          playbookId: input.playbookId,
-          version: nextVersion,
-          sop: snapshot.sop,
-          schemas: snapshot.schemas,
-          testCases: JSON.stringify(snapshot.testCases),
-          sourceCode: snapshot.sourceCode,
-          dependencies: {
-            connectors: (snapshot.connectors ?? []).map((b) => ({
-              alias: b.alias,
-              connectorId: b.connectorId,
-              connectorVersionId: b.connectorVersionId,
-            })),
-            playbooks: (snapshot.playbooks ?? []).map((b) => ({
-              alias: b.alias,
-              playbookId: b.playbookId,
-              playbookVersionId: b.playbookVersionId,
-            })),
-            models: (snapshot.models ?? []).map((b) => ({
-              alias: b.alias,
-              providerId: b.providerId,
-              modelId: b.modelId,
-            })),
-          },
-          generateModel: snapshot.generateModel,
-          changelog,
-          createdBy: input.createdBy,
-        })
-        .returning();
-      if (!version) {
-        throw new Error("Failed to insert playbook version");
-      }
-
-      const [updated] = await tx
-        .update(playbooks)
-        .set({
-          status: "published",
-          activeVersionId: version.id,
-          draft: null,
-          updatedBy: input.createdBy,
-          updatedAt: new Date(),
-        })
         .where(
           and(
-            eq(playbooks.tenantId, input.tenantId),
-            eq(playbooks.id, input.playbookId),
+            eq(playbookVersions.tenantId, input.tenantId),
+            eq(playbookVersions.playbookId, input.playbookId),
+            eq(playbookVersions.status, "published"),
           ),
-        )
+        );
+      const nextVersion = Number(maxRow?.maxVersion ?? 0) + 1;
+      const now = new Date();
+
+      const [publishedRow] = await tx
+        .update(playbookVersions)
+        .set({
+          status: "published",
+          version: nextVersion,
+          design: stripDesignDependencyDisplayMeta(draftRow.design),
+          stages: input.stages,
+          changelog: input.changelog,
+          updatedBy: input.publishedBy,
+          updatedAt: now,
+        })
+        .where(eq(playbookVersions.id, draftRow.id))
         .returning();
-      if (!updated) {
-        throw new Error("Failed to update playbook status after publish");
-      }
+      if (!publishedRow) return null;
+
+      const [updatedPlaybook] = await tx
+        .update(playbooks)
+        .set({
+          status: current.status === "disabled" ? "disabled" : "published",
+          activeVersionId: publishedRow.id,
+          updatedBy: input.publishedBy,
+          updatedAt: now,
+        })
+        .where(eq(playbooks.id, current.id))
+        .returning();
+      if (!updatedPlaybook) return null;
 
       return {
-        playbook: decodePlaybookRow(updated),
-        version: decodeVersionRow(version),
+        playbook: updatedPlaybook,
+        version: decodeVersionRow(publishedRow),
       };
     });
   }
@@ -595,16 +717,6 @@ export class PgPlaybookRepository implements PlaybookRepository {
     updatedBy: string,
   ): Promise<PlaybookRecord | null> {
     return this.#db.transaction(async (tx) => {
-      const [current] = await tx
-        .select()
-        .from(playbooks)
-        .where(
-          and(eq(playbooks.tenantId, tenantId), eq(playbooks.id, playbookId)),
-        )
-        .for("update")
-        .limit(1);
-      if (!current) return null;
-
       const [target] = await tx
         .select()
         .from(playbookVersions)
@@ -613,6 +725,7 @@ export class PgPlaybookRepository implements PlaybookRepository {
             eq(playbookVersions.tenantId, tenantId),
             eq(playbookVersions.playbookId, playbookId),
             eq(playbookVersions.id, versionId),
+            eq(playbookVersions.status, "published"),
           ),
         )
         .limit(1);
@@ -621,7 +734,6 @@ export class PgPlaybookRepository implements PlaybookRepository {
       const [updated] = await tx
         .update(playbooks)
         .set({
-          status: "published",
           activeVersionId: target.id,
           updatedBy,
           updatedAt: new Date(),
@@ -630,7 +742,7 @@ export class PgPlaybookRepository implements PlaybookRepository {
           and(eq(playbooks.tenantId, tenantId), eq(playbooks.id, playbookId)),
         )
         .returning();
-      return updated ? decodePlaybookRow(updated) : null;
+      return updated ?? null;
     });
   }
 
@@ -639,60 +751,17 @@ export class PgPlaybookRepository implements PlaybookRepository {
     playbookId: string,
     versionId: string,
     updatedBy: string,
-  ): Promise<PlaybookRecord | null> {
-    return this.#db.transaction(async (tx) => {
-      const [current] = await tx
-        .select()
-        .from(playbooks)
-        .where(
-          and(eq(playbooks.tenantId, tenantId), eq(playbooks.id, playbookId)),
-        )
-        .for("update")
-        .limit(1);
-      if (!current) return null;
+  ): Promise<PlaybookVersionRecord | null> {
+    const target = await this.findVersionById(tenantId, playbookId, versionId);
+    if (!target || target.status !== "published") return null;
 
-      const [target] = await tx
-        .select()
-        .from(playbookVersions)
-        .where(
-          and(
-            eq(playbookVersions.tenantId, tenantId),
-            eq(playbookVersions.playbookId, playbookId),
-            eq(playbookVersions.id, versionId),
-          ),
-        )
-        .limit(1);
-      if (!target) return null;
-
-      // Resetting to the active version simply clears draft; restoring an older version loads it into draft
-      const nextDraft: PlaybookDraft | null =
-        target.id === current.activeVersionId
-          ? null
-          : {
-              sop: target.sop,
-              schemas: target.schemas,
-              testCases: target.testCases
-                ? (JSON.parse(target.testCases) as PlaybookTestCase[])
-                : [],
-              sourceCode: target.sourceCode,
-              generateModel: target.generateModel,
-              connectors: target.dependencies?.connectors ?? [],
-              playbooks: target.dependencies?.playbooks ?? [],
-              models: target.dependencies?.models ?? [],
-            };
-
-      const [updated] = await tx
-        .update(playbooks)
-        .set({
-          draft: nextDraft ? JSON.stringify(nextDraft) : null,
-          updatedBy,
-          updatedAt: new Date(),
-        })
-        .where(
-          and(eq(playbooks.tenantId, tenantId), eq(playbooks.id, playbookId)),
-        )
-        .returning();
-      return updated ? decodePlaybookRow(updated) : null;
+    return this.upsertDraft(tenantId, playbookId, {
+      requirements: target.requirements,
+      design: target.design,
+      develop: target.develop,
+      test: target.test,
+      stages: target.stages,
+      updatedBy,
     });
   }
 
@@ -713,7 +782,7 @@ export class PgPlaybookRepository implements PlaybookRepository {
         and(eq(playbooks.tenantId, tenantId), eq(playbooks.id, playbookId)),
       )
       .returning();
-    return updated ? decodePlaybookRow(updated) : null;
+    return updated ?? null;
   }
 
   async delete(tenantId: string, id: string): Promise<boolean> {
@@ -722,166 +791,5 @@ export class PgPlaybookRepository implements PlaybookRepository {
       .where(and(eq(playbooks.tenantId, tenantId), eq(playbooks.id, id)))
       .returning({ id: playbooks.id });
     return deleted.length > 0;
-  }
-
-  async listAiMessages(
-    tenantId: string,
-    playbookId: string,
-    scope: PlaybookAiScope,
-    limit = 50,
-  ): Promise<PlaybookAiMessageRecord[]> {
-    const safeLimit = Math.max(1, Math.min(200, Math.trunc(limit)));
-    // Fetch the most recent N rows then return them in chronological order
-    const rows = await this.#db
-      .select()
-      .from(playbookAiMessages)
-      .where(
-        and(
-          eq(playbookAiMessages.tenantId, tenantId),
-          eq(playbookAiMessages.playbookId, playbookId),
-          eq(playbookAiMessages.scope, scope),
-        ),
-      )
-      .orderBy(desc(playbookAiMessages.createdAt), desc(playbookAiMessages.id))
-      .limit(safeLimit);
-
-    return rows.reverse().map((row) => ({
-      id: row.id,
-      tenantId: row.tenantId,
-      playbookId: row.playbookId,
-      scope: row.scope as PlaybookAiScope,
-      role: row.role as PlaybookAiRole,
-      content: row.content,
-      metadata: row.metadata ?? null,
-      createdBy: row.createdBy,
-      createdAt: row.createdAt,
-    }));
-  }
-
-  async appendAiMessage(
-    input: AppendPlaybookAiMessageInput,
-  ): Promise<PlaybookAiMessageRecord> {
-    const [row] = await this.#db
-      .insert(playbookAiMessages)
-      .values({
-        tenantId: input.tenantId,
-        playbookId: input.playbookId,
-        scope: input.scope,
-        role: input.role,
-        content: input.content,
-        metadata: input.metadata ?? null,
-        createdBy: input.createdBy,
-      })
-      .returning();
-    if (!row) {
-      throw new Error("Failed to insert playbook AI message");
-    }
-    return {
-      id: row.id,
-      tenantId: row.tenantId,
-      playbookId: row.playbookId,
-      scope: row.scope as PlaybookAiScope,
-      role: row.role as PlaybookAiRole,
-      content: row.content,
-      metadata: row.metadata ?? null,
-      createdBy: row.createdBy,
-      createdAt: row.createdAt,
-    };
-  }
-
-  async clearAiMessages(
-    tenantId: string,
-    playbookId: string,
-    scope: PlaybookAiScope,
-  ): Promise<number> {
-    return this.#db.transaction(async (tx) => {
-      const deleted = await tx
-        .delete(playbookAiMessages)
-        .where(
-          and(
-            eq(playbookAiMessages.tenantId, tenantId),
-            eq(playbookAiMessages.playbookId, playbookId),
-            eq(playbookAiMessages.scope, scope),
-          ),
-        )
-        .returning({ id: playbookAiMessages.id });
-      await tx
-        .delete(playbookAiSummaries)
-        .where(
-          and(
-            eq(playbookAiSummaries.tenantId, tenantId),
-            eq(playbookAiSummaries.playbookId, playbookId),
-            eq(playbookAiSummaries.scope, scope),
-          ),
-        );
-      return deleted.length;
-    });
-  }
-
-  async getAiSummary(
-    tenantId: string,
-    playbookId: string,
-    scope: PlaybookAiScope,
-  ): Promise<PlaybookAiSummaryRecord | null> {
-    const [row] = await this.#db
-      .select()
-      .from(playbookAiSummaries)
-      .where(
-        and(
-          eq(playbookAiSummaries.tenantId, tenantId),
-          eq(playbookAiSummaries.playbookId, playbookId),
-          eq(playbookAiSummaries.scope, scope),
-        ),
-      )
-      .limit(1);
-    if (!row) return null;
-    return {
-      tenantId: row.tenantId,
-      playbookId: row.playbookId,
-      scope: row.scope as PlaybookAiScope,
-      summary: row.summary,
-      coveredUntilId: row.coveredUntilId,
-      updatedAt: row.updatedAt,
-    };
-  }
-
-  async upsertAiSummary(
-    input: UpsertPlaybookAiSummaryInput,
-  ): Promise<PlaybookAiSummaryRecord> {
-    const now = new Date();
-    const [row] = await this.#db
-      .insert(playbookAiSummaries)
-      .values({
-        tenantId: input.tenantId,
-        playbookId: input.playbookId,
-        scope: input.scope,
-        summary: input.summary,
-        coveredUntilId: input.coveredUntilId,
-        updatedAt: now,
-      })
-      .onConflictDoUpdate({
-        target: [
-          playbookAiSummaries.tenantId,
-          playbookAiSummaries.playbookId,
-          playbookAiSummaries.scope,
-        ],
-        set: {
-          summary: input.summary,
-          coveredUntilId: input.coveredUntilId,
-          updatedAt: now,
-        },
-      })
-      .returning();
-    if (!row) {
-      throw new Error("Failed to upsert playbook AI summary");
-    }
-    return {
-      tenantId: row.tenantId,
-      playbookId: row.playbookId,
-      scope: row.scope as PlaybookAiScope,
-      summary: row.summary,
-      coveredUntilId: row.coveredUntilId,
-      updatedAt: row.updatedAt,
-    };
   }
 }

@@ -168,12 +168,14 @@ describe.skipIf(!redisAvailable)(
     it("enforces maxConcurrency=2 backpressure across 5 real isolated child processes", async () => {
       peakActiveObserved = 0;
       await playbookService.updateDraft("t1", playbookId, "admin", {
-        draftCode: `
+        develop: {
+          code: `
 export async function execute(input: { n: number }) {
   await new Promise((r) => setTimeout(r, 250));
   return { doubled: input.n * 2 };
 }
 `,
+        },
       });
 
       const submissions = await Promise.all(
@@ -208,12 +210,14 @@ export async function execute(input: { n: number }) {
 
     it("cancels an in-flight isolated child process via Redis Pub/Sub (running -> cancelling -> cancelled)", async () => {
       await playbookService.updateDraft("t1", playbookId, "admin", {
-        draftCode: `
+        develop: {
+          code: `
 export async function execute() {
   await new Promise((r) => setTimeout(r, 15_000));
   return { finished: true };
 }
 `,
+        },
       });
 
       const accepted = await playbookService.submitPlaybookInvocation(

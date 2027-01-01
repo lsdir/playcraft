@@ -12,9 +12,9 @@ import {
   UserOutlined,
 } from "@ant-design/icons";
 import {
+  type AgentMessageMetadata,
   type ModelRef,
   type PlaybookAiMention,
-  type PlaybookAiMessageMetadata,
   formatPlaybookModelAlias,
 } from "@pc/shared";
 import { useQuery } from "@tanstack/react-query";
@@ -50,7 +50,7 @@ export interface SopAiMessage {
   id: string;
   role: "user" | "assistant";
   content: string;
-  metadata?: PlaybookAiMessageMetadata | null;
+  metadata?: AgentMessageMetadata | null;
 }
 
 function formatDurationMs(ms: number): string {
@@ -336,7 +336,7 @@ export function PlaybookAiSidebar({
     () =>
       (mentionPlaybooksQuery.data?.items ?? []).filter(
         (p) =>
-          p.publishedVersionNumber !== null &&
+          p.activeVersion !== null &&
           (!mentionKw ||
             p.name.toLowerCase().includes(mentionKw) ||
             p.code.toLowerCase().includes(mentionKw)),
@@ -372,7 +372,7 @@ export function PlaybookAiSidebar({
         id: p.id,
         code: p.code,
         name: p.name,
-        version: p.publishedVersionNumber ?? undefined,
+        version: p.activeVersion ?? undefined,
       })),
       ...mentionModels.map((m) => ({
         kind: "model" as const,
@@ -565,7 +565,7 @@ export function PlaybookAiSidebar({
         borderRadius: token.borderRadiusLG,
       }}
       styles={{
-        header: { minHeight: 48, padding: "0 16px", flexShrink: 0 },
+        header: { height: 48, minHeight: 48, padding: "0 16px", flexShrink: 0 },
         body: {
           flex: 1,
           minHeight: 0,
@@ -1005,7 +1005,7 @@ export function PlaybookAiSidebar({
                           id: p.id,
                           code: p.code,
                           name: p.name,
-                          version: p.publishedVersionNumber ?? undefined,
+                          version: p.activeVersion ?? undefined,
                         };
                         return (
                           <button
@@ -1053,7 +1053,7 @@ export function PlaybookAiSidebar({
                               </Text>
                             </Space>
                             <Tag style={{ marginInlineEnd: 0 }}>
-                              v{p.publishedVersionNumber}
+                              v{p.activeVersion}
                             </Tag>
                           </button>
                         );
