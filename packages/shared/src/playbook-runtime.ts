@@ -138,7 +138,7 @@ export interface PlaybookExecutionRequest {
   readonly input: Record<string, unknown>;
   readonly timeoutMs: number;
   readonly memoryLimitMb?: number;
-  /** Resolved tenant variables grouped by app code (`ctx.variable.<app>.<KEY>`). */
+  /** Resolved tenant variables grouped by app code (`ctx.variable(appCode).get(key)`). */
   readonly variables?: Readonly<
     Record<string, Readonly<Record<string, string>>>
   >;

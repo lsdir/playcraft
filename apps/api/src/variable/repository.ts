@@ -272,7 +272,7 @@ export class DrizzleVariableRepository implements VariableRepository {
   async listAllTenantVariablesWithAppCode(
     tenantId: string,
   ): Promise<Array<{ appCode: string; variable: VariableRecord }>> {
-    const rows = await this.#db
+    return this.#db
       .select({
         appCode: variableApps.code,
         variable: variables,
@@ -280,7 +280,6 @@ export class DrizzleVariableRepository implements VariableRepository {
       .from(variables)
       .innerJoin(variableApps, eq(variables.appId, variableApps.id))
       .where(eq(variables.tenantId, tenantId));
-    return rows;
   }
 
   async findVariableById(
@@ -344,15 +343,7 @@ export class DrizzleVariableRepository implements VariableRepository {
       })
       .returning();
     if (!row) throw new Error("Failed to insert tenant variable");
-    await this.#db
-      .update(variableApps)
-      .set({ updatedAt: new Date(), updatedBy: input.actor })
-      .where(
-        and(
-          eq(variableApps.tenantId, input.tenantId),
-          eq(variableApps.id, input.appId),
-        ),
-      );
+    await this.#touchApp(input.tenantId, input.appId, input.actor);
     return row;
   }
 
@@ -386,16 +377,21 @@ export class DrizzleVariableRepository implements VariableRepository {
       )
       .returning();
     if (!row) return null;
+    await this.#touchApp(input.tenantId, input.appId, input.actor);
+    return row;
+  }
+
+  async #touchApp(
+    tenantId: string,
+    appId: string,
+    actor: string,
+  ): Promise<void> {
     await this.#db
       .update(variableApps)
-      .set({ updatedAt: new Date(), updatedBy: input.actor })
+      .set({ updatedAt: new Date(), updatedBy: actor })
       .where(
-        and(
-          eq(variableApps.tenantId, input.tenantId),
-          eq(variableApps.id, input.appId),
-        ),
+        and(eq(variableApps.tenantId, tenantId), eq(variableApps.id, appId)),
       );
-    return row;
   }
 
   async deleteVariable(

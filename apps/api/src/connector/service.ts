@@ -436,15 +436,17 @@ export class ConnectorService {
     try {
       const resolvedVars = this.#variableService
         ? await this.#variableService.resolveForExecution(tenantId)
-        : { variables: {}, secretValues: [] };
-      const effectiveConfig = this.#variableService
+        : null;
+      const effectiveConfig = resolvedVars
         ? resolveConnectorVariables(config, resolvedVars.variables)
         : config;
       const result = await this.#runtimeExecutor.runConnectorTest(
         effectiveConfig,
         params,
       );
-      if (resolvedVars.secretValues.length === 0) return result;
+      if (!resolvedVars || resolvedVars.secretValues.length === 0) {
+        return result;
+      }
       return {
         ...result,
         ...(result.message

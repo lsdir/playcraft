@@ -342,13 +342,22 @@ async function main(): Promise<void> {
     .sort((a, b) => b.length - a.length);
 
   const EMPTY_VARS: Readonly<Record<string, string>> = Object.freeze({});
+  const hasOwn = (obj: object, key: string): boolean =>
+    Object.prototype.hasOwnProperty.call(obj, key);
 
   const ctx: PlaybookExecutionContext = {
     tenantId: payload.tenantId,
     invocationId: payload.invocationId,
     variable: (appCode: string) => ({
-      get: (key: string) => frozenVariables[appCode]?.[key],
-      getAll: () => frozenVariables[appCode] ?? EMPTY_VARS,
+      get: (key: string) => {
+        if (!hasOwn(frozenVariables, appCode)) return undefined;
+        const group = frozenVariables[appCode];
+        return group && hasOwn(group, key) ? group[key] : undefined;
+      },
+      getAll: () =>
+        hasOwn(frozenVariables, appCode)
+          ? (frozenVariables[appCode] ?? EMPTY_VARS)
+          : EMPTY_VARS,
     }),
     signal: new AbortController().signal,
     log: pushLog,
