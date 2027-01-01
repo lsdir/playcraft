@@ -269,10 +269,142 @@ describe("playcraft CLI", () => {
     const configDir = await makeTempConfigDir();
     const workspaceDir = path.join(configDir, "pb-local");
     let pushedCode = "";
+    let pushedDiagram: unknown;
+    let createdPayload: {
+      code?: string;
+      name?: string;
+      description?: string;
+    } | null = null;
+    const sampleDiagram = {
+      overview: "flowchart LR\n  A[Start] --> B[End]",
+      summary: "示例总览",
+      details: [],
+    };
 
     const mockFetch: typeof globalThis.fetch = async (input, init) => {
       const url = String(input);
       const method = init?.method ?? "GET";
+
+      if (url.endsWith("/api/v1/connectors") && method === "POST") {
+        const body = JSON.parse(String(init?.body)) as {
+          code: string;
+          name: string;
+          description?: string;
+          type?: string;
+        };
+        return jsonResponse(
+          {
+            id: "conn-created",
+            code: body.code,
+            name: body.name,
+            description: body.description ?? "",
+            type: body.type ?? "http",
+            status: "draft",
+            activeVersion: null,
+            updatedAt: "2026-12-30T00:00:00.000Z",
+          },
+          201,
+        );
+      }
+
+      if (url.includes("/api/v1/connectors") && method === "GET") {
+        return jsonResponse({
+          items: [
+            {
+              id: "conn-1",
+              code: "weather-api",
+              name: "Weather API",
+              description: "Fetch weather",
+              type: "http",
+              status: "enabled",
+              activeVersion: 1,
+              updatedAt: "2026-12-30T00:00:00.000Z",
+            },
+          ],
+          total: 1,
+          page: 1,
+          pageSize: 20,
+        });
+      }
+
+      if (url.includes("/api/v1/models") && method === "GET") {
+        return jsonResponse({
+          groups: [
+            {
+              providerId: "prov-1",
+              providerCode: "openai",
+              providerName: "OpenAI",
+              models: [
+                {
+                  providerId: "prov-1",
+                  providerCode: "openai",
+                  providerName: "OpenAI",
+                  protocol: "openai",
+                  modelId: "gpt-4o-mini",
+                  name: "GPT-4o mini",
+                  type: "chat",
+                },
+              ],
+            },
+          ],
+        });
+      }
+
+      if (url.endsWith("/api/v1/playbooks") && method === "POST") {
+        createdPayload = JSON.parse(String(init?.body)) as {
+          code?: string;
+          name?: string;
+          description?: string;
+        };
+        return jsonResponse(
+          {
+            id: "pb-created",
+            code: createdPayload.code,
+            name: createdPayload.name,
+            description: createdPayload.description ?? "",
+            status: "draft",
+            activeVersion: null,
+            hasDraft: true,
+            requirements: "",
+            design: {
+              inputSchema: { type: "object", properties: {} },
+              outputSchema: { type: "object", properties: {} },
+              dependencies: { connectors: [], playbooks: [], models: [] },
+              diagram: null,
+            },
+            develop: { code: "" },
+            test: { cases: [], report: null },
+            stages: {
+              requirements: {
+                status: "pending",
+                hash: null,
+                confirmedBy: null,
+                confirmedAt: null,
+              },
+              design: {
+                status: "pending",
+                hash: null,
+                confirmedBy: null,
+                confirmedAt: null,
+              },
+              develop: {
+                status: "pending",
+                hash: null,
+                confirmedBy: null,
+                confirmedAt: null,
+              },
+              test: {
+                status: "pending",
+                hash: null,
+                confirmedBy: null,
+                confirmedAt: null,
+              },
+            },
+            updatedAt: "2026-12-30T00:00:00.000Z",
+          },
+          201,
+        );
+      }
 
       if (url.includes("/api/v1/executions?")) {
         return jsonResponse({
@@ -350,6 +482,7 @@ describe("playcraft CLI", () => {
             inputSchema: { type: "object", properties: {} },
             outputSchema: { type: "object", properties: {} },
             dependencies: { connectors: [], playbooks: [], models: [] },
+            diagram: sampleDiagram,
           },
           develop: {
             code: "export async function execute() { return { v: 1 }; }",
@@ -387,9 +520,11 @@ describe("playcraft CLI", () => {
 
       if (url.endsWith("/api/v1/playbooks/demo/draft") && method === "PATCH") {
         const body = JSON.parse(String(init?.body)) as {
+          design?: { diagram?: unknown };
           develop?: { code?: string };
         };
         pushedCode = body.develop?.code ?? "";
+        pushedDiagram = body.design?.diagram;
         return jsonResponse({
           id: "pb-1",
           code: "demo",
@@ -403,6 +538,7 @@ describe("playcraft CLI", () => {
             inputSchema: { type: "object", properties: {} },
             outputSchema: { type: "object", properties: {} },
             dependencies: { connectors: [], playbooks: [], models: [] },
+            diagram: sampleDiagram,
           },
           develop: { code: pushedCode },
           test: { cases: [], report: null },
@@ -563,7 +699,99 @@ describe("playcraft CLI", () => {
       ),
     ).toBe(0);
     expect(pushedCode).toContain("export async function execute");
+    expect(pushedDiagram).toEqual(sampleDiagram);
     expect(JSON.parse(out).activeVersion).toBe(2);
+
+    const createdDir = path.join(configDir, "created-ws");
+    out = "";
+    expect(
+      await runCli(
+        [
+          "playbooks",
+          "create",
+          "new-demo",
+          "--name",
+          "New Demo",
+          "--description",
+          "Created via CLI",
+          "--dir",
+          createdDir,
+          "--json",
+        ],
+        {
+          stdout: (s) => {
+            out += s;
+          },
+          stderr: () => {},
+          env,
+          configDir,
+          fetch: mockFetch,
+        },
+      ),
+    ).toBe(0);
+    expect(createdPayload).toEqual({
+      code: "new-demo",
+      name: "New Demo",
+      description: "Created via CLI",
+    });
+    const createResult = JSON.parse(out);
+    expect(createResult.code).toBe("new-demo");
+    expect(createResult.files).toHaveLength(3);
+
+    out = "";
+    expect(
+      await runCli(["connectors", "list", "--json"], {
+        stdout: (s) => {
+          out += s;
+        },
+        stderr: () => {},
+        env,
+        configDir,
+        fetch: mockFetch,
+      }),
+    ).toBe(0);
+    expect(JSON.parse(out).items[0].code).toBe("weather-api");
+
+    out = "";
+    expect(
+      await runCli(
+        [
+          "connectors",
+          "create",
+          "new-conn",
+          "--name",
+          "New Connector",
+          "--description",
+          "Created via CLI",
+          "--json",
+        ],
+        {
+          stdout: (s) => {
+            out += s;
+          },
+          stderr: () => {},
+          env,
+          configDir,
+          fetch: mockFetch,
+        },
+      ),
+    ).toBe(0);
+    expect(JSON.parse(out).code).toBe("new-conn");
+    expect(JSON.parse(out).status).toBe("draft");
+
+    out = "";
+    expect(
+      await runCli(["models", "list", "--json"], {
+        stdout: (s) => {
+          out += s;
+        },
+        stderr: () => {},
+        env,
+        configDir,
+        fetch: mockFetch,
+      }),
+    ).toBe(0);
+    expect(JSON.parse(out).groups[0].providerCode).toBe("openai");
   });
 
   it("prints descriptive top-level and per-command help for --help", async () => {
@@ -577,6 +805,7 @@ describe("playcraft CLI", () => {
       }),
     ).toBe(0);
     expect(topHelp).toContain("Sign in via browser OAuth 2.0 PKCE");
+    expect(topHelp).toContain("Create a new playbook draft (requires --name)");
     expect(topHelp).toContain(
       "Pull code, REQUIREMENTS.md, and manifest into local files",
     );

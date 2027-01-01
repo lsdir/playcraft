@@ -4,6 +4,7 @@ import type {
   ExternalPlaybookDraft,
   ExternalUpdatePlaybookDraftRequest,
   PlaybookDependencies,
+  PlaybookDiagram,
   PlaybookTestCase,
 } from "@pc/shared";
 
@@ -14,6 +15,7 @@ export interface LocalPlaybookManifest {
   inputSchema: Record<string, unknown>;
   outputSchema: Record<string, unknown>;
   dependencies?: PlaybookDependencies;
+  diagram?: PlaybookDiagram | null;
   testCases: PlaybookTestCase[];
 }
 
@@ -31,6 +33,9 @@ export async function writePlaybookWorkspace(
     inputSchema: draft.design.inputSchema,
     outputSchema: draft.design.outputSchema,
     dependencies: draft.design.dependencies,
+    ...(draft.design.diagram !== undefined
+      ? { diagram: draft.design.diagram }
+      : {}),
     testCases: draft.test.cases,
   };
 
@@ -109,7 +114,8 @@ export async function readPlaybookWorkspace(targetDir: string): Promise<{
   const hasDesign =
     (parsed.inputSchema && typeof parsed.inputSchema === "object") ||
     (parsed.outputSchema && typeof parsed.outputSchema === "object") ||
-    (parsed.dependencies && typeof parsed.dependencies === "object");
+    (parsed.dependencies && typeof parsed.dependencies === "object") ||
+    parsed.diagram !== undefined;
 
   return {
     dir: resolvedDir,
@@ -131,6 +137,9 @@ export async function readPlaybookWorkspace(targetDir: string): Promise<{
                 : {}),
               ...(parsed.dependencies && typeof parsed.dependencies === "object"
                 ? { dependencies: parsed.dependencies }
+                : {}),
+              ...(parsed.diagram !== undefined
+                ? { diagram: parsed.diagram }
                 : {}),
             },
           }

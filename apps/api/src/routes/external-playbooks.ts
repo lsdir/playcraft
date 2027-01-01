@@ -3,8 +3,12 @@ import {
   type AppCredentialLogOutcome,
   type ConfirmPlaybookStageRequest,
   DEFAULT_RUNTIME_MAX_TIMEOUT_MS,
+  type ExternalConnectorSummary,
+  type ExternalCreateConnectorRequest,
+  type ExternalCreatePlaybookRequest,
   type ExternalExecutionDetail,
   type ExternalExecutionItem,
+  type ExternalModelOptionsResponse,
   type ExternalPlaybookDetail,
   type ExternalPlaybookDraft,
   type ExternalPlaybookSummary,
@@ -15,6 +19,8 @@ import {
   type ExternalTestPlaybookResponse,
   type ExternalUpdatePlaybookDraftRequest,
   type ExternalWhoamiResponse,
+  MODEL_TYPES,
+  type ModelType,
   PLAYBOOK_EXECUTION_SOURCES,
   PLAYBOOK_EXECUTION_STATUSES,
   type PaginatedResult,
@@ -24,11 +30,14 @@ import {
 } from "@pc/shared";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { AppCredentialService } from "../app-credential/service.ts";
+import type { ConnectorService } from "../connector/service.ts";
+import { parseConnectorTypeFilter } from "../connector/validation.ts";
 import { AppError } from "../errors.ts";
 import {
   ExternalAuthGateway,
   type ExternalPrincipal,
 } from "../external/auth.ts";
+import type { ModelService } from "../model/service.ts";
 import type { OAuthService } from "../oauth/service.ts";
 import type { PlaybookService } from "../playbook/service.ts";
 
@@ -36,6 +45,8 @@ export interface ExternalPlaybookRoutesOptions {
   readonly appCredentialService?: AppCredentialService;
   readonly oauthService?: OAuthService;
   readonly playbookService: PlaybookService;
+  readonly connectorService?: ConnectorService;
+  readonly modelService?: ModelService;
   readonly maxTimeoutMs?: number;
 }
 
@@ -89,7 +100,7 @@ export function registerExternalPlaybookRoutes(
   app: FastifyInstance,
   options: ExternalPlaybookRoutesOptions,
 ): void {
-  const { playbookService } = options;
+  const { playbookService, connectorService, modelService } = options;
   const maxTimeoutMs = options.maxTimeoutMs ?? DEFAULT_RUNTIME_MAX_TIMEOUT_MS;
   const gateway = new ExternalAuthGateway({
     appCredentialService: options.appCredentialService,
@@ -180,6 +191,135 @@ export function registerExternalPlaybookRoutes(
   );
 
   app.get<{
+    Querystring: {
+      keyword?: string;
+      type?: string;
+      page?: string;
+      pageSize?: string;
+    };
+  }>(
+    "/api/v1/connectors",
+    async (
+      request,
+      reply,
+    ): Promise<PaginatedResult<ExternalConnectorSummary>> => {
+      return withExternalContext(request, reply, "", async ({ principal }) => {
+        const user = gateway.requireOAuthUser(principal);
+        gateway.requirePermission(user, "playbook:write");
+        if (!connectorService) {
+          throw new AppError(
+            503,
+            "CONNECTOR_SERVICE_UNAVAILABLE",
+            "连接器服务不可用",
+          );
+        }
+        const page = request.query.page
+          ? Number(request.query.page)
+          : undefined;
+        const pageSize = request.query.pageSize
+          ? Number(request.query.pageSize)
+          : undefined;
+        const result = await connectorService.listConnectors(user.tenantId, {
+          keyword: request.query.keyword,
+          type: parseConnectorTypeFilter(request.query.type),
+          page,
+          pageSize,
+          accessFilter: connectorAccessFilterFor(user),
+        });
+        return {
+          body: {
+            ...result,
+            items: result.items.map((item) => ({
+              id: item.id,
+              code: item.code,
+              name: item.name,
+              description: item.description,
+              type: item.type,
+              status: item.status,
+              activeVersion: item.activeVersion,
+              updatedAt: item.updatedAt,
+            })),
+          },
+        };
+      });
+    },
+  );
+
+  app.post<{ Body: ExternalCreateConnectorRequest }>(
+    "/api/v1/connectors",
+    async (request, reply): Promise<ExternalConnectorSummary> => {
+      const connectorCode = parsePlaybookCode(request.body?.code ?? "");
+      return withExternalContext(
+        request,
+        reply,
+        connectorCode,
+        async ({ principal }) => {
+          const user = gateway.requireOAuthUser(principal);
+          gateway.requirePermission(user, "connector:write");
+          if (!connectorService) {
+            throw new AppError(
+              503,
+              "CONNECTOR_SERVICE_UNAVAILABLE",
+              "连接器服务不可用",
+            );
+          }
+          const created = await connectorService.createConnector(
+            user.tenantId,
+            user.username,
+            request.body ?? {},
+          );
+          return {
+            statusCode: 201,
+            body: {
+              id: created.id,
+              code: created.code,
+              name: created.name,
+              description: created.description,
+              type: created.type,
+              status: created.status,
+              activeVersion: created.activeVersion,
+              updatedAt: created.updatedAt,
+            },
+          };
+        },
+      );
+    },
+  );
+
+  app.get<{ Querystring: { modelType?: string } }>(
+    "/api/v1/models",
+    async (request, reply): Promise<ExternalModelOptionsResponse> => {
+      return withExternalContext(request, reply, "", async ({ principal }) => {
+        const user = gateway.requireOAuthUser(principal);
+        gateway.requirePermission(user, "playbook:write");
+        if (!modelService) {
+          throw new AppError(
+            503,
+            "MODEL_SERVICE_UNAVAILABLE",
+            "模型服务不可用",
+          );
+        }
+        const rawType = request.query.modelType?.trim();
+        let modelType: ModelType | undefined;
+        if (rawType) {
+          if (!MODEL_TYPES.includes(rawType as ModelType)) {
+            throw new AppError(
+              400,
+              "INVALID_MODEL_TYPE",
+              "非法的模型类型筛选值",
+            );
+          }
+          modelType = rawType as ModelType;
+        }
+        const groups = await modelService.listModelOptions(user.tenantId, {
+          modelType,
+        });
+        return { body: { groups } };
+      });
+    },
+  );
+
+  app.get<{
     Querystring: { keyword?: string; page?: string; pageSize?: string };
   }>(
     "/api/v1/playbooks",
@@ -206,6 +346,28 @@ export function registerExternalPlaybookRoutes(
         );
         return { body: result };
       });
+    },
+  );
+
+  app.post<{ Body: ExternalCreatePlaybookRequest }>(
+    "/api/v1/playbooks",
+    async (request, reply): Promise<ExternalPlaybookDraft> => {
+      const playbookCode = parsePlaybookCode(request.body?.code ?? "");
+      return withExternalContext(
+        request,
+        reply,
+        playbookCode,
+        async ({ principal }) => {
+          const user = gateway.requireOAuthUser(principal);
+          gateway.requirePermission(user, "playbook:write");
+          const created = await playbookService.createExternalPlaybook(
+            user.tenantId,
+            user.username,
+            request.body ?? { code: "", name: "" },
+          );
+          return { statusCode: 201, body: created };
+        },
+      );
     },
   );
 

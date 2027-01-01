@@ -1,4 +1,5 @@
-import { readFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
@@ -182,6 +183,7 @@ if [ "\$IS_INTERACTIVE" = "1" ]; then
 fi
 
 INSTALLED_SKILLS=""
+INSTALLED_SKILL_PATHS=""
 INSTALLED_KEYS="|"
 install_skill_to() {
   target_dir="\$1/playcraft"
@@ -192,6 +194,7 @@ install_skill_to() {
   cp "\$SKILL_BACKUP_PATH" "\$target_dir/SKILL.md"
   INSTALLED_KEYS="\${INSTALLED_KEYS}\${target_dir}|"
   INSTALLED_SKILLS="\${INSTALLED_SKILLS}  - \$target_dir/SKILL.md\n"
+  INSTALLED_SKILL_PATHS="\${INSTALLED_SKILL_PATHS}\${target_dir}/SKILL.md\n"
 }
 
 resolve_agent_dir() {
@@ -362,6 +365,31 @@ if [ "\$IS_INTERACTIVE" = "1" ]; then
   exec 3<&-
 fi
 
+STATE_PATH="\$CONFIG_DIR/install-state.json"
+PC_STATE_PATH="\$STATE_PATH" PC_BIN_PATH="\$BIN_PATH" PC_SKILL_BACKUP="\$SKILL_BACKUP_PATH" PC_SKILL_PATHS="\$INSTALLED_SKILL_PATHS" node -e '
+const crypto = require("node:crypto");
+const fs = require("node:fs");
+const statePath = process.env.PC_STATE_PATH;
+const binPath = process.env.PC_BIN_PATH;
+const skillBackup = process.env.PC_SKILL_BACKUP;
+const addedSkills = (process.env.PC_SKILL_PATHS || "").split("\\n").map((s) => s.trim()).filter(Boolean);
+const sha256File = (p) => {
+  try { return crypto.createHash("sha256").update(fs.readFileSync(p)).digest("hex"); } catch { return null; }
+};
+let prev = {};
+try { prev = JSON.parse(fs.readFileSync(statePath, "utf8")) || {}; } catch {}
+const prevSkills = Array.isArray(prev.skillPaths) ? prev.skillPaths.filter((s) => typeof s === "string" && s.trim()) : [];
+const skillPaths = [...new Set([...prevSkills, ...addedSkills])];
+const next = {
+  binPath,
+  cliSha256: sha256File(binPath) || prev.cliSha256 || null,
+  skillSha256: sha256File(skillBackup) || prev.skillSha256 || null,
+  skillPaths,
+  lastCheckedAt: new Date().toISOString(),
+};
+fs.writeFileSync(statePath, JSON.stringify(next, null, 2) + "\\n", "utf8");
+' 2>/dev/null || true
+
 if [ -n "\$INSTALLED_SKILLS" ]; then
   echo ""
   echo "Installed Playcraft Agent Skill:"
@@ -407,6 +435,44 @@ async function serveStaticDistributionFile(
   }
 }
 
+interface CachedManifestEntry {
+  mtimeMs: number;
+  size: number;
+  sha256: string;
+}
+
+const manifestCache = new Map<string, CachedManifestEntry>();
+
+async function computeFileDigest(
+  filePath: string,
+  notFoundCode: string,
+  notFoundMessage: string,
+): Promise<{ sha256: string; size: number }> {
+  let info: { mtimeMs: number; size: number };
+  try {
+    info = await stat(filePath);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === "ENOENT") {
+      throw new AppError(503, notFoundCode, notFoundMessage);
+    }
+    throw error;
+  }
+
+  const cached = manifestCache.get(filePath);
+  if (cached && cached.mtimeMs === info.mtimeMs && cached.size === info.size) {
+    return { sha256: cached.sha256, size: cached.size };
+  }
+
+  const buffer = await readFile(filePath);
+  const sha256 = createHash("sha256").update(buffer).digest("hex");
+  manifestCache.set(filePath, {
+    mtimeMs: info.mtimeMs,
+    size: info.size,
+    sha256,
+  });
+  return { sha256, size: info.size };
+}
+
 export function registerCliDistributionRoutes(
   app: FastifyInstance,
   options: CliDistributionRoutesOptions = {},
@@ -415,6 +481,34 @@ export function registerCliDistributionRoutes(
   const skillPath = options.skillPath ?? DEFAULT_SKILL_PATH;
   const isProduction = options.isProduction ?? false;
   const trustProxy = options.trustProxy ?? false;
+
+  app.get("/api/cli/manifest", async (_request, reply) => {
+    const [cli, skill] = await Promise.all([
+      computeFileDigest(
+        cliBundlePath,
+        "CLI_BUNDLE_UNAVAILABLE",
+        "CLI 产物尚未构建，请先在服务端执行 pnpm --filter @pc/cli build",
+      ),
+      computeFileDigest(
+        skillPath,
+        "CLI_SKILL_UNAVAILABLE",
+        "Agent Skill 文档未找到",
+      ),
+    ]);
+    reply.header("Cache-Control", "no-cache");
+    return {
+      cli: {
+        sha256: cli.sha256,
+        size: cli.size,
+        url: "/api/cli/playcraft.mjs",
+      },
+      skill: {
+        sha256: skill.sha256,
+        size: skill.size,
+        url: "/api/cli/SKILL.md",
+      },
+    };
+  });
 
   app.get("/api/cli/install.sh", async (request, reply) => {
     const origin = resolvePublicOrigin(request, { isProduction, trustProxy });
