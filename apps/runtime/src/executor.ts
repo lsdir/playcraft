@@ -670,7 +670,8 @@ export async function executePlaybookIsolated(
         tenantId: request.tenantId,
         invocationId: request.invocationId,
         input: request.input,
-        env: request.env ?? {},
+        variables: request.variables ?? {},
+        secretValues: request.secretValues ?? [],
         allowedBuiltins: [...ALLOWED_NODE_BUILTINS],
       };
       child.stdin.write(

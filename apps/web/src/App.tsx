@@ -34,6 +34,16 @@ const ConnectorsPage = lazy(() =>
     default: m.ConnectorsPage,
   })),
 );
+const VariableAppsPage = lazy(() =>
+  import("./pages/VariableAppsPage.tsx").then((m) => ({
+    default: m.VariableAppsPage,
+  })),
+);
+const VariableEntriesPage = lazy(() =>
+  import("./pages/VariableEntriesPage.tsx").then((m) => ({
+    default: m.VariableEntriesPage,
+  })),
+);
 const JobsPage = lazy(() =>
   import("./pages/JobsPage.tsx").then((m) => ({ default: m.JobsPage })),
 );
@@ -202,6 +212,22 @@ export function App() {
             element={
               <RequirePermission permission="connector:read">
                 <ConnectorDetailPage />
+              </RequirePermission>
+            }
+          />
+          <Route
+            path="integrations/variables"
+            element={
+              <RequirePermission permission="variable:read">
+                <VariableAppsPage />
+              </RequirePermission>
+            }
+          />
+          <Route
+            path="integrations/variables/detail"
+            element={
+              <RequirePermission permission="variable:read">
+                <VariableEntriesPage />
               </RequirePermission>
             }
           />

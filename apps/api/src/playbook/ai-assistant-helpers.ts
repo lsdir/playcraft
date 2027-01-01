@@ -146,8 +146,12 @@ export function formatDiagramSection(
 export const PLAYBOOK_CONTEXT_CONTRACT = `interface PlaybookContext {
   readonly tenantId: string;
   readonly invocationId: string;
-  readonly env: Readonly<Record<string, string>>;
   readonly signal: AbortSignal;
+  // 读取租户级「变量管理」中的应用变量与解密后的密钥（只读，日志自动脱敏）
+  variable(appCode: string): {
+    get(key: string): string | undefined;
+    getAll(): Readonly<Record<string, string>>;
+  };
   log(level: "info" | "warn" | "error", message: string, data?: unknown): void;
   // 访问外部资源的唯一受控入口（禁止直接调用 fetch / WebSocket / XMLHttpRequest）
   connector(alias: string): {

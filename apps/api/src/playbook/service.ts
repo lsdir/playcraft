@@ -69,6 +69,7 @@ import type { ConnectorService } from "../connector/service.ts";
 import { AppError } from "../errors.ts";
 import type { ModelService } from "../model/service.ts";
 import { redactPayload } from "../operation-log/redact.ts";
+import type { VariableService } from "../variable/service.ts";
 import type {
   PlaybookAiAssistant,
   PlaybookAiStreamCallbacks,
@@ -272,6 +273,7 @@ export class PlaybookService {
   readonly #executionRepo?: PlaybookExecutionRepository;
   readonly #callbackOptions?: PlaybookCallbackOptions;
   readonly #modelService?: ModelService;
+  readonly #variableService?: VariableService;
   readonly #agentMessages: AgentMessageRepository;
   readonly #maxTimeoutMs: number;
 
@@ -286,6 +288,7 @@ export class PlaybookService {
     options?: {
       readonly maxTimeoutMs?: number;
       readonly agentMessageRepository?: AgentMessageRepository;
+      readonly variableService?: VariableService;
     },
   ) {
     this.#repo = repo;
@@ -295,6 +298,7 @@ export class PlaybookService {
     this.#executionRepo = executionRepo;
     this.#callbackOptions = callbackOptions;
     this.#modelService = modelService;
+    this.#variableService = options?.variableService;
     this.#agentMessages =
       options?.agentMessageRepository ?? new InMemoryAgentMessageRepository();
     this.#maxTimeoutMs = Math.max(
@@ -2441,6 +2445,10 @@ export class PlaybookService {
       }
     }
 
+    const resolvedVars = this.#variableService
+      ? await this.#variableService.resolveForExecution(tenantId)
+      : null;
+
     const resolvedConnectors = await this.#resolveConnectors(
       tenantId,
       bindings,
@@ -2495,6 +2503,12 @@ export class PlaybookService {
       input,
       timeoutMs,
       ...(resolvedConnectors ? { resolvedConnectors } : {}),
+      ...(resolvedVars
+        ? {
+            variables: resolvedVars.variables,
+            secretValues: resolvedVars.secretValues,
+          }
+        : {}),
       ...callbackFields,
     };
 
@@ -3069,6 +3083,10 @@ export class PlaybookService {
               active.id,
             )
           : [];
+    const resolvedVars = this.#variableService
+      ? await this.#variableService.resolveForExecution(tenantId)
+      : null;
+
     const resolvedConnectors = await this.#resolveConnectors(
       tenantId,
       bindings,
@@ -3114,6 +3132,12 @@ export class PlaybookService {
         input: tc.input,
         timeoutMs: 15_000,
         ...(resolvedConnectors ? { resolvedConnectors } : {}),
+        ...(resolvedVars
+          ? {
+              variables: resolvedVars.variables,
+              secretValues: resolvedVars.secretValues,
+            }
+          : {}),
         ...callbackFields,
       });
 

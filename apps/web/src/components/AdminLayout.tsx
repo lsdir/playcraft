@@ -162,6 +162,20 @@ export function AdminLayout() {
       icon: <DeploymentUnitOutlined />,
     });
   }
+  if (hasPermission("variable:read")) {
+    integrationChildren.push({
+      path: "/integrations/variables",
+      name: t("menu.variables"),
+      icon: <KeyOutlined />,
+      children: [
+        {
+          path: "/integrations/variables/detail",
+          name: t("variables.detailTitle"),
+          hideInMenu: true,
+        },
+      ],
+    });
+  }
 
   const accessChildren: MenuDataItem[] = [];
   if (hasPermission("member:read")) {

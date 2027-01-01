@@ -19,7 +19,8 @@ interface WorkerPayload {
   tenantId: string;
   invocationId: string;
   input: Record<string, unknown>;
-  env: Record<string, string>;
+  variables?: Record<string, Record<string, string>>;
+  secretValues?: string[];
   allowedBuiltins?: string[];
 }
 
@@ -295,12 +296,58 @@ async function main(): Promise<void> {
     return;
   }
 
+  const frozenVariables: Record<string, Readonly<Record<string, string>>> = {};
+  for (const [appCode, entries] of Object.entries(payload.variables ?? {})) {
+    frozenVariables[appCode] = Object.freeze({ ...entries });
+  }
+  const secretValues = (payload.secretValues ?? [])
+    .filter((s): s is string => typeof s === "string" && s.length >= 4)
+    .sort((a, b) => b.length - a.length);
+
+  const redactString = (text: string): string => {
+    if (!text || secretValues.length === 0) return text;
+    let out = text;
+    for (const secret of secretValues) {
+      out = out.split(secret).join("***");
+    }
+    return out;
+  };
+
+  const redactLog = (entry: PlaybookExecutionLog): PlaybookExecutionLog => ({
+    ...entry,
+    message: redactString(entry.message),
+    ...(entry.data !== undefined
+      ? {
+          data: (() => {
+            try {
+              return JSON.parse(redactString(JSON.stringify(entry.data)));
+            } catch {
+              return entry.data;
+            }
+          })(),
+        }
+      : {}),
+  });
+
+  const EMPTY_VARS: Readonly<Record<string, string>> = Object.freeze({});
+
   const ctx: PlaybookExecutionContext = {
     tenantId: payload.tenantId,
     invocationId: payload.invocationId,
-    env: Object.freeze({ ...payload.env }),
+    variable: (appCode: string) => ({
+      get: (key: string) => frozenVariables[appCode]?.[key],
+      getAll: () => frozenVariables[appCode] ?? EMPTY_VARS,
+    }),
     signal: new AbortController().signal,
-    log: pushLog,
+    log: (level, message, data) => {
+      const redacted = redactLog({
+        timestamp: new Date().toISOString(),
+        level,
+        message,
+        ...(data !== undefined ? { data } : {}),
+      });
+      pushLog(redacted.level, redacted.message, redacted.data);
+    },
     connector: (alias: string) => ({
       call: (params?: Record<string, unknown>) => callConnector(alias, params),
     }),
