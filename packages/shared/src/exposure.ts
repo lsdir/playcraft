@@ -1,4 +1,6 @@
 import type { PageQuery } from "./admin.js";
+import type { ConnectorStatus, ConnectorType } from "./connector.js";
+import type { ModelOptionGroup } from "./model.js";
 import type { PermissionCode } from "./permissions.js";
 import type {
   PlaybookExecutionDetail,
@@ -8,6 +10,7 @@ import type {
   PlaybookInvocationAccepted,
 } from "./playbook-execution.js";
 import type {
+  CreatePlaybookRequest,
   PlaybookDesign,
   PlaybookDevelop,
   PlaybookGateStage,
@@ -28,12 +31,14 @@ export const OAUTH_DEFAULT_CLI_PERMISSIONS: readonly PermissionCode[] = [
   "playbook:read",
   "playbook:write",
   "playbook_execution:read",
+  "connector:write",
 ] as const;
 
 export const OAUTH_ALLOWED_PERMISSIONS: readonly PermissionCode[] = [
   "playbook:read",
   "playbook:write",
   "playbook_execution:read",
+  "connector:write",
 ] as const;
 
 export interface OAuthAuthorizeRequest {
@@ -141,6 +146,8 @@ export interface ExternalPlaybookDraft {
   updatedAt: string;
 }
 
+export type ExternalCreatePlaybookRequest = CreatePlaybookRequest;
+
 export interface ExternalUpdatePlaybookDraftRequest {
   name?: string;
   description?: string;
@@ -166,3 +173,25 @@ export interface ExternalPublishPlaybookRequest {
 }
 
 export type ExternalTestPlaybookResponse = PlaybookTestReport;
+
+export interface ExternalConnectorSummary {
+  id: string;
+  code: string;
+  name: string;
+  description: string;
+  type: ConnectorType;
+  status: ConnectorStatus;
+  activeVersion: number | null;
+  updatedAt: string;
+}
+
+export interface ExternalCreateConnectorRequest {
+  code: string;
+  name: string;
+  description?: string;
+  type?: ConnectorType;
+}
+
+export interface ExternalModelOptionsResponse {
+  groups: ModelOptionGroup[];
+}

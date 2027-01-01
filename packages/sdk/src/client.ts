@@ -1,7 +1,11 @@
 import {
   type ExternalConfirmPlaybookStageRequest,
+  type ExternalConnectorSummary,
+  type ExternalCreateConnectorRequest,
+  type ExternalCreatePlaybookRequest,
   type ExternalExecutionDetail,
   type ExternalExecutionItem,
+  type ExternalModelOptionsResponse,
   type ExternalPlaybookDetail,
   type ExternalPlaybookDraft,
   type ExternalPlaybookSummary,
@@ -45,6 +49,17 @@ export interface ListExternalPlaybooksQuery {
   readonly keyword?: string;
   readonly page?: number;
   readonly pageSize?: number;
+}
+
+export interface ListExternalConnectorsQuery {
+  readonly keyword?: string;
+  readonly type?: string;
+  readonly page?: number;
+  readonly pageSize?: number;
+}
+
+export interface ListExternalModelsQuery {
+  readonly modelType?: string;
 }
 
 export interface SubmitExecutionOptions extends RequestOptions {
@@ -197,6 +212,50 @@ export class PlaycraftClient {
     });
   }
 
+  async listConnectors(
+    query?: ListExternalConnectorsQuery,
+    options?: RequestOptions,
+  ): Promise<PaginatedResult<ExternalConnectorSummary>> {
+    const params = new URLSearchParams();
+    if (query?.keyword) params.set("keyword", query.keyword);
+    if (query?.type) params.set("type", query.type);
+    if (query?.page !== undefined) params.set("page", String(query.page));
+    if (query?.pageSize !== undefined) {
+      params.set("pageSize", String(query.pageSize));
+    }
+    const qs = params.toString();
+    const path = qs ? `/api/v1/connectors?${qs}` : "/api/v1/connectors";
+    return this.#request<PaginatedResult<ExternalConnectorSummary>>(
+      "GET",
+      path,
+      { signal: options?.signal },
+    );
+  }
+
+  async createConnector(
+    request: ExternalCreateConnectorRequest,
+    options?: RequestOptions,
+  ): Promise<ExternalConnectorSummary> {
+    return this.#request<ExternalConnectorSummary>(
+      "POST",
+      "/api/v1/connectors",
+      { body: request, signal: options?.signal },
+    );
+  }
+
+  async listModelOptions(
+    query?: ListExternalModelsQuery,
+    options?: RequestOptions,
+  ): Promise<ExternalModelOptionsResponse> {
+    const params = new URLSearchParams();
+    if (query?.modelType) params.set("modelType", query.modelType);
+    const qs = params.toString();
+    const path = qs ? `/api/v1/models?${qs}` : "/api/v1/models";
+    return this.#request<ExternalModelOptionsResponse>("GET", path, {
+      signal: options?.signal,
+    });
+  }
+
   async listPlaybooks(
     query?: ListExternalPlaybooksQuery,
     options?: RequestOptions,
@@ -227,6 +286,16 @@ export class PlaycraftClient {
       `/api/v1/playbooks/${encodeURIComponent(code)}`,
       { signal: options?.signal },
     );
+  }
+
+  async createPlaybook(
+    request: ExternalCreatePlaybookRequest,
+    options?: RequestOptions,
+  ): Promise<ExternalPlaybookDraft> {
+    return this.#request<ExternalPlaybookDraft>("POST", "/api/v1/playbooks", {
+      body: request,
+      signal: options?.signal,
+    });
   }
 
   async getPlaybookDraft(

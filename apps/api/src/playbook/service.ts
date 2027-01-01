@@ -7,6 +7,7 @@ import {
   type CreatePlaybookRequest,
   DEFAULT_PLAYBOOK_TIMEOUT_MS,
   DEFAULT_RUNTIME_MAX_TIMEOUT_MS,
+  type ExternalCreatePlaybookRequest,
   type ExternalPlaybookDetail,
   type ExternalPlaybookDraft,
   type ExternalPlaybookSummary,
@@ -2481,6 +2482,15 @@ export class PlaybookService {
       };
     }
     return result;
+  }
+
+  async createExternalPlaybook(
+    tenantId: string,
+    actorUsername: string,
+    payload: ExternalCreatePlaybookRequest,
+  ): Promise<ExternalPlaybookDraft> {
+    const created = await this.createPlaybook(tenantId, actorUsername, payload);
+    return this.getExternalPlaybookDraftByCode(tenantId, created.code);
   }
 
   async getExternalPlaybookDraftByCode(

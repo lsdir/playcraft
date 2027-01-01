@@ -194,6 +194,8 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       appCredentialService: options.appCredentialService,
       oauthService: options.oauthService,
       playbookService: options.playbookService,
+      connectorService: options.connectorService,
+      modelService: options.modelService,
       maxTimeoutMs: options.externalMaxTimeoutMs,
     });
   }

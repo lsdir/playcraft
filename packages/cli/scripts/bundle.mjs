@@ -32,6 +32,10 @@ const MODULE_SOURCES = [
     file: path.join(repoRoot, "packages/cli/src/oauth-login.ts"),
   },
   {
+    id: "@pc/cli/updater",
+    file: path.join(repoRoot, "packages/cli/src/updater.ts"),
+  },
+  {
     id: "@pc/cli/workspace-files",
     file: path.join(repoRoot, "packages/cli/src/workspace-files.ts"),
   },

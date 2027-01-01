@@ -158,7 +158,7 @@ describe("self-hosted CLI & Skill distribution routes", () => {
         },
         stdinText: "2\n1,2\n",
       });
-      expect(interactiveRes.code).toBe(0);
+      expect(interactiveRes.code, interactiveRes.stderr).toBe(0);
       expect(interactiveRes.stdout).toContain("Install Playcraft Agent Skill:");
       const claudeSkill = await readFile(
         path.join(proj1, ".claude/skills/playcraft/SKILL.md"),
@@ -170,6 +170,36 @@ describe("self-hosted CLI & Skill distribution routes", () => {
       );
       expect(claudeSkill).toContain("name: playcraft");
       expect(codexSkill).toContain("name: playcraft");
+
+      const installState = JSON.parse(
+        await readFile(path.join(dir1, "config/install-state.json"), "utf8"),
+      ) as {
+        binPath: string;
+        cliSha256: string;
+        skillSha256: string;
+        skillPaths: string[];
+      };
+      expect(installState.binPath).toBe(path.join(dir1, "bin/playcraft"));
+      expect(installState.cliSha256).toMatch(/^[a-f0-9]{64}$/);
+      expect(installState.skillSha256).toMatch(/^[a-f0-9]{64}$/);
+      expect(installState.skillPaths).toEqual([
+        path.join(proj1, ".claude/skills/playcraft/SKILL.md"),
+        path.join(proj1, ".codex/skills/playcraft/SKILL.md"),
+      ]);
+
+      const manifestRes = await app.inject({
+        method: "GET",
+        url: "/api/cli/manifest",
+      });
+      expect(manifestRes.statusCode).toBe(200);
+      const manifest = manifestRes.json() as {
+        cli: { sha256: string; size: number; url: string };
+        skill: { sha256: string; size: number; url: string };
+      };
+      expect(manifest.cli.sha256).toBe(installState.cliSha256);
+      expect(manifest.skill.sha256).toBe(installState.skillSha256);
+      expect(manifest.cli.url).toBe("/api/cli/playcraft.mjs");
+      expect(manifest.skill.url).toBe("/api/cli/SKILL.md");
 
       // 2. Non-interactive flags: --yes --scope skip installs CLI only
       const dir2 = await makeTempDir();

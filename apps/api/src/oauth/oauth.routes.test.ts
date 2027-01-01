@@ -389,7 +389,32 @@ describe("OAuth 2.0 PKCE routes & unified external API", () => {
       accepted.executionId,
     );
 
-    // Local authoring workflow: GET draft -> PATCH draft -> confirm -> test -> publish
+    // Local authoring workflow: POST create -> GET draft -> PATCH draft -> confirm -> test -> publish
+    const createRes = await app.inject({
+      method: "POST",
+      url: "/api/v1/playbooks",
+      headers: { authorization: `Bearer ${tokens.accessToken}` },
+      payload: {
+        code: "cli-created",
+        name: "CLI 新建剧本",
+        description: "created via external API",
+      },
+    });
+    expect(createRes.statusCode).toBe(201);
+    const createdDraft = createRes.json() as ExternalPlaybookDraft;
+    expect(createdDraft.code).toBe("cli-created");
+    expect(createdDraft.name).toBe("CLI 新建剧本");
+    expect(createdDraft.status).toBe("draft");
+    expect(createdDraft.activeVersion).toBeNull();
+
+    const duplicateCreateRes = await app.inject({
+      method: "POST",
+      url: "/api/v1/playbooks",
+      headers: { authorization: `Bearer ${tokens.accessToken}` },
+      payload: { code: "cli-created", name: "重复创建" },
+    });
+    expect(duplicateCreateRes.statusCode).toBe(409);
+
     const draftRes = await app.inject({
       method: "GET",
       url: `/api/v1/playbooks/${pb.code}/draft`,
@@ -609,6 +634,14 @@ describe("OAuth 2.0 PKCE routes & unified external API", () => {
     ]);
 
     // Read-only OAuth user is forbidden from draft authoring endpoints
+    const forbiddenCreate = await app.inject({
+      method: "POST",
+      url: "/api/v1/playbooks",
+      headers: { authorization: `Bearer ${tokens.accessToken}` },
+      payload: { code: "forbidden-pb", name: "无权创建" },
+    });
+    expect(forbiddenCreate.statusCode).toBe(403);
+
     const forbiddenDraft = await app.inject({
       method: "GET",
       url: "/api/v1/playbooks/any-pb/draft",

@@ -28,6 +28,14 @@ import {
 } from "./credentials.js";
 import { performOAuthLogin } from "./oauth-login.js";
 import {
+  DEFAULT_REMIND_LATER_HOURS,
+  applyCliUpdates,
+  checkForCliUpdates,
+  emitUpdateNoticeIfAvailable,
+  skipCliUpdate,
+  snoozeCliUpdate,
+} from "./updater.js";
+import {
   readPlaybookWorkspace,
   writePlaybookWorkspace,
 } from "./workspace-files.js";
@@ -60,12 +68,18 @@ Auth Commands:
 Playbook Commands:
   playbooks list               List published playbooks available to current identity
   playbooks get <code>         Show playbook details and input/output JSON Schema
+  playbooks create <code>      Create a new playbook draft (requires --name)
   playbooks pull <code>        Pull code, REQUIREMENTS.md, and manifest into local files
   playbooks push [<code>]      Push local workspace files to server draft
   playbooks confirm <stage> [<code>]
                                Confirm requirements, design, or develop stage gate
   playbooks test [<code>]      Run cloud static check and sandbox test cases (0 cases = compile pass)
   playbooks publish [<code>]   Publish draft as a new immutable version
+
+Resource Discovery Commands:
+  connectors list              List connectors available for playbook dependencies
+  connectors create <code>     Create a draft connector (requires --name and connector:write)
+  models list                  List model options available for playbook dependencies
 
 Execution Commands:
   run <code>                   Submit an async playbook execution (use --wait to block)
@@ -77,6 +91,7 @@ Execution Commands:
 Configuration Commands:
   config set-url <url>         Save default Playcraft server URL
   config show                  Show configured default URL and config path
+  update                       Check/apply CLI & Skill updates, snooze, or skip current version
 
 Common Options:
   --url <url>                  Override Playcraft server URL
@@ -123,6 +138,8 @@ Subcommands:
       List published playbooks available to current identity
   get <code>
       Inspect a published playbook's metadata and input/output JSON Schema
+  create <code> --name <name> [--description <desc>] [--dir <path>]
+      Create a new playbook draft (OAuth + playbook:write; pass --dir to initialize local files)
   pull <code> [--dir <path>]
       Download playbook into local playbook.json, index.ts, and REQUIREMENTS.md (OAuth + playbook:write)
   push [<code>] [--dir <path>]
@@ -169,6 +186,30 @@ Subcommands:
 Usage:
   playcraft config set-url <url> [--json]   Save default Playcraft server URL
   playcraft config show [--json]            Show current default URL and config path
+`,
+  connectors: `playcraft connectors — Discover or create connectors for playbook dependencies
+
+Usage:
+  playcraft connectors list [--keyword <kw>] [--type <type>] [--page <n>] [--page-size <n>] [--json]
+  playcraft connectors create <code> --name <name> [--description <desc>] [--type <http>] [--json]
+`,
+  models: `playcraft models — Discover model options available to playbook dependencies
+
+Usage:
+  playcraft models list [--type <chat|embedding>] [--json]
+`,
+  update: `playcraft update — Check or manage CLI & Agent Skill updates
+
+Usage:
+  playcraft update [options]
+
+Options:
+  --check                 Check whether updates are available without modifying local files
+  --later                 Remind later instead of updating now (default: 24h)
+  --hours <n>             Hours to snooze reminders when --later is set
+  --skip                  Skip the currently published server version
+  --url <url>             Override Playcraft server URL
+  --json                  Output strict JSON to stdout
 `,
 };
 
@@ -344,26 +385,64 @@ export async function runCli(
   }
 
   try {
+    let exitCode = 0;
     switch (command) {
       case "login":
-        return await handleLogin(rest, ctx);
+        exitCode = await handleLogin(rest, ctx);
+        break;
       case "logout":
-        return await handleLogout(rest, ctx);
+        exitCode = await handleLogout(rest, ctx);
+        break;
       case "whoami":
-        return await handleWhoami(rest, ctx);
+        exitCode = await handleWhoami(rest, ctx);
+        break;
       case "playbooks":
-        return await handlePlaybooks(rest, ctx);
+        exitCode = await handlePlaybooks(rest, ctx);
+        break;
+      case "connectors":
+        exitCode = await handleConnectors(rest, ctx);
+        break;
+      case "models":
+        exitCode = await handleModels(rest, ctx);
+        break;
       case "run":
-        return await handleRun(rest, ctx);
+        exitCode = await handleRun(rest, ctx);
+        break;
       case "executions":
-        return await handleExecutions(rest, ctx);
+        exitCode = await handleExecutions(rest, ctx);
+        break;
       case "config":
-        return await handleConfig(rest, ctx);
+        exitCode = await handleConfig(rest, ctx);
+        break;
+      case "update":
+        exitCode = await handleUpdate(rest, ctx);
+        break;
       default:
         throw new Error(
           `未知命令：${command}。运行 \`playcraft --help\` 查看帮助。`,
         );
     }
+
+    if (
+      exitCode === 0 &&
+      command !== "update" &&
+      command !== "config" &&
+      command !== "logout"
+    ) {
+      const cfg = await loadCliConfig(configDir);
+      const baseUrl = normalizeBaseUrl(
+        env.PLAYCRAFT_URL?.trim() || cfg.defaultUrl || DEFAULT_PLAYCRAFT_URL,
+      );
+      await emitUpdateNoticeIfAvailable({
+        baseUrl,
+        configDir,
+        env,
+        fetch: io.fetch,
+        json: jsonRequested,
+        stderr: io.stderr,
+      });
+    }
+    return exitCode;
   } catch (error) {
     formatError(io, error, jsonRequested);
     return 1;
@@ -500,6 +579,125 @@ async function handleWhoami(args: string[], ctx: CliContext): Promise<number> {
   return 0;
 }
 
+async function handleConnectors(
+  args: string[],
+  ctx: CliContext,
+): Promise<number> {
+  const { io } = ctx;
+  const [sub, ...rest] = args;
+  if (sub === "create") {
+    const parsed = parseArgs({
+      args: rest,
+      options: {
+        name: { type: "string" },
+        description: { type: "string" },
+        type: { type: "string" },
+        url: { type: "string" },
+        json: { type: "boolean", default: false },
+      },
+      allowPositionals: true,
+    });
+    const code = parsed.positionals[0]?.trim() ?? "";
+    const name = parsed.values.name?.trim() ?? "";
+    if (!code || !name) {
+      throw new Error(
+        "用法：playcraft connectors create <code> --name <name> [--description <desc>] [--type <http>] [--json]",
+      );
+    }
+    const { client } = await createClient(ctx, parsed.values.url);
+    const created = await client.createConnector({
+      code,
+      name,
+      ...(parsed.values.description !== undefined
+        ? { description: parsed.values.description }
+        : {}),
+      ...(parsed.values.type ? { type: parsed.values.type as "http" } : {}),
+    });
+    if (parsed.values.json) {
+      writeJson(io, created);
+    } else {
+      io.stdout(
+        `Created connector ${created.code} (${created.name}) [${created.status}]\n`,
+      );
+    }
+    return 0;
+  }
+
+  if (sub !== "list") {
+    throw new Error(
+      "用法：playcraft connectors <list|create> ...（运行 `playcraft --help` 查看帮助）",
+    );
+  }
+  const parsed = parseArgs({
+    args: rest,
+    options: {
+      keyword: { type: "string" },
+      type: { type: "string" },
+      page: { type: "string" },
+      "page-size": { type: "string" },
+      url: { type: "string" },
+      json: { type: "boolean", default: false },
+    },
+    allowPositionals: false,
+  });
+  const { client } = await createClient(ctx, parsed.values.url);
+  const result = await client.listConnectors({
+    keyword: parsed.values.keyword,
+    type: parsed.values.type,
+    page: parseIntegerFlag(parsed.values.page, "page"),
+    pageSize: parseIntegerFlag(parsed.values["page-size"], "page-size"),
+  });
+  if (parsed.values.json) {
+    writeJson(io, result);
+  } else if (result.items.length === 0) {
+    io.stdout("没有可用的连接器。\n");
+  } else {
+    for (const item of result.items) {
+      io.stdout(
+        `${item.code}\t${item.type}\t${item.status}\t${item.name}${item.description ? ` — ${item.description}` : ""}\n`,
+      );
+    }
+  }
+  return 0;
+}
+
+async function handleModels(args: string[], ctx: CliContext): Promise<number> {
+  const { io } = ctx;
+  const [sub, ...rest] = args;
+  if (sub !== "list") {
+    throw new Error(
+      "用法：playcraft models list [--type <chat|embedding>] [--json]",
+    );
+  }
+  const parsed = parseArgs({
+    args: rest,
+    options: {
+      type: { type: "string" },
+      url: { type: "string" },
+      json: { type: "boolean", default: false },
+    },
+    allowPositionals: false,
+  });
+  const { client } = await createClient(ctx, parsed.values.url);
+  const result = await client.listModelOptions({
+    modelType: parsed.values.type,
+  });
+  if (parsed.values.json) {
+    writeJson(io, result);
+  } else if (result.groups.length === 0) {
+    io.stdout("没有可用的模型。\n");
+  } else {
+    for (const group of result.groups) {
+      for (const model of group.models) {
+        io.stdout(
+          `${group.providerCode}/${model.modelId}\t${model.type}\t${group.providerName} / ${model.name}\n`,
+        );
+      }
+    }
+  }
+  return 0;
+}
+
 async function handlePlaybooks(
   args: string[],
   ctx: CliContext,
@@ -562,6 +760,61 @@ async function handlePlaybooks(
         `Version:     v${detail.activeVersion}`,
         `Description: ${detail.description || "-"}`,
         `InputSchema: ${JSON.stringify(detail.inputSchema)}`,
+      ]);
+    }
+    return 0;
+  }
+
+  if (sub === "create") {
+    const parsed = parseArgs({
+      args: rest,
+      options: {
+        name: { type: "string" },
+        description: { type: "string" },
+        dir: { type: "string" },
+        url: { type: "string" },
+        json: { type: "boolean", default: false },
+      },
+      allowPositionals: true,
+    });
+    const code = parsed.positionals[0]?.trim() ?? "";
+    const name = parsed.values.name?.trim() ?? "";
+    if (!code || !name) {
+      throw new Error(
+        "用法：playcraft playbooks create <code> --name <name> [--description <desc>] [--dir <path>] [--json]",
+      );
+    }
+    const { client } = await createClient(ctx, parsed.values.url);
+    const created = await client.createPlaybook({
+      code,
+      name,
+      ...(parsed.values.description !== undefined
+        ? { description: parsed.values.description }
+        : {}),
+    });
+    const written = parsed.values.dir
+      ? await writePlaybookWorkspace(parsed.values.dir, created)
+      : null;
+    if (parsed.values.json) {
+      writeJson(
+        io,
+        written
+          ? {
+              ...created,
+              dir: written.dir,
+              files: written.files,
+            }
+          : created,
+      );
+    } else {
+      writeLines(io, [
+        `Created playbook ${created.code} (${created.name})`,
+        ...(written
+          ? [
+              `Workspace: ${written.dir}`,
+              ...written.files.map((file) => `  - ${file}`),
+            ]
+          : []),
       ]);
     }
     return 0;
@@ -767,7 +1020,7 @@ async function handlePlaybooks(
   }
 
   throw new Error(
-    "用法：playcraft playbooks <list|get|pull|push|confirm|test|publish> ...（运行 `playcraft --help` 查看帮助）",
+    "用法：playcraft playbooks <list|get|create|pull|push|confirm|test|publish> ...（运行 `playcraft --help` 查看帮助）",
   );
 }
 
@@ -1065,4 +1318,112 @@ async function handleConfig(args: string[], ctx: CliContext): Promise<number> {
   throw new Error(
     "用法：playcraft config <set-url|show> ...（运行 `playcraft --help` 查看帮助）",
   );
+}
+
+async function handleUpdate(args: string[], ctx: CliContext): Promise<number> {
+  const { io, env, configDir } = ctx;
+  const parsed = parseArgs({
+    args,
+    options: {
+      check: { type: "boolean", default: false },
+      later: { type: "boolean", default: false },
+      hours: { type: "string" },
+      skip: { type: "boolean", default: false },
+      url: { type: "string" },
+      json: { type: "boolean", default: false },
+    },
+    allowPositionals: false,
+  });
+
+  if (
+    [parsed.values.check, parsed.values.later, parsed.values.skip].filter(
+      Boolean,
+    ).length > 1
+  ) {
+    throw new Error("--check、--later 与 --skip 不能同时指定");
+  }
+
+  if (parsed.values.later) {
+    const hours =
+      parseIntegerFlag(parsed.values.hours, "hours") ??
+      DEFAULT_REMIND_LATER_HOURS;
+    const result = await snoozeCliUpdate(configDir, hours);
+    if (parsed.values.json) {
+      writeJson(io, { action: "later", ...result });
+    } else {
+      io.stdout(
+        `Update reminder snoozed for ${result.hours}h (until ${result.remindAfter}).\n`,
+      );
+    }
+    return 0;
+  }
+
+  const cfg = await loadCliConfig(configDir);
+  const baseUrl = normalizeBaseUrl(
+    parsed.values.url?.trim() ||
+      env.PLAYCRAFT_URL?.trim() ||
+      cfg.defaultUrl ||
+      DEFAULT_PLAYCRAFT_URL,
+  );
+
+  if (parsed.values.skip) {
+    const result = await skipCliUpdate({
+      baseUrl,
+      configDir,
+      fetch: io.fetch,
+    });
+    if (parsed.values.json) {
+      writeJson(io, { action: "skip", ...result });
+    } else {
+      io.stdout("Skipped current CLI/Skill server version.\n");
+    }
+    return 0;
+  }
+
+  if (parsed.values.check) {
+    const result = await checkForCliUpdates({
+      baseUrl,
+      configDir,
+      fetch: io.fetch,
+      ignoreThrottle: true,
+    });
+    if (parsed.values.json) {
+      writeJson(io, result);
+    } else if (!result.cliUpdateAvailable && !result.skillUpdateAvailable) {
+      io.stdout("Playcraft CLI and Skill are up to date.\n");
+    } else {
+      const targets = [
+        result.cliUpdateAvailable ? "CLI" : null,
+        result.skillUpdateAvailable ? "Skill" : null,
+      ].filter((t): t is string => t !== null);
+      writeLines(io, [
+        `Update available: ${targets.join(" & ")}`,
+        "  - Update now:   playcraft update",
+        "  - Remind later: playcraft update --later",
+        "  - Skip version: playcraft update --skip",
+      ]);
+    }
+    return 0;
+  }
+
+  const result = await applyCliUpdates({
+    baseUrl,
+    configDir,
+    fetch: io.fetch,
+  });
+  if (parsed.values.json) {
+    writeJson(io, { action: "update", ...result });
+  } else if (!result.updatedCli && !result.updatedSkill) {
+    io.stdout("Playcraft CLI and Skill are already up to date.\n");
+  } else {
+    writeLines(io, [
+      `CLI:   ${result.updatedCli ? "updated" : "up to date"}`,
+      `Skill: ${result.updatedSkill ? `updated (${result.updatedSkillPaths.length} installed path(s))` : "up to date"}`,
+      ...result.updatedSkillPaths.map((p) => `  - ${p}`),
+      ...result.skippedMissingSkillPaths.map(
+        (p) => `  - skipped missing: ${p}`,
+      ),
+    ]);
+  }
+  return 0;
 }
