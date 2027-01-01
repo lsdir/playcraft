@@ -8,6 +8,7 @@ export * from "./agent-message.js";
 export * from "./app-credential.js";
 export * from "./auth.js";
 export * from "./connector.js";
+export * from "./dashboard.js";
 export * from "./exposure.js";
 export * from "./model.js";
 export * from "./operation-log.js";

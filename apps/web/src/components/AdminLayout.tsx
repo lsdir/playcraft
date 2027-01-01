@@ -8,6 +8,7 @@ import {
   FileSearchOutlined,
   FunctionOutlined,
   HistoryOutlined,
+  HomeOutlined,
   KeyOutlined,
   LogoutOutlined,
   SafetyCertificateOutlined,
@@ -236,6 +237,15 @@ export function AdminLayout() {
     accessChildren.length +
     systemChildren.length;
   const routes: MenuDataItem[] = [
+    ...(visibleMenuCount > 0
+      ? [
+          {
+            path: "/",
+            name: t("menu.home"),
+            icon: <HomeOutlined />,
+          },
+        ]
+      : []),
     ...(workspaceChildren.length > 0
       ? [
           {
@@ -611,9 +621,12 @@ function buildHeaderBreadcrumbs(
   pathname: string,
   homeLabel: string,
 ): CrumbEntry[] {
+  if (pathname === "/") return [];
   const trail = findBreadcrumbTrail(routes, pathname);
   if (!trail || trail.length === 0) return [];
-  const rootOptions = toCrumbOptions(routes);
+  const rootOptions = toCrumbOptions(
+    routes.filter((item) => item.path !== "/"),
+  );
   return [
     {
       path: "/",

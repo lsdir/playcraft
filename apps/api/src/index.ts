@@ -13,6 +13,7 @@ import { AuthService } from "./auth/service.ts";
 import { loadConfig } from "./config.ts";
 import { DrizzleConnectorRepository } from "./connector/repository.ts";
 import { ConnectorService } from "./connector/service.ts";
+import { DrizzleDashboardRepository } from "./dashboard/repository.ts";
 import { createDatabase } from "./db/client.ts";
 import { SecretBox } from "./model/crypto.ts";
 import { PgModelProviderRepository } from "./model/repository.ts";
@@ -134,6 +135,7 @@ const variableService = new VariableService(
   variableRepository,
   new SecretBox(config.secretEncryptionKey),
 );
+const dashboardRepository = new DrizzleDashboardRepository(db);
 const playbookAiAssistant = new PlaybookAiAssistant(modelService);
 const queuePlaybookRunner = new BullMqPlaybookRunner({
   redisUrl: config.redisUrl,
@@ -197,6 +199,7 @@ const app = buildApp({
   appCredentialService,
   oauthService,
   variableService,
+  dashboardRepository,
   isProduction: config.isProduction,
   trustProxy: config.trustProxy,
   checkReady: async () => {

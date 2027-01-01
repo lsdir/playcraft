@@ -8,6 +8,7 @@ import { createAuthGuards } from "./auth/guards.ts";
 import type { LoginRateLimiter } from "./auth/rate-limit.ts";
 import type { AuthService } from "./auth/service.ts";
 import type { ConnectorService } from "./connector/service.ts";
+import type { DashboardRepository } from "./dashboard/repository.ts";
 import { sendErrorHandler } from "./errors.ts";
 import type { ModelService } from "./model/service.ts";
 import type { OAuthService } from "./oauth/service.ts";
@@ -20,6 +21,7 @@ import { registerAppCredentialRoutes } from "./routes/app-credentials.ts";
 import { registerAuthRoutes } from "./routes/auth.ts";
 import { registerCliDistributionRoutes } from "./routes/cli-distribution.ts";
 import { registerConnectorRoutes } from "./routes/connectors.ts";
+import { registerDashboardRoutes } from "./routes/dashboard.ts";
 import { registerExternalPlaybookRoutes } from "./routes/external-playbooks.ts";
 import { registerInternalPlaybookRoutes } from "./routes/internal-playbooks.ts";
 import { registerJobRoutes } from "./routes/jobs.ts";
@@ -51,6 +53,7 @@ export interface BuildAppOptions {
   readonly appCredentialService?: AppCredentialService;
   readonly oauthService?: OAuthService;
   readonly variableService?: VariableService;
+  readonly dashboardRepository?: DashboardRepository;
   readonly isProduction?: boolean;
   readonly trustProxy?: boolean | string | string[];
   readonly checkReady?: () => Promise<{ ok: boolean; detail?: string }>;
@@ -190,6 +193,12 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     if (options.variableService) {
       registerVariableRoutes(app, {
         variableService: options.variableService,
+        guards,
+      });
+    }
+    if (options.dashboardRepository) {
+      registerDashboardRoutes(app, {
+        dashboardRepository: options.dashboardRepository,
         guards,
       });
     }
