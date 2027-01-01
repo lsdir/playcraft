@@ -9,6 +9,7 @@ import {
   Space,
   Switch,
   Table,
+  Tabs,
   Tooltip,
   Typography,
   theme,
@@ -30,6 +31,7 @@ import {
   registerPlaycraftMonacoThemes,
 } from "../utils/monacoTheme.ts";
 import { AiSparkleIcon } from "./AiSparkleIcon.tsx";
+import { CardLoadingOverlay } from "./CardLoadingOverlay.tsx";
 
 const { Text } = Typography;
 
@@ -268,6 +270,7 @@ export interface SchemaSectionProps {
   onSwitchToJson: () => void;
   headerExtra?: ReactNode;
   children?: ReactNode;
+  flat?: boolean;
 }
 
 export function SchemaSection({
@@ -280,6 +283,7 @@ export function SchemaSection({
   onSwitchToJson,
   headerExtra,
   children,
+  flat = false,
 }: SchemaSectionProps) {
   const { t } = useI18n();
   const { token } = theme.useToken();
@@ -592,6 +596,21 @@ export function SchemaSection({
       </div>
     );
 
+  if (flat) {
+    return (
+      <div
+        style={{
+          border: `1px solid ${token.colorBorderSecondary}`,
+          borderRadius: token.borderRadiusLG,
+          background: token.colorBgContainer,
+          overflow: "hidden",
+        }}
+      >
+        {children ?? sectionContent}
+      </div>
+    );
+  }
+
   return (
     <Collapse
       defaultActiveKey={["section"]}
@@ -747,47 +766,68 @@ export function SchemaPanelCard({
               );
             })}
           </div>
-          {canWrite && !aiSidebarOpen && (
-            <Tooltip title={t("playbooks.sop.aiSidebarTitle")}>
+          {canWrite && (
+            <Tooltip title="重新生成">
               <Button
                 type="text"
                 size="small"
-                aria-label={t("playbooks.sop.aiSidebarTitle")}
+                aria-label="重新生成"
                 icon={<AiSparkleIcon size={16} tone="gradient" />}
                 loading={aiExtracting}
-                onClick={onOpenAiSidebar ?? onAiExtract}
+                onClick={onAiExtract}
               />
             </Tooltip>
           )}
         </Space>
       }
-      style={{ borderRadius: token.borderRadiusLG }}
+      style={{
+        position: "relative",
+        borderRadius: token.borderRadiusLG,
+        overflow: "hidden",
+      }}
       styles={{
-        header: { minHeight: 48, padding: "0 24px" },
-        body: { padding: 24 },
+        header: { height: 48, minHeight: 48, padding: "0 24px" },
+        body: { padding: "0 24px 24px" },
       }}
     >
-      <Space direction="vertical" size={16} style={{ width: "100%" }}>
-        <SchemaSection
-          title={t("playbooks.schema.inputTitle")}
-          schemaText={inputSchemaText}
-          viewMode={viewMode}
-          canWrite={canWrite}
-          monacoTheme={monacoTheme}
-          onChangeSchemaText={onChangeInputSchemaText}
-          onSwitchToJson={() => setViewMode("json")}
-        />
-
-        <SchemaSection
-          title={t("playbooks.schema.outputTitle")}
-          schemaText={outputSchemaText}
-          viewMode={viewMode}
-          canWrite={canWrite}
-          monacoTheme={monacoTheme}
-          onChangeSchemaText={onChangeOutputSchemaText}
-          onSwitchToJson={() => setViewMode("json")}
-        />
-      </Space>
+      <Tabs
+        defaultActiveKey="input"
+        items={[
+          {
+            key: "input",
+            label: t("playbooks.schema.inputTitle"),
+            children: (
+              <SchemaSection
+                flat
+                title={t("playbooks.schema.inputTitle")}
+                schemaText={inputSchemaText}
+                viewMode={viewMode}
+                canWrite={canWrite}
+                monacoTheme={monacoTheme}
+                onChangeSchemaText={onChangeInputSchemaText}
+                onSwitchToJson={() => setViewMode("json")}
+              />
+            ),
+          },
+          {
+            key: "output",
+            label: t("playbooks.schema.outputTitle"),
+            children: (
+              <SchemaSection
+                flat
+                title={t("playbooks.schema.outputTitle")}
+                schemaText={outputSchemaText}
+                viewMode={viewMode}
+                canWrite={canWrite}
+                monacoTheme={monacoTheme}
+                onChangeSchemaText={onChangeOutputSchemaText}
+                onSwitchToJson={() => setViewMode("json")}
+              />
+            ),
+          },
+        ]}
+      />
+      {aiExtracting && <CardLoadingOverlay />}
     </Card>
   );
 }

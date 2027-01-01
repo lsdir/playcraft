@@ -1,13 +1,18 @@
 import {
   ArrowRightOutlined,
+  CheckCircleFilled,
+  ClockCircleOutlined,
+  CloseCircleFilled,
   CloudUploadOutlined,
   DiffOutlined,
   DownOutlined,
   FileTextOutlined,
   HistoryOutlined,
   MenuUnfoldOutlined,
+  PlayCircleOutlined,
   RollbackOutlined,
   SettingOutlined,
+  UndoOutlined,
 } from "@ant-design/icons";
 import { PageContainer } from "@ant-design/pro-components";
 import Editor, {
@@ -15,14 +20,23 @@ import Editor, {
   type Monaco,
   type OnMount,
 } from "@monaco-editor/react";
-import type {
-  AdmissionGateStep,
-  ModelRef,
-  PlaybookAiMention,
-  PlaybookDetail,
-  PlaybookStatus,
-  PlaybookTestCase,
-  PlaybookVersionItem,
+import {
+  type AdmissionGateStep,
+  type ModelRef,
+  PLAYBOOK_GATE_STAGES,
+  type PlaybookAiMention,
+  type PlaybookConnectorBinding,
+  type PlaybookDependencyBinding,
+  type PlaybookDetail,
+  type PlaybookDiagram,
+  type PlaybookGateStage,
+  type PlaybookModelBinding,
+  type PlaybookStatus,
+  type PlaybookTestCase,
+  type PlaybookVersionItem,
+  areAllPlaybookStagesPassed,
+  createEmptyStageGate,
+  resolveCurrentPlaybookStage,
 } from "@pc/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -32,6 +46,7 @@ import {
   Drawer,
   Dropdown,
   Empty,
+  FloatButton,
   Form,
   Input,
   type MenuProps,
@@ -54,11 +69,14 @@ import {
   type CodeVerificationResult,
   DEFAULT_TEMPLATE_CODE,
   type PlaybookAiStreamStatus,
-  SOP_TEMPLATE,
+  REQUIREMENTS_TEMPLATE,
   clearPlaybookAiMessages,
-  extractSchemasFromSopWithAiRemote,
+  confirmPlaybookStage,
+  extractSchemasFromRequirementsWithAiRemote,
   fetchPlaybookAiMessages,
   fetchPlaybookDetail,
+  generateDesignWithAiRemote,
+  generateDiagramWithAiRemote,
   generateTestCasesWithAiRemote,
   loadLastUsedAiModel,
   publishPlaybook,
@@ -66,11 +84,12 @@ import {
   rollbackPlaybookVersion,
   runAdmissionGenerationRemote,
   saveLastUsedAiModel,
-  streamCodeWithAiRemote,
-  streamSchemaWithAiRemote,
-  streamSopWithAiRemote,
+  streamDesignWithAiRemote,
+  streamDevelopWithAiRemote,
+  streamRequirementsWithAiRemote,
+  testPlaybookDraftRemote,
+  testReportToCodeVerificationResult,
   updatePlaybookDraft,
-  verifyPlaybookDraftRemote,
 } from "../api/playbooks.ts";
 import { useAuth } from "../auth/AuthContext.tsx";
 import { AiSparkleIcon } from "../components/AiSparkleIcon.tsx";
@@ -87,7 +106,12 @@ import {
   type SopAiReference,
 } from "../components/PlaybookAiSidebar.tsx";
 import { PlaybookBindingsCard } from "../components/PlaybookBindingsCard.tsx";
+import { PlaybookDiagramCard } from "../components/PlaybookDiagramCard.tsx";
 import { PlaybookIconPicker } from "../components/PlaybookIconPicker.tsx";
+import {
+  PlaybookTestWorkbench,
+  type TestFailureFixPayload,
+} from "../components/PlaybookTestWorkbench.tsx";
 import { SchemaPanelCard } from "../components/SchemaPanelCard.tsx";
 import { SopDiffReview } from "../components/SopDiffReview.tsx";
 import { SopMarkdownPreview } from "../components/SopMarkdownPreview.tsx";
@@ -234,16 +258,18 @@ export function PlaybookEditorPage() {
     if (clamped > reachedStep) {
       persistReachedStep(clamped);
     }
-    const key = STEP_KEYS[clamped] ?? "sop";
+    const key = STEP_KEYS[clamped] ?? "requirements";
     const nextParams = new URLSearchParams(searchParams);
     nextParams.set("step", key);
     setSearchParams(nextParams, { replace: true });
   };
-  const [sop, setSop] = useState(SOP_TEMPLATE);
+  const [publishChangelog, setPublishChangelog] = useState("");
+  const [sop, setSop] = useState(REQUIREMENTS_TEMPLATE);
   const [testCases, setTestCases] = useState<PlaybookTestCase[]>([]);
   const [code, setCode] = useState("");
   const [inputSchemaText, setInputSchemaText] = useState("{}");
   const [outputSchemaText, setOutputSchemaText] = useState("{}");
+  const [diagram, setDiagram] = useState<PlaybookDiagram | null>(null);
 
   const [verificationResult, setVerificationResult] =
     useState<CodeVerificationResult | null>(null);
@@ -252,6 +278,7 @@ export function PlaybookEditorPage() {
   >(null);
   const [gateSteps, setGateSteps] = useState<AdmissionGateStep[] | null>(null);
   const [generating, setGenerating] = useState(false);
+  const [designStageGenerating, setDesignStageGenerating] = useState(false);
 
   const [outlineOpen, setOutlineOpen] = useState(() =>
     readStoredBool(OUTLINE_OPEN_STORAGE_KEY, false),
@@ -438,14 +465,14 @@ export function PlaybookEditorPage() {
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [connectorBindings, setConnectorBindings] = useState<
-    NonNullable<PlaybookDetail["connectors"]>
+    PlaybookConnectorBinding[]
   >([]);
   const [playbookBindings, setPlaybookBindings] = useState<
-    NonNullable<PlaybookDetail["playbooks"]>
+    PlaybookDependencyBinding[]
   >([]);
-  const [modelBindings, setModelBindings] = useState<
-    NonNullable<PlaybookDetail["models"]>
-  >([]);
+  const [modelBindings, setModelBindings] = useState<PlaybookModelBinding[]>(
+    [],
+  );
   const [settingsForm] = Form.useForm<SettingsFormValues>();
   const [versionsOpen, setVersionsOpen] = useState(false);
 
@@ -481,7 +508,7 @@ export function PlaybookEditorPage() {
       }
       setReachedStep(resumeIdx);
       const nextParams = new URLSearchParams(searchParams);
-      nextParams.set("step", STEP_KEYS[resumeIdx] ?? "sop");
+      nextParams.set("step", STEP_KEYS[resumeIdx] ?? "requirements");
       setSearchParams(nextParams, { replace: true });
       return;
     }
@@ -540,16 +567,21 @@ export function PlaybookEditorPage() {
     if (!fn) return;
     if (hydratedPlaybookIdRef.current === fn.id) return;
     hydratedPlaybookIdRef.current = fn.id;
-    setSop(fn.sop || SOP_TEMPLATE);
-    setTestCases(fn.testCases);
-    setConnectorBindings(fn.connectors ?? []);
-    setPlaybookBindings(fn.playbooks ?? []);
-    setModelBindings(fn.models ?? []);
-    setCode(fn.draftCode);
-    setInputSchemaText(JSON.stringify(fn.draftInputSchema, null, 2));
-    setOutputSchemaText(JSON.stringify(fn.draftOutputSchema, null, 2));
-    setVerificationResult(null);
-    setVerifiedCodeSnapshot(null);
+    setSop(fn.requirements || REQUIREMENTS_TEMPLATE);
+    setTestCases(fn.test.cases);
+    setConnectorBindings(fn.design.dependencies?.connectors ?? []);
+    setPlaybookBindings(fn.design.dependencies?.playbooks ?? []);
+    setModelBindings(fn.design.dependencies?.models ?? []);
+    setCode(fn.develop.code);
+    setInputSchemaText(JSON.stringify(fn.design.inputSchema, null, 2));
+    setOutputSchemaText(JSON.stringify(fn.design.outputSchema, null, 2));
+    setDiagram(fn.design.diagram ?? null);
+    setVerificationResult(
+      fn.test.report
+        ? testReportToCodeVerificationResult(fn.test.report, fn.test.cases)
+        : null,
+    );
+    setVerifiedCodeSnapshot(fn.test.report ? fn.develop.code : null);
     setGateSteps(null);
     setPendingSopDiff(null);
     setAiReferences([]);
@@ -575,11 +607,7 @@ export function PlaybookEditorPage() {
       }
     }
     const lastUsedModel = loadLastUsedAiModel(activeTenantCode);
-    // Always prioritize the user's most recently selected model globally so
-    // stale per-playbook cache or older published versions never revert it.
-    setAiChatModel(
-      lastUsedModel ?? savedModel ?? fn.generateModel ?? undefined,
-    );
+    setAiChatModel(lastUsedModel ?? savedModel ?? undefined);
     setSopCursorLine(1);
   }, [detailQuery.data, aiModelStorageKey, activeTenantCode]);
 
@@ -592,35 +620,25 @@ export function PlaybookEditorPage() {
     }
     let cancelled = false;
     void Promise.all([
-      fetchPlaybookAiMessages(id, "sop").catch(() => []),
-      fetchPlaybookAiMessages(id, "schema").catch(() => []),
-      fetchPlaybookAiMessages(id, "code").catch(() => []),
+      fetchPlaybookAiMessages(id, "requirements").catch(() => []),
+      fetchPlaybookAiMessages(id, "design").catch(() => []),
+      fetchPlaybookAiMessages(id, "develop").catch(() => []),
     ]).then(([sopItems, schemaItems, codeItems]) => {
       if (cancelled) return;
-      setAiMessages(
-        sopItems.map((m) => ({
-          id: m.id,
-          role: m.role,
-          content: m.content,
-          metadata: m.metadata,
-        })),
-      );
-      setSchemaAiMessages(
-        schemaItems.map((m) => ({
-          id: m.id,
-          role: m.role,
-          content: m.content,
-          metadata: m.metadata,
-        })),
-      );
-      setCodeAiMessages(
-        codeItems.map((m) => ({
-          id: m.id,
-          role: m.role,
-          content: m.content,
-          metadata: m.metadata,
-        })),
-      );
+      const toSopMsg = (m: {
+        id: string;
+        role: string;
+        content: string;
+        metadata?: SopAiMessage["metadata"];
+      }): SopAiMessage => ({
+        id: m.id,
+        role: m.role === "user" ? "user" : "assistant",
+        content: m.content,
+        metadata: m.metadata,
+      });
+      setAiMessages(sopItems.map(toSopMsg));
+      setSchemaAiMessages(schemaItems.map(toSopMsg));
+      setCodeAiMessages(codeItems.map(toSopMsg));
     });
     return () => {
       cancelled = true;
@@ -629,39 +647,52 @@ export function PlaybookEditorPage() {
 
   const syncDetail = (updated: PlaybookDetail) => {
     queryClient.setQueryData(["playbook-detail", updated.id], updated);
-    setSop(updated.sop || SOP_TEMPLATE);
-    setTestCases(updated.testCases);
-    setCode(updated.draftCode);
-    setInputSchemaText(JSON.stringify(updated.draftInputSchema, null, 2));
-    setOutputSchemaText(JSON.stringify(updated.draftOutputSchema, null, 2));
-    setConnectorBindings(updated.connectors ?? []);
-    setPlaybookBindings(updated.playbooks ?? []);
-    setModelBindings(updated.models ?? []);
+    setSop(updated.requirements || REQUIREMENTS_TEMPLATE);
+    setTestCases(updated.test.cases);
+    setCode(updated.develop.code);
+    setInputSchemaText(JSON.stringify(updated.design.inputSchema, null, 2));
+    setOutputSchemaText(JSON.stringify(updated.design.outputSchema, null, 2));
+    setDiagram(updated.design.diagram ?? null);
+    setConnectorBindings(updated.design.dependencies?.connectors ?? []);
+    setPlaybookBindings(updated.design.dependencies?.playbooks ?? []);
+    setModelBindings(updated.design.dependencies?.models ?? []);
   };
 
   const hasUnsavedChanges = useMemo(() => {
     const fn = detailQuery.data;
     if (!fn) return false;
-    if (sop !== (fn.sop || SOP_TEMPLATE)) return true;
-    if (code !== fn.draftCode) return true;
-    if (inputSchemaText !== JSON.stringify(fn.draftInputSchema, null, 2)) {
+    if (sop !== (fn.requirements || REQUIREMENTS_TEMPLATE)) return true;
+    if (code !== fn.develop.code) return true;
+    if (inputSchemaText !== JSON.stringify(fn.design.inputSchema, null, 2)) {
       return true;
     }
-    if (outputSchemaText !== JSON.stringify(fn.draftOutputSchema, null, 2)) {
+    if (outputSchemaText !== JSON.stringify(fn.design.outputSchema, null, 2)) {
       return true;
     }
-    if (JSON.stringify(testCases) !== JSON.stringify(fn.testCases)) return true;
+    if (JSON.stringify(testCases) !== JSON.stringify(fn.test.cases))
+      return true;
     if (
-      JSON.stringify(connectorBindings) !== JSON.stringify(fn.connectors ?? [])
+      JSON.stringify(connectorBindings) !==
+      JSON.stringify(fn.design.dependencies?.connectors ?? [])
     ) {
       return true;
     }
     if (
-      JSON.stringify(playbookBindings) !== JSON.stringify(fn.playbooks ?? [])
+      JSON.stringify(playbookBindings) !==
+      JSON.stringify(fn.design.dependencies?.playbooks ?? [])
     ) {
       return true;
     }
-    if (JSON.stringify(modelBindings) !== JSON.stringify(fn.models ?? [])) {
+    if (
+      JSON.stringify(modelBindings) !==
+      JSON.stringify(fn.design.dependencies?.models ?? [])
+    ) {
+      return true;
+    }
+    if (
+      JSON.stringify(diagram ?? null) !==
+      JSON.stringify(fn.design.diagram ?? null)
+    ) {
       return true;
     }
     return false;
@@ -671,6 +702,7 @@ export function PlaybookEditorPage() {
     code,
     inputSchemaText,
     outputSchemaText,
+    diagram,
     testCases,
     connectorBindings,
     playbookBindings,
@@ -711,15 +743,19 @@ export function PlaybookEditorPage() {
         throw new Error("__INVALID_SCHEMA__");
       }
       const updated = await updatePlaybookDraft(id, {
-        sop,
+        requirements: sop,
+        design: {
+          inputSchema,
+          outputSchema,
+          diagram,
+          dependencies: {
+            connectors: connectorBindings,
+            playbooks: playbookBindings,
+            models: modelBindings,
+          },
+        },
+        develop: { code },
         testCases,
-        connectors: connectorBindings,
-        playbooks: playbookBindings,
-        models: modelBindings,
-        draftCode: code,
-        draftInputSchema: inputSchema,
-        draftOutputSchema: outputSchema,
-        generateModel: aiChatModel ?? null,
       });
       return { updated, silent: Boolean(opts?.silent) };
     },
@@ -783,7 +819,6 @@ export function PlaybookEditorPage() {
       updatePlaybookDraft(id ?? "", {
         name: values.name,
         description: values.description ?? "",
-        iconUrl: values.iconUrl ?? null,
       }),
     onSuccess(updated) {
       syncDetail(updated);
@@ -797,7 +832,8 @@ export function PlaybookEditorPage() {
     },
   });
 
-  const isDefaultOrEmptySop = !sop.trim() || sop.trim() === SOP_TEMPLATE.trim();
+  const isDefaultOrEmptySop =
+    !sop.trim() || sop.trim() === REQUIREMENTS_TEMPLATE.trim();
   const isRefiningSop = Boolean(pendingSopDiff) || !isDefaultOrEmptySop;
 
   const pendingHunkCount = useMemo(() => {
@@ -1012,10 +1048,10 @@ export function PlaybookEditorPage() {
 
       setSopStreamingStatus("thinking");
       try {
-        const done = await streamSopWithAiRemote(
+        const done = await streamRequirementsWithAiRemote(
           id,
           {
-            sop: baseSop,
+            requirements: baseSop,
             instruction: payload.intent,
             ...(payload.mentions ? { mentions: payload.mentions } : {}),
             model: aiChatModel,
@@ -1173,10 +1209,10 @@ export function PlaybookEditorPage() {
       let accumulated = "";
       setSchemaStreamingStatus("thinking");
       try {
-        const done = await streamSchemaWithAiRemote(
+        const done = await streamDesignWithAiRemote(
           id,
           {
-            sop,
+            requirements: sop,
             inputSchema: parseJsonObject(inputSchemaText) ?? {},
             outputSchema: parseJsonObject(outputSchemaText) ?? {},
             instruction,
@@ -1214,10 +1250,11 @@ export function PlaybookEditorPage() {
                 const parsed = JSON.parse(doc.content) as {
                   inputSchema?: Record<string, unknown>;
                   outputSchema?: Record<string, unknown>;
-                  connectors?: NonNullable<PlaybookDetail["connectors"]>;
-                  playbooks?: NonNullable<PlaybookDetail["playbooks"]>;
-                  models?: NonNullable<PlaybookDetail["models"]>;
+                  connectors?: PlaybookConnectorBinding[];
+                  playbooks?: PlaybookDependencyBinding[];
+                  models?: PlaybookModelBinding[];
                   testCases?: PlaybookTestCase[];
+                  diagram?: PlaybookDiagram | null;
                 };
                 if (parsed.inputSchema) {
                   setInputSchemaText(
@@ -1240,6 +1277,9 @@ export function PlaybookEditorPage() {
                 }
                 if (parsed.testCases) {
                   setTestCases(parsed.testCases);
+                }
+                if (parsed.diagram) {
+                  setDiagram(parsed.diagram);
                 }
                 invalidateDownstreamFrom(1);
                 message.success(doc.summary || t("playbooks.ai.specUpdated"));
@@ -1297,10 +1337,52 @@ export function PlaybookEditorPage() {
     schemaChatMutation.mutate({ instruction: prompt, mentions });
   };
 
+  const aiGenerateDiagramMutation = useMutation({
+    mutationFn: async () => {
+      if (!id) throw new Error("Missing playbook id");
+      return generateDiagramWithAiRemote(id, sop, aiChatModel);
+    },
+    onSuccess(result) {
+      setDiagram(result.diagram);
+      invalidateDownstreamFrom(1);
+      message.success("流程图已生成");
+    },
+    onError(error) {
+      message.error(
+        resolveApiErrorMessage(error, t, "playbooks.ai.generateFailed"),
+      );
+    },
+  });
+
+  const aiGenerateDesignMutation = useMutation({
+    mutationFn: async () => {
+      if (!id) throw new Error("Missing playbook id");
+      return generateDesignWithAiRemote(id, sop, aiChatModel);
+    },
+    onSuccess(result) {
+      setInputSchemaText(JSON.stringify(result.inputSchema, null, 2));
+      setOutputSchemaText(JSON.stringify(result.outputSchema, null, 2));
+      setTestCases(result.testCases);
+      if (result.diagram) {
+        setDiagram(result.diagram);
+      }
+      invalidateDownstreamFrom(1);
+      message.success("设计已生成");
+    },
+    onError(error) {
+      message.error(
+        resolveApiErrorMessage(error, t, "playbooks.ai.generateFailed"),
+      );
+    },
+    onSettled() {
+      setDesignStageGenerating(false);
+    },
+  });
+
   const aiExtractSchemasMutation = useMutation({
     mutationFn: async (target: "input" | "output" | "both") => {
       if (!id) throw new Error("Missing playbook id");
-      const extracted = await extractSchemasFromSopWithAiRemote(
+      const extracted = await extractSchemasFromRequirementsWithAiRemote(
         id,
         sop,
         aiChatModel,
@@ -1326,21 +1408,28 @@ export function PlaybookEditorPage() {
   });
 
   const aiTestsMutation = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (opts?: {
+      inputSchema?: Record<string, unknown>;
+      outputSchema?: Record<string, unknown>;
+      replace?: boolean;
+    }) => {
       if (!id) throw new Error("Missing playbook id");
-      const schemas = resolveCurrentSchemas();
+      const schemas =
+        opts?.inputSchema && opts?.outputSchema
+          ? { inputSchema: opts.inputSchema, outputSchema: opts.outputSchema }
+          : resolveCurrentSchemas();
       if (!schemas) throw new Error("__INVALID_SCHEMA__");
       const res = await generateTestCasesWithAiRemote(id, {
-        sop,
+        requirements: sop,
         inputSchema: schemas.inputSchema,
         outputSchema: schemas.outputSchema,
         model: aiChatModel,
       });
-      return res.testCases;
+      return { generated: res.testCases, replace: Boolean(opts?.replace) };
     },
-    onSuccess(generated) {
-      setTestCases((prev) => [...prev, ...generated]);
-      invalidateDownstreamFrom(2);
+    onSuccess({ generated, replace }) {
+      setTestCases((prev) => (replace ? generated : [...prev, ...generated]));
+      invalidateDownstreamFrom(1);
 
       message.success(
         t("playbooks.tests.aiGenerated", { count: generated.length }),
@@ -1353,21 +1442,25 @@ export function PlaybookEditorPage() {
     },
   });
 
+  const [runningCaseId, setRunningCaseId] = useState<string | null>(null);
+
   const verifyMutation = useMutation({
     mutationFn: async () => {
       if (!id) throw new Error("Missing playbook id");
       const schemas = resolveCurrentSchemas();
       if (!schemas) throw new Error("__INVALID_SCHEMA__");
       const snapshot = code;
-      const result = await verifyPlaybookDraftRemote(id, {
-        sourceCode: snapshot,
+      const { result } = await testPlaybookDraftRemote(id, {
+        code: snapshot,
         inputSchema: schemas.inputSchema,
         outputSchema: schemas.outputSchema,
         testCases,
       });
-      return { result, snapshot };
+      const latest = await fetchPlaybookDetail(id);
+      return { result, snapshot, latest };
     },
-    onSuccess({ result, snapshot }) {
+    onSuccess({ result, snapshot, latest }) {
+      queryClient.setQueryData(["playbook-detail", latest.id], latest);
       setVerificationResult(result);
       setVerifiedCodeSnapshot(snapshot);
       if (result.ok) {
@@ -1386,22 +1479,92 @@ export function PlaybookEditorPage() {
     },
   });
 
-  const publishMutation = useMutation({
-    mutationFn: async (changelog?: string) => {
+  const verifySingleCaseMutation = useMutation({
+    mutationFn: async ({
+      caseId,
+      overrideCases,
+    }: {
+      caseId: string;
+      overrideCases?: PlaybookTestCase[];
+    }) => {
+      if (!id) throw new Error("Missing playbook id");
+      const schemas = resolveCurrentSchemas();
+      if (!schemas) throw new Error("__INVALID_SCHEMA__");
+      setRunningCaseId(caseId);
+      const snapshot = code;
+      const { result } = await testPlaybookDraftRemote(id, {
+        code: snapshot,
+        inputSchema: schemas.inputSchema,
+        outputSchema: schemas.outputSchema,
+        testCases: overrideCases ?? testCases,
+        caseId,
+      });
+      const latest = await fetchPlaybookDetail(id);
+      return { result, snapshot, latest, caseId };
+    },
+    onSuccess({ result, snapshot, latest, caseId }) {
+      queryClient.setQueryData(["playbook-detail", latest.id], latest);
+      setVerificationResult(result);
+      setVerifiedCodeSnapshot(snapshot);
+      const ranItem = result.testResults.find((r) => r.id === caseId);
+      if (!result.staticCheck.ok || (ranItem && !ranItem.passed)) {
+        message.error(t("playbooks.verify.msgFailed"));
+      } else if (result.ok) {
+        message.success(t("playbooks.verify.msgPassed"));
+      }
+    },
+    onError(error) {
+      if (error instanceof Error && error.message === "__INVALID_SCHEMA__") {
+        return;
+      }
+      message.error(
+        resolveApiErrorMessage(error, t, "playbooks.verify.msgFailed"),
+      );
+    },
+    onSettled() {
+      setRunningCaseId(null);
+    },
+  });
+
+  const confirmStageMutation = useMutation({
+    mutationFn: async (stage: Exclude<PlaybookGateStage, "test">) => {
       if (!id) throw new Error("Missing playbook id");
       cancelPendingAutoSave();
       const schemas = resolveCurrentSchemas();
       if (!schemas) throw new Error("__INVALID_SCHEMA__");
-      await updatePlaybookDraft(id, {
-        sop,
-        testCases,
-        draftCode: code,
-        draftInputSchema: schemas.inputSchema,
-        draftOutputSchema: schemas.outputSchema,
-        connectors: connectorBindings,
-        playbooks: playbookBindings,
-        models: modelBindings,
+      return confirmPlaybookStage(id, stage, {
+        requirements: sop,
+        design: {
+          inputSchema: schemas.inputSchema,
+          outputSchema: schemas.outputSchema,
+          diagram,
+          dependencies: {
+            connectors: connectorBindings,
+            playbooks: playbookBindings,
+            models: modelBindings,
+          },
+        },
+        develop: { code },
       });
+    },
+    onSuccess(updated) {
+      queryClient.setQueryData(["playbook-detail", updated.id], updated);
+      void queryClient.invalidateQueries({ queryKey: ["playbooks-list"] });
+    },
+    onError(error) {
+      if (error instanceof Error && error.message === "__INVALID_SCHEMA__") {
+        return;
+      }
+      message.error(
+        resolveApiErrorMessage(error, t, "playbooks.msg.saveFailed"),
+      );
+    },
+  });
+
+  const publishMutation = useMutation({
+    mutationFn: async (changelog?: string) => {
+      if (!id) throw new Error("Missing playbook id");
+      cancelPendingAutoSave();
       return publishPlaybook(id, { changelog });
     },
     onSuccess(updated) {
@@ -1409,11 +1572,12 @@ export function PlaybookEditorPage() {
       cancelPendingAutoSave();
       syncDetail(updated);
       setPublishOpen(false);
+      setPublishChangelog("");
       publishForm.resetFields();
       setVerificationResult(null);
       message.success(
         t("playbooks.msg.publishSuccess", {
-          version: updated.publishedVersionNumber ?? 1,
+          version: updated.activeVersion ?? 1,
         }),
       );
       void queryClient.invalidateQueries({ queryKey: ["playbooks-list"] });
@@ -1442,7 +1606,7 @@ export function PlaybookEditorPage() {
       syncDetail(updated);
       message.success(
         t("playbooks.msg.rollbackSuccess", {
-          version: updated.publishedVersionNumber ?? 1,
+          version: updated.activeVersion ?? 1,
         }),
       );
     },
@@ -1472,7 +1636,7 @@ export function PlaybookEditorPage() {
       void queryClient.invalidateQueries({ queryKey: ["playbooks-list"] });
       message.success(
         t("playbooks.msg.resetSuccess", {
-          version: updated.publishedVersionNumber ?? 1,
+          version: updated.activeVersion ?? 1,
         }),
       );
     },
@@ -1509,6 +1673,21 @@ export function PlaybookEditorPage() {
     setVerificationResult(null);
     setGenerating(true);
     updateAiSidebarOpen(true);
+    // Reset develop/test indicators immediately so stale v1 checkmarks never linger during regeneration.
+    queryClient.setQueryData<PlaybookDetail>(
+      ["playbook-detail", id],
+      (prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          stages: {
+            ...prev.stages,
+            develop: createEmptyStageGate("pending"),
+            test: createEmptyStageGate("pending"),
+          },
+        };
+      },
+    );
 
     const genMsgId = `code-gen-${Date.now()}`;
     let genLogText = "";
@@ -1517,7 +1696,7 @@ export function PlaybookEditorPage() {
       const updated = await runAdmissionGenerationRemote(
         id,
         {
-          sop: effectiveSop,
+          requirements: effectiveSop,
           inputSchema: schemas.inputSchema,
           outputSchema: schemas.outputSchema,
           testCases: effectiveTests,
@@ -1816,11 +1995,11 @@ export function PlaybookEditorPage() {
 
       setCodeStreamingStatus("thinking");
       try {
-        const done = await streamCodeWithAiRemote(
+        const done = await streamDevelopWithAiRemote(
           id,
           {
             code: baseCode,
-            sop,
+            requirements: sop,
             inputSchema: schemas?.inputSchema ?? {},
             outputSchema: schemas?.outputSchema ?? {},
             instruction: payload.intent,
@@ -2003,6 +2182,43 @@ export function PlaybookEditorPage() {
     handleSendCodeAiPrompt(fixPrompt, []);
   };
 
+  const handleFixFromTestWorkbench = (payload: TestFailureFixPayload) => {
+    if (refineCodeMutation.isPending) return;
+    const detailLines: string[] = [];
+    if (payload.kind === "static") {
+      if (!verificationResult || verificationResult.staticCheck.ok) return;
+      const errors = verificationResult.staticCheck.issues.filter(
+        (i) => i.severity === "error",
+      );
+      detailLines.push(t("playbooks.ai.fixStaticFailed"));
+      for (const issue of errors) {
+        detailLines.push(
+          `- [${issue.rule}]${issue.line !== undefined ? ` L${issue.line}` : ""} ${issue.message}`,
+        );
+      }
+    } else {
+      detailLines.push(t("playbooks.ai.fixTestsFailed"));
+      detailLines.push(
+        `- [${payload.testCase.name}] Input: ${JSON.stringify(payload.testCase.input)}`,
+      );
+      detailLines.push(
+        t("playbooks.ai.fixTestItem", {
+          name: payload.testCase.name,
+          error: payload.result.error ?? t("playbooks.ai.fixOutputMismatch"),
+          expected: JSON.stringify(payload.result.expectedOutput),
+          actual: JSON.stringify(payload.result.actualOutput ?? null),
+        }),
+      );
+    }
+
+    const fixPrompt = [t("playbooks.ai.fixPromptHeader"), ...detailLines].join(
+      "\n",
+    );
+    setStep(2, { advance: true });
+    updateAiSidebarOpen(true);
+    handleSendCodeAiPrompt(fixPrompt, []);
+  };
+
   if (detailQuery.isLoading) {
     return (
       <PageContainer title={false}>
@@ -2044,6 +2260,32 @@ export function PlaybookEditorPage() {
     );
   }
 
+  const renderStageOverlay = (label: string) => (
+    <div
+      style={{
+        position: "absolute",
+        inset: 0,
+        zIndex: 20,
+        display: "flex",
+        flexDirection: "column",
+        alignItems: "center",
+        justifyContent: "center",
+        gap: 12,
+        background:
+          mode === "dark"
+            ? "rgba(20, 20, 20, 0.72)"
+            : "rgba(255, 255, 255, 0.78)",
+        backdropFilter: "blur(2px)",
+        borderRadius: token.borderRadiusLG,
+      }}
+    >
+      <Spin size="large" />
+      <Text strong style={{ fontSize: 14 }}>
+        {label}
+      </Text>
+    </div>
+  );
+
   const gateDone =
     gateSteps !== null &&
     !generating &&
@@ -2067,9 +2309,7 @@ export function PlaybookEditorPage() {
           <Tag color={STATUS_TAG_COLOR[fn.status]}>
             {t(`playbooks.status.${fn.status}` as MessageKey)}
           </Tag>
-          {fn.publishedVersionNumber && (
-            <Tag color="blue">v{fn.publishedVersionNumber}</Tag>
-          )}
+          {fn.activeVersion && <Tag color="blue">v{fn.activeVersion}</Tag>}
         </Space>
       }
       onBack={() =>
@@ -2094,48 +2334,13 @@ export function PlaybookEditorPage() {
                   settingsForm.setFieldsValue({
                     name: fn.name,
                     description: fn.description,
-                    iconUrl: fn.iconUrl ?? null,
+                    iconUrl: null,
                   });
                   setSettingsOpen(true);
                 }}
               >
                 {t("playbooks.action.settings")}
               </Button>,
-              (() => {
-                const hasSop = Boolean(sop.trim());
-                const parsedInput = parseJsonObject(inputSchemaText);
-                const parsedOutput = parseJsonObject(outputSchemaText);
-                const hasSchemas =
-                  Boolean(parsedInput && parsedOutput) &&
-                  !isSchemaEmpty(inputSchemaText) &&
-                  !isSchemaEmpty(outputSchemaText);
-                const hasTests = testCases.length > 0;
-                const hasCode = Boolean(code.trim());
-                const hasChangesToPublish =
-                  fn.status === "draft" ||
-                  fn.hasUnpublishedChanges ||
-                  hasUnsavedChanges;
-                const canPublish =
-                  hasSop &&
-                  hasSchemas &&
-                  hasTests &&
-                  hasCode &&
-                  hasChangesToPublish &&
-                  !generating &&
-                  !pendingSopDiff &&
-                  !pendingCodeDiff;
-                return (
-                  <Button
-                    key="publish"
-                    type="primary"
-                    icon={<CloudUploadOutlined />}
-                    disabled={!canPublish}
-                    onClick={() => setPublishOpen(true)}
-                  >
-                    {t("playbooks.action.publish")}
-                  </Button>
-                );
-              })(),
             ]
           : []),
       ]}
@@ -2157,18 +2362,18 @@ export function PlaybookEditorPage() {
           extra={
             <Space size={8}>
               {canWrite &&
-                fn.publishedVersionId &&
-                (fn.hasUnpublishedChanges || hasUnsavedChanges) && (
+                fn.activeVersionId &&
+                (fn.hasDraft || hasUnsavedChanges) && (
                   <Button
-                    icon={<RollbackOutlined />}
+                    icon={<UndoOutlined />}
                     loading={resetDraftMutation.isPending}
                     onClick={() => {
-                      const targetVersionId = fn.publishedVersionId;
+                      const targetVersionId = fn.activeVersionId;
                       if (!targetVersionId) return;
                       modal.confirm({
                         title: t("playbooks.action.reset"),
                         content: t("playbooks.confirm.resetDraft", {
-                          version: fn.publishedVersionNumber ?? 1,
+                          version: fn.activeVersion ?? 1,
                         }),
                         okButtonProps: { danger: true },
                         onOk: () =>
@@ -2183,9 +2388,47 @@ export function PlaybookEditorPage() {
                 <Button
                   type="primary"
                   icon={<ArrowRightOutlined />}
-                  onClick={() => {
+                  loading={
+                    confirmStageMutation.isPending ||
+                    (step === 3 && verifyMutation.isPending)
+                  }
+                  disabled={
+                    step === 3 &&
+                    (Boolean(runningCaseId) ||
+                      fn.stages.test.status === "failed")
+                  }
+                  onClick={async () => {
                     const nextStep = step + 1;
+                    const currentStageKey = STEP_KEYS[step];
+                    let latestDetail = fn;
                     if (
+                      canWrite &&
+                      (currentStageKey === "requirements" ||
+                        currentStageKey === "design" ||
+                        currentStageKey === "develop")
+                    ) {
+                      try {
+                        latestDetail =
+                          await confirmStageMutation.mutateAsync(
+                            currentStageKey,
+                          );
+                      } catch {
+                        return;
+                      }
+                    } else if (currentStageKey === "test") {
+                      if (fn.stages.test.status !== "passed") {
+                        if (!canWrite) return;
+                        try {
+                          const ran = await verifyMutation.mutateAsync();
+                          latestDetail = ran.latest;
+                          if (latestDetail.stages.test.status !== "passed") {
+                            return;
+                          }
+                        } catch {
+                          return;
+                        }
+                      }
+                    } else if (
                       canWrite &&
                       hasUnsavedChanges &&
                       !saveDraftMutation.isPending
@@ -2194,98 +2437,39 @@ export function PlaybookEditorPage() {
                     }
                     setStep(nextStep, { advance: true });
                     if (nextStep === 1 && !isDefaultOrEmptySop) {
-                      const needSchemas =
-                        isSchemaEmpty(inputSchemaText) &&
-                        isSchemaEmpty(outputSchemaText) &&
-                        !aiExtractSchemasMutation.isPending;
-                      const needConnectors = connectorBindings.length === 0;
-                      const needTests =
-                        testCases.length === 0 && !aiTestsMutation.isPending;
-
-                      // Parallel: match authorized connectors while extracting schemas
-                      if (needConnectors) {
-                        void (async () => {
-                          try {
-                            const res = await fetchConnectors({
-                              status: "enabled",
-                              usableOnly: true,
-                              page: 1,
-                              pageSize: 100,
-                            });
-                            const haystack = sop.toLowerCase();
-                            const matched = res.items.filter((c) => {
-                              if (c.activeVersion === null) return false;
-                              const tokens = c.code
-                                .toLowerCase()
-                                .split("-")
-                                .filter((tk) => tk.length >= 2);
-                              return (
-                                haystack.includes(c.name.toLowerCase()) ||
-                                haystack.includes(c.code.toLowerCase()) ||
-                                tokens.some((tk) => haystack.includes(tk))
-                              );
-                            });
-                            const toAdd: NonNullable<
-                              PlaybookDetail["connectors"]
-                            > = [];
-                            for (const conn of matched) {
-                              if (
-                                !conn.activeVersionId ||
-                                conn.activeVersion === null
-                              ) {
-                                continue;
-                              }
-                              toAdd.push({
-                                alias: conn.code,
-                                connectorId: conn.id,
-                                connectorVersionId: conn.activeVersionId,
-                                connectorCode: conn.code,
-                                connectorName: conn.name,
-                                connectorVersion: conn.activeVersion,
-                                type: conn.type,
-                              });
-                            }
-                            if (toAdd.length > 0) {
-                              setConnectorBindings((prev) =>
-                                prev.length === 0 ? toAdd : prev,
-                              );
-                            }
-                          } catch {
-                            // Non-blocking auto-match failure
-                          }
-                        })();
+                      const needDesignGen =
+                        (isSchemaEmpty(inputSchemaText) &&
+                          isSchemaEmpty(outputSchemaText)) ||
+                        latestDetail.stages.design.status === "pending";
+                      if (
+                        needDesignGen &&
+                        !aiGenerateDesignMutation.isPending
+                      ) {
+                        setDesignStageGenerating(true);
+                        aiGenerateDesignMutation.mutate();
                       }
-
-                      if (needSchemas) {
-                        void aiExtractSchemasMutation
-                          .mutateAsync("both")
-                          .then(() => {
-                            if (needTests) {
-                              aiTestsMutation.mutate();
-                            }
-                          })
-                          .catch(() => {
-                            // Error toast handled by mutation
+                    } else if (nextStep === 2 && !isDefaultOrEmptySop) {
+                      const needDevelopGen =
+                        !code.trim() ||
+                        code.trim() === DEFAULT_TEMPLATE_CODE.trim() ||
+                        latestDetail.stages.develop.status === "pending";
+                      if (needDevelopGen && !generating) {
+                        const currentSchemas = resolveCurrentSchemas();
+                        if (currentSchemas) {
+                          void handleGenerateWithGate({
+                            sop,
+                            inputSchema: currentSchemas.inputSchema,
+                            outputSchema: currentSchemas.outputSchema,
+                            testCases,
                           });
-                      } else if (needTests) {
-                        aiTestsMutation.mutate();
+                        }
                       }
                     } else if (
-                      nextStep === 2 &&
-                      !isDefaultOrEmptySop &&
-                      (!code.trim() ||
-                        code.trim() === DEFAULT_TEMPLATE_CODE.trim()) &&
-                      !generating
+                      nextStep === 3 &&
+                      latestDetail.stages.test.status === "pending" &&
+                      !verifyMutation.isPending
                     ) {
-                      const currentSchemas = resolveCurrentSchemas();
-                      if (currentSchemas) {
-                        void handleGenerateWithGate({
-                          sop,
-                          inputSchema: currentSchemas.inputSchema,
-                          outputSchema: currentSchemas.outputSchema,
-                          testCases,
-                        });
-                      }
+                      verifyMutation.mutate();
                     }
                   }}
                 >
@@ -2306,27 +2490,54 @@ export function PlaybookEditorPage() {
             size="small"
             current={step}
             onChange={(nextStep) => {
-              if (nextStep <= reachedStep) {
-                setStep(nextStep);
+              const firstUnmet = PLAYBOOK_GATE_STAGES.findIndex(
+                (k) => fn.stages[k]?.status !== "passed",
+              );
+              const maxAllowed =
+                firstUnmet === -1 ? STEP_KEYS.length - 1 : firstUnmet;
+              if (nextStep <= maxAllowed) {
+                setStep(nextStep, { advance: true });
               }
             }}
-            items={STEP_KEYS.map((key, idx) => ({
-              title: t(
-                key === "sop"
-                  ? "playbooks.step.sop"
-                  : key === "spec"
-                    ? "playbooks.step.spec"
-                    : "playbooks.step.code",
-              ),
-              className: idx < reachedStep ? "pc-step-tail-done" : undefined,
-              disabled: idx > reachedStep,
-              status:
-                idx === step
-                  ? "process"
-                  : idx < step || idx <= reachedStep
-                    ? "finish"
-                    : "wait",
-            }))}
+            items={STEP_KEYS.map((key, idx) => {
+              const titleMap: Record<(typeof STEP_KEYS)[number], string> = {
+                requirements: "需求",
+                design: "设计",
+                develop: "开发",
+                test: "测试",
+                release: "发布",
+              };
+              const firstUnmet = PLAYBOOK_GATE_STAGES.findIndex(
+                (k) => fn.stages[k]?.status !== "passed",
+              );
+              const maxAllowed =
+                firstUnmet === -1 ? STEP_KEYS.length - 1 : firstUnmet;
+              const isCompleted =
+                key === "release"
+                  ? false
+                  : firstUnmet === -1 || idx < firstUnmet;
+              const isFailed =
+                !isCompleted &&
+                idx === firstUnmet &&
+                key !== "release" &&
+                fn.stages[key]?.status === "failed";
+              return {
+                title: titleMap[key],
+                disabled: idx > maxAllowed,
+                className:
+                  idx < STEP_KEYS.length - 1 && isCompleted
+                    ? "pc-step-tail-done"
+                    : undefined,
+                status:
+                  idx === step
+                    ? "process"
+                    : isCompleted
+                      ? "finish"
+                      : isFailed
+                        ? "error"
+                        : "wait",
+              };
+            })}
           />
         </Card>
 
@@ -2478,17 +2689,6 @@ export function PlaybookEditorPage() {
                       }}
                     />
                   )}
-                  {!aiSidebarOpen && (
-                    <Tooltip title={t("playbooks.sop.aiSidebarTitle")}>
-                      <Button
-                        size="small"
-                        type="text"
-                        icon={<AiSparkleIcon size={16} tone="gradient" />}
-                        aria-label={t("playbooks.sop.aiSidebarTitle")}
-                        onClick={() => updateAiSidebarOpen(true)}
-                      />
-                    </Tooltip>
-                  )}
                 </Space>
               }
               style={{
@@ -2501,6 +2701,7 @@ export function PlaybookEditorPage() {
               }}
               styles={{
                 header: {
+                  height: 48,
                   minHeight: 48,
                   padding: "0 20px",
                   flexShrink: 0,
@@ -2829,9 +3030,11 @@ export function PlaybookEditorPage() {
                 onClearChat={() => {
                   setAiMessages([]);
                   if (id) {
-                    void clearPlaybookAiMessages(id, "sop").catch(() => {
-                      // Non-blocking cleanup failure
-                    });
+                    void clearPlaybookAiMessages(id, "requirements").catch(
+                      () => {
+                        // Non-blocking cleanup failure
+                      },
+                    );
                   }
                 }}
                 onClose={() => updateAiSidebarOpen(false)}
@@ -2839,97 +3042,204 @@ export function PlaybookEditorPage() {
             </div>
           </div>
         ) : step === 1 ? (
-          /* Block 2: Step 1 (Spec: Schema + Connectors + Test Suite + shared AI Assistant) */
+          /* Block 2: Step 1 (Design: Schema + Dependencies + TDD Tests + AI Assistant) */
           <div
+            ref={sopWorkspaceRef}
             style={{
               display: "flex",
-              alignItems: "flex-start",
-              gap: aiSidebarOpen ? 16 : 0,
+              alignItems: "stretch",
+              height: "calc(100vh - 96px)",
+              minHeight: 650,
             }}
           >
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <Space direction="vertical" size={16} style={{ width: "100%" }}>
-                <SchemaPanelCard
-                  inputSchemaText={inputSchemaText}
-                  outputSchemaText={outputSchemaText}
-                  canWrite={canWrite}
-                  aiExtracting={aiExtractSchemasMutation.isPending}
-                  aiSidebarOpen={aiSidebarOpen}
-                  onOpenAiSidebar={() => updateAiSidebarOpen(true)}
-                  onChangeInputSchemaText={(next) => {
-                    setInputSchemaText(next);
-                    invalidateDownstreamFrom(1);
+            <div
+              style={{
+                position: "relative",
+                flex: 1,
+                minWidth: 0,
+                height: "100%",
+                borderRadius: token.borderRadiusLG,
+                overflow: "hidden",
+              }}
+            >
+              <div
+                style={{
+                  height: "100%",
+                  overflowY: "auto",
+                  scrollbarWidth: "none",
+                }}
+              >
+                <div
+                  style={{
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 16,
+                    width: "100%",
+                    minWidth: 0,
                   }}
-                  onChangeOutputSchemaText={(next) => {
-                    setOutputSchemaText(next);
-                    invalidateDownstreamFrom(1);
-                  }}
-                  onAiExtract={() => {
-                    if (!sop.trim()) {
-                      message.warning(t("playbooks.sop.requiredForGenerate"));
-                      return;
-                    }
-                    aiExtractSchemasMutation.mutate("both");
-                  }}
-                />
-                <ConnectorBindingsCard
-                  playbookId={fn.id}
-                  bindings={connectorBindings}
-                  canWrite={canWrite}
-                  onChangeBindings={(next) => {
-                    setConnectorBindings(next);
-                    invalidateDownstreamFrom(1);
-                  }}
-                />
-                <PlaybookBindingsCard
-                  playbookId={fn.id}
-                  bindings={playbookBindings}
-                  canWrite={canWrite}
-                  onChangeBindings={(next) => {
-                    setPlaybookBindings(next);
-                    invalidateDownstreamFrom(1);
-                  }}
-                />
-                <ModelBindingsCard
-                  playbookId={fn.id}
-                  bindings={modelBindings}
-                  canWrite={canWrite}
-                  onChangeBindings={(next) => {
-                    setModelBindings(next);
-                    invalidateDownstreamFrom(1);
-                  }}
-                />
-                <TestSuiteCard
-                  testCases={testCases}
-                  inputSchemaText={inputSchemaText}
-                  outputSchemaText={outputSchemaText}
-                  canWrite={canWrite}
-                  aiGenerating={aiTestsMutation.isPending}
-                  aiSidebarOpen={aiSidebarOpen}
-                  onOpenAiSidebar={() => updateAiSidebarOpen(true)}
-                  onChangeTestCases={(next) => {
-                    setTestCases(next);
-                    invalidateDownstreamFrom(1);
-                  }}
-                  onAiGenerate={() => {
-                    if (!sop.trim()) {
-                      message.warning(t("playbooks.sop.requiredForGenerate"));
-                      return;
-                    }
-                    aiTestsMutation.mutate();
-                  }}
-                />
-              </Space>
+                >
+                  <PlaybookDiagramCard
+                    diagram={diagram}
+                    canWrite={canWrite}
+                    generating={aiGenerateDiagramMutation.isPending}
+                    onRegenerate={() => {
+                      if (!sop.trim()) {
+                        message.warning(t("playbooks.sop.requiredForGenerate"));
+                        return;
+                      }
+                      aiGenerateDiagramMutation.mutate();
+                    }}
+                  />
+                  <SchemaPanelCard
+                    inputSchemaText={inputSchemaText}
+                    outputSchemaText={outputSchemaText}
+                    canWrite={canWrite}
+                    aiExtracting={aiExtractSchemasMutation.isPending}
+                    aiSidebarOpen={aiSidebarOpen}
+                    onOpenAiSidebar={() => updateAiSidebarOpen(true)}
+                    onChangeInputSchemaText={(next) => {
+                      setInputSchemaText(next);
+                      invalidateDownstreamFrom(1);
+                    }}
+                    onChangeOutputSchemaText={(next) => {
+                      setOutputSchemaText(next);
+                      invalidateDownstreamFrom(1);
+                    }}
+                    onAiExtract={() => {
+                      if (!sop.trim()) {
+                        message.warning(t("playbooks.sop.requiredForGenerate"));
+                        return;
+                      }
+                      aiExtractSchemasMutation.mutate("both");
+                    }}
+                  />
+                  <Card
+                    title="依赖"
+                    style={{ borderRadius: token.borderRadiusLG }}
+                    styles={{
+                      header: { height: 48, minHeight: 48, padding: "0 24px" },
+                      body: { padding: 24 },
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: 20,
+                      }}
+                    >
+                      <ConnectorBindingsCard
+                        embedded
+                        playbookId={fn.id}
+                        bindings={connectorBindings}
+                        canWrite={canWrite}
+                        onChangeBindings={(next) => {
+                          setConnectorBindings(next);
+                          invalidateDownstreamFrom(1);
+                        }}
+                      />
+                      <PlaybookBindingsCard
+                        embedded
+                        playbookId={fn.id}
+                        bindings={playbookBindings}
+                        canWrite={canWrite}
+                        onChangeBindings={(next) => {
+                          setPlaybookBindings(next);
+                          invalidateDownstreamFrom(1);
+                        }}
+                      />
+                      <ModelBindingsCard
+                        embedded
+                        playbookId={fn.id}
+                        bindings={modelBindings}
+                        canWrite={canWrite}
+                        onChangeBindings={(next) => {
+                          setModelBindings(next);
+                          invalidateDownstreamFrom(1);
+                        }}
+                      />
+                    </div>
+                  </Card>
+                  <TestSuiteCard
+                    testCases={testCases}
+                    inputSchemaText={inputSchemaText}
+                    outputSchemaText={outputSchemaText}
+                    canWrite={canWrite}
+                    aiGenerating={aiTestsMutation.isPending}
+                    aiSidebarOpen={aiSidebarOpen}
+                    onOpenAiSidebar={() => updateAiSidebarOpen(true)}
+                    onChangeTestCases={(next) => {
+                      setTestCases(next);
+                      invalidateDownstreamFrom(1);
+                    }}
+                    onAiGenerate={() => {
+                      if (!sop.trim()) {
+                        message.warning(t("playbooks.sop.requiredForGenerate"));
+                        return;
+                      }
+                      aiTestsMutation.mutate();
+                    }}
+                  />
+                </div>
+              </div>
+              {designStageGenerating && renderStageOverlay("生成中…")}
             </div>
+            {/* Drag handle between Design cards and AI Assistant */}
+            <div
+              aria-hidden={!aiSidebarOpen}
+              onMouseDown={(e) => aiSidebarOpen && startPaneResize("ai", e)}
+              onDoubleClick={() => {
+                setAiSidebarWidth(DEFAULT_AI_WIDTH);
+                try {
+                  window.localStorage.setItem(
+                    AI_WIDTH_STORAGE_KEY,
+                    String(DEFAULT_AI_WIDTH),
+                  );
+                } catch {
+                  // ignore
+                }
+              }}
+              onMouseEnter={() => setHoveredSplitter("ai")}
+              onMouseLeave={() => setHoveredSplitter(null)}
+              style={{
+                width: aiSidebarOpen ? 16 : 0,
+                flexShrink: 0,
+                cursor: aiSidebarOpen ? "col-resize" : "default",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                overflow: "hidden",
+                pointerEvents: aiSidebarOpen ? "auto" : "none",
+                transition:
+                  draggingPane === "ai"
+                    ? "none"
+                    : "width 0.24s cubic-bezier(0.22, 1, 0.36, 1)",
+              }}
+            >
+              <div
+                style={{
+                  width: 3,
+                  height:
+                    draggingPane === "ai" || hoveredSplitter === "ai" ? 48 : 0,
+                  borderRadius: 2,
+                  background:
+                    draggingPane === "ai"
+                      ? token.colorPrimary
+                      : token.colorBorder,
+                  opacity:
+                    draggingPane === "ai" || hoveredSplitter === "ai" ? 1 : 0,
+                  transition:
+                    "height 0.16s ease, opacity 0.16s ease, background-color 0.16s ease",
+                }}
+              />
+            </div>
+
             {aiSidebarOpen && (
               <div
                 style={{
                   width: aiSidebarWidth,
                   flexShrink: 0,
-                  height: "calc(100vh - 96px)",
-                  minHeight: 520,
-                  position: "sticky",
-                  top: 72,
+                  height: "100%",
                 }}
               >
                 <PlaybookAiSidebar
@@ -2958,7 +3268,7 @@ export function PlaybookEditorPage() {
                   onClearChat={() => {
                     setSchemaAiMessages([]);
                     if (id) {
-                      void clearPlaybookAiMessages(id, "schema").catch(() => {
+                      void clearPlaybookAiMessages(id, "design").catch(() => {
                         // Non-blocking cleanup failure
                       });
                     }
@@ -2968,8 +3278,8 @@ export function PlaybookEditorPage() {
               </div>
             )}
           </div>
-        ) : (
-          /* Block 2: Step 2 (Code + AI Assistant 2-pane workbench) */
+        ) : step === 2 ? (
+          /* Block 2: Step 2 (Develop: Code + AI Assistant 2-pane workbench) */
           <div
             ref={codeWorkspaceRef}
             style={{
@@ -2979,40 +3289,50 @@ export function PlaybookEditorPage() {
               minHeight: 650,
             }}
           >
-            <CodeEditorCard
-              code={code}
-              references={fn.references}
-              canWrite={canWrite}
-              verifying={verifyMutation.isPending}
-              generating={generating}
-              aiFixing={refineCodeMutation.isPending}
-              aiSidebarOpen={aiSidebarOpen}
-              gateSteps={gateSteps}
-              gateDone={gateDone}
-              verificationResult={verificationResult}
-              verificationStale={Boolean(
-                verificationResult &&
-                  verifiedCodeSnapshot !== null &&
-                  verifiedCodeSnapshot !== code,
-              )}
-              pendingDiff={pendingCodeDiff}
-              floatingAction={codeFloatingAction}
-              onChangeCode={setCode}
-              onEditorMount={handleCodeEditorMount}
-              onAddSelectionToChat={handleAddCodeSelectionToChat}
-              onAcceptDiffHunk={handleAcceptCodeHunk}
-              onRejectDiffHunk={handleRejectCodeHunk}
-              onAcceptAllDiff={handleAcceptAllCodeDiff}
-              onDiscardAllDiff={handleDiscardAllCodeDiff}
-              onRunVerify={() => verifyMutation.mutate()}
-              onAiFix={handleAiFixVerification}
-              onOpenAiSidebar={() => updateAiSidebarOpen(true)}
-              onDismissGate={() => setGateSteps(null)}
-              onDismissVerification={() => {
-                setVerificationResult(null);
-                setVerifiedCodeSnapshot(null);
+            <div
+              style={{
+                position: "relative",
+                flex: 1,
+                minWidth: 0,
+                display: "flex",
               }}
-            />
+            >
+              <CodeEditorCard
+                code={code}
+                references={[]}
+                canWrite={canWrite}
+                verifying={verifyMutation.isPending}
+                generating={generating}
+                aiFixing={refineCodeMutation.isPending}
+                aiSidebarOpen={aiSidebarOpen}
+                gateSteps={gateSteps}
+                gateDone={gateDone}
+                verificationResult={verificationResult}
+                verificationStale={Boolean(
+                  verificationResult &&
+                    verifiedCodeSnapshot !== null &&
+                    verifiedCodeSnapshot !== code,
+                )}
+                pendingDiff={pendingCodeDiff}
+                floatingAction={codeFloatingAction}
+                onChangeCode={setCode}
+                onEditorMount={handleCodeEditorMount}
+                onAddSelectionToChat={handleAddCodeSelectionToChat}
+                onAcceptDiffHunk={handleAcceptCodeHunk}
+                onRejectDiffHunk={handleRejectCodeHunk}
+                onAcceptAllDiff={handleAcceptAllCodeDiff}
+                onDiscardAllDiff={handleDiscardAllCodeDiff}
+                onRunVerify={() => verifyMutation.mutate()}
+                onAiFix={handleAiFixVerification}
+                onOpenAiSidebar={() => updateAiSidebarOpen(true)}
+                onDismissGate={() => setGateSteps(null)}
+                onDismissVerification={() => {
+                  setVerificationResult(null);
+                  setVerifiedCodeSnapshot(null);
+                }}
+              />
+              {generating && renderStageOverlay("生成中…")}
+            </div>
 
             {/* Drag handle between Code and AI Assistant */}
             <div
@@ -3102,7 +3422,7 @@ export function PlaybookEditorPage() {
                 onClearChat={() => {
                   setCodeAiMessages([]);
                   if (id) {
-                    void clearPlaybookAiMessages(id, "code").catch(() => {
+                    void clearPlaybookAiMessages(id, "develop").catch(() => {
                       // Non-blocking cleanup failure
                     });
                   }
@@ -3111,6 +3431,185 @@ export function PlaybookEditorPage() {
               />
             </div>
           </div>
+        ) : step === 3 ? (
+          /* Block 2: Step 3 (Test: Master-Detail workbench) */
+          <div
+            style={{
+              position: "relative",
+              borderRadius: token.borderRadiusLG,
+              overflow: "hidden",
+            }}
+          >
+            <PlaybookTestWorkbench
+              testCases={testCases}
+              inputSchemaText={inputSchemaText}
+              outputSchemaText={outputSchemaText}
+              verificationResult={verificationResult}
+              canWrite={canWrite}
+              runningAll={verifyMutation.isPending}
+              runningCaseId={runningCaseId}
+              hasPendingCodeDiff={Boolean(pendingCodeDiff)}
+              onRunAll={() => verifyMutation.mutate()}
+              onRunSingleCase={(caseId, overrideCases) =>
+                verifySingleCaseMutation.mutate({ caseId, overrideCases })
+              }
+              onFixInDevelop={handleFixFromTestWorkbench}
+              onChangeTestCases={(next) => {
+                const prevMap = new Map(testCases.map((c) => [c.id, c]));
+                setTestCases(next);
+                setVerificationResult((prevResult) => {
+                  if (!prevResult) return null;
+                  const keptResults = prevResult.testResults
+                    .filter((res) => {
+                      const nextCase = next.find((c) => c.id === res.id);
+                      const prevCase = prevMap.get(res.id);
+                      if (!nextCase || !prevCase) return false;
+                      return (
+                        JSON.stringify(prevCase.input) ===
+                          JSON.stringify(nextCase.input) &&
+                        JSON.stringify(prevCase.expectedOutput) ===
+                          JSON.stringify(nextCase.expectedOutput)
+                      );
+                    })
+                    .map((res) => {
+                      const nextCase = next.find((c) => c.id === res.id);
+                      return nextCase ? { ...res, name: nextCase.name } : res;
+                    });
+                  const allCovered =
+                    keptResults.length === next.length &&
+                    keptResults.every((r) => r.passed);
+                  return {
+                    ...prevResult,
+                    ok: prevResult.staticCheck.ok && allCovered,
+                    testResults: keptResults,
+                  };
+                });
+                queryClient.setQueryData<PlaybookDetail>(
+                  ["playbook-detail", fn.id],
+                  (old) =>
+                    old
+                      ? {
+                          ...old,
+                          stages: {
+                            ...old.stages,
+                            test: createEmptyStageGate("pending"),
+                          },
+                        }
+                      : old,
+                );
+                invalidateDownstreamFrom(3);
+              }}
+            />
+            {verifyMutation.isPending && renderStageOverlay("测试中…")}
+          </div>
+        ) : (
+          /* Block 2: Step 4 (Release: 4-stage gate checklist + changelog + publish) */
+          <Card
+            title={
+              <Space size={6}>
+                <CloudUploadOutlined
+                  style={{ fontSize: 14, color: token.colorTextSecondary }}
+                />
+                <span>发布</span>
+              </Space>
+            }
+            style={{ borderRadius: token.borderRadiusLG }}
+            styles={{
+              header: { height: 48, minHeight: 48, padding: "0 24px" },
+              body: { padding: 24 },
+            }}
+          >
+            <Space direction="vertical" size={16} style={{ width: "100%" }}>
+              {(
+                [
+                  { key: "requirements", label: "需求", stepIdx: 0 },
+                  { key: "design", label: "设计", stepIdx: 1 },
+                  { key: "develop", label: "开发", stepIdx: 2 },
+                  { key: "test", label: "测试", stepIdx: 3 },
+                ] as const
+              ).map((item) => {
+                const gate = fn.stages[item.key];
+                const isPassed = gate.status === "passed";
+                const isFailed = gate.status === "failed";
+                return (
+                  <div
+                    key={item.key}
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      padding: "12px 16px",
+                      border: `1px solid ${token.colorBorderSecondary}`,
+                      borderRadius: token.borderRadius,
+                    }}
+                  >
+                    <Space size={10}>
+                      {isPassed ? (
+                        <CheckCircleFilled
+                          style={{ color: token.colorSuccess }}
+                        />
+                      ) : isFailed ? (
+                        <CloseCircleFilled
+                          style={{ color: token.colorError }}
+                        />
+                      ) : (
+                        <ClockCircleOutlined
+                          style={{ color: token.colorTextTertiary }}
+                        />
+                      )}
+                      <Text strong>{item.label}</Text>
+                      <Tag
+                        color={
+                          isPassed ? "success" : isFailed ? "error" : "default"
+                        }
+                      >
+                        {isPassed ? "已通过" : isFailed ? "未通过" : "待确认"}
+                      </Tag>
+                    </Space>
+                    <Button
+                      size="small"
+                      type="link"
+                      onClick={() => setStep(item.stepIdx, { advance: true })}
+                    >
+                      前往处理
+                    </Button>
+                  </div>
+                );
+              })}
+
+              <div style={{ marginTop: 8 }}>
+                <Text strong style={{ display: "block", marginBottom: 8 }}>
+                  发布说明
+                </Text>
+                <Input.TextArea
+                  rows={3}
+                  maxLength={500}
+                  value={publishChangelog}
+                  onChange={(e) => setPublishChangelog(e.target.value)}
+                  placeholder={t("playbooks.form.changelogPlaceholder")}
+                />
+              </div>
+
+              <div style={{ display: "flex", justifyContent: "flex-end" }}>
+                <Button
+                  type="primary"
+                  size="large"
+                  icon={<CloudUploadOutlined />}
+                  loading={publishMutation.isPending}
+                  disabled={
+                    !canWrite ||
+                    !areAllPlaybookStagesPassed(fn.stages) ||
+                    generating ||
+                    Boolean(pendingSopDiff) ||
+                    Boolean(pendingCodeDiff)
+                  }
+                  onClick={() => publishMutation.mutate(publishChangelog)}
+                >
+                  发布上线
+                </Button>
+              </div>
+            </Space>
+          </Card>
         )}
       </Space>
 
@@ -3179,17 +3678,17 @@ export function PlaybookEditorPage() {
         <VersionTimeline
           items={fn.versions.map((v) => ({
             id: v.id,
-            versionNumber: v.versionNumber,
+            versionNumber: v.version ?? 0,
             changelog: v.changelog,
             createdBy: v.createdBy,
             createdAt: v.createdAt,
-            isCurrent: v.id === fn.publishedVersionId,
+            isCurrent: v.id === fn.activeVersionId,
           }))}
           emptyDescription={t("playbooks.versions.empty")}
           renderActions={(item) => {
             const record = fn.versions.find((v) => v.id === item.id);
             if (!record) return null;
-            const isCurrent = record.id === fn.publishedVersionId;
+            const isCurrent = record.id === fn.activeVersionId;
             return (
               <>
                 <Space size={12}>
@@ -3201,9 +3700,9 @@ export function PlaybookEditorPage() {
                     onClick={() =>
                       setDiffModal({
                         title: t("playbooks.versions.diffTitle", {
-                          version: record.versionNumber,
+                          version: record.version ?? 0,
                         }),
-                        original: record.code,
+                        original: record.develop.code,
                         modified: code,
                         language: "typescript",
                       })
@@ -3222,7 +3721,7 @@ export function PlaybookEditorPage() {
                       onClick={() => {
                         modal.confirm({
                           title: t("playbooks.versions.confirmRestore", {
-                            version: record.versionNumber,
+                            version: record.version ?? 0,
                           }),
                           onOk: () =>
                             restoreDraftMutation.mutateAsync(record.id),
@@ -3243,7 +3742,7 @@ export function PlaybookEditorPage() {
                     onClick={() => {
                       modal.confirm({
                         title: t("playbooks.versions.confirmRollback", {
-                          version: record.versionNumber,
+                          version: record.version ?? 0,
                         }),
                         okButtonProps: { danger: true },
                         onOk: () => rollbackMutation.mutateAsync(record.id),
@@ -3327,6 +3826,15 @@ export function PlaybookEditorPage() {
           </div>
         )}
       </Modal>
+      {(step === 0 || step === 1 || step === 2) && !aiSidebarOpen && (
+        <FloatButton
+          icon={<AiSparkleIcon size={18} tone="gradient" />}
+          tooltip={t("playbooks.sop.aiSidebarTitle")}
+          aria-label={t("playbooks.sop.aiSidebarTitle")}
+          onClick={() => updateAiSidebarOpen(true)}
+          style={{ insetInlineEnd: 28, insetBlockEnd: 28 }}
+        />
+      )}
     </PageContainer>
   );
 }

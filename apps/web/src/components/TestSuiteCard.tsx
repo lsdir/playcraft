@@ -32,6 +32,7 @@ import {
   registerPlaycraftMonacoThemes,
 } from "../utils/monacoTheme.ts";
 import { AiSparkleIcon } from "./AiSparkleIcon.tsx";
+import { CardLoadingOverlay } from "./CardLoadingOverlay.tsx";
 
 const { Text } = Typography;
 
@@ -567,30 +568,29 @@ export function TestSuiteCard({
                   onClick={() => uploadInputRef.current?.click()}
                 />
               </Tooltip>
-              {!aiSidebarOpen && (
-                <Tooltip title={t("playbooks.sop.aiSidebarTitle")}>
-                  <Button
-                    type="text"
-                    size="small"
-                    aria-label={t("playbooks.sop.aiSidebarTitle")}
-                    icon={<AiSparkleIcon size={16} tone="gradient" />}
-                    loading={aiGenerating}
-                    onClick={onOpenAiSidebar ?? onAiGenerate}
-                  />
-                </Tooltip>
-              )}
+              <Tooltip title={t("playbooks.tests.aiGenerateTooltip")}>
+                <Button
+                  type="text"
+                  size="small"
+                  aria-label={t("playbooks.tests.aiGenerateTooltip")}
+                  icon={<AiSparkleIcon size={16} tone="gradient" />}
+                  loading={aiGenerating}
+                  onClick={onAiGenerate}
+                />
+              </Tooltip>
             </>
           )}
         </Space>
       }
       style={{
+        position: "relative",
         width: "100%",
         maxWidth: "100%",
         overflow: "hidden",
         borderRadius: token.borderRadiusLG,
       }}
       styles={{
-        header: { minHeight: 48, padding: "0 24px" },
+        header: { height: 48, minHeight: 48, padding: "0 24px" },
         body: { padding: 24 },
       }}
     >
@@ -675,6 +675,7 @@ export function TestSuiteCard({
           </button>
         )}
       </div>
+      {aiGenerating && <CardLoadingOverlay />}
     </Card>
   );
 }

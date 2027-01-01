@@ -256,13 +256,29 @@ test.describe("exposure layer self-hosted installer, OAuth PKCE login, CLI comma
       const { writeFile: fsWriteFile } = await import("node:fs/promises");
       await fsWriteFile(path.join(localPbDir, "index.ts"), updatedCode, "utf8");
 
-      const verifyRes = await runBinary(
+      const pushRes = await runBinary(
         cliBin,
-        ["playbooks", "verify", "child-echo", "--dir", localPbDir, "--json"],
+        ["playbooks", "push", "child-echo", "--dir", localPbDir, "--json"],
         cliEnv,
       );
-      expect(verifyRes.code).toBe(0);
-      expect(JSON.parse(verifyRes.stdout).ok).toBe(true);
+      expect(pushRes.code).toBe(0);
+
+      for (const stage of ["requirements", "design", "develop"] as const) {
+        const confirmRes = await runBinary(
+          cliBin,
+          ["playbooks", "confirm", stage, "child-echo", "--json"],
+          cliEnv,
+        );
+        expect(confirmRes.code).toBe(0);
+      }
+
+      const testRes = await runBinary(
+        cliBin,
+        ["playbooks", "test", "child-echo", "--json"],
+        cliEnv,
+      );
+      expect(testRes.code).toBe(0);
+      expect(JSON.parse(testRes.stdout).ok).toBe(true);
 
       const publishRes = await runBinary(
         cliBin,
@@ -270,8 +286,6 @@ test.describe("exposure layer self-hosted installer, OAuth PKCE login, CLI comma
           "playbooks",
           "publish",
           "child-echo",
-          "--dir",
-          localPbDir,
           "--changelog",
           "CLI local publish test",
           "--json",

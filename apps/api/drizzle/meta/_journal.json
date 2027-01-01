@@ -134,6 +134,13 @@
       "when": 1766318400000,
       "tag": "0018_oauth_tokens",
       "breakpoints": false
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1767225600000,
+      "tag": "0019_playbook_stages",
+      "breakpoints": false
     }
   ]
 }

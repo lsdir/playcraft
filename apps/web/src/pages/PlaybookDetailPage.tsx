@@ -29,6 +29,7 @@ import {
   Space,
   Spin,
   Table,
+  Tabs,
   Tag,
   Tooltip,
   Typography,
@@ -40,6 +41,7 @@ import { resolveApiErrorMessage } from "../api/errorMessage.ts";
 import { fetchPlaybookDetail, togglePlaybookStatus } from "../api/playbooks.ts";
 import { useAuth } from "../auth/AuthContext.tsx";
 import { PlaybookAppCredentialsDrawer } from "../components/PlaybookAppCredentialsDrawer.tsx";
+import { PlaybookDiagramCard } from "../components/PlaybookDiagramCard.tsx";
 import { PlaybookIconAvatar } from "../components/PlaybookIconPicker.tsx";
 import { PlaybookRunDrawer } from "../components/PlaybookRunDrawer.tsx";
 import {
@@ -69,7 +71,7 @@ import { ReadonlyDependenciesCards } from "./playbook-detail/ReadonlyDependencie
 
 const { Paragraph, Text, Title } = Typography;
 
-const TAB_KEYS = ["sop", "spec", "code"] as const;
+const TAB_KEYS = ["requirements", "design", "develop", "test"] as const;
 type DetailTabKey = (typeof TAB_KEYS)[number];
 
 const STATUS_TAG_COLOR: Record<PlaybookStatus, string> = {
@@ -127,11 +129,12 @@ export function PlaybookDetailPage() {
   const monacoTheme = getPlaycraftMonacoTheme(mode);
 
   const rawTab = searchParams.get("tab");
-  const activeTab: DetailTabKey = parseEnumParam(rawTab, TAB_KEYS) ?? "sop";
+  const activeTab: DetailTabKey =
+    parseEnumParam(rawTab, TAB_KEYS) ?? "requirements";
 
   const setActiveTab = (nextTab: DetailTabKey) => {
     const next = new URLSearchParams(searchParams);
-    if (nextTab === "sop") {
+    if (nextTab === "requirements") {
       next.delete("tab");
     } else {
       next.set("tab", nextTab);
@@ -148,8 +151,8 @@ export function PlaybookDetailPage() {
   const pb = detailQuery.data;
 
   const activeVersion = useMemo(() => {
-    if (!pb?.publishedVersionId) return null;
-    return pb.versions.find((v) => v.id === pb.publishedVersionId) ?? null;
+    if (!pb?.activeVersionId) return null;
+    return pb.versions.find((v) => v.id === pb.activeVersionId) ?? null;
   }, [pb]);
 
   const [selectedVersionKey, setSelectedVersionKey] = useState<string>("draft");
@@ -180,17 +183,17 @@ export function PlaybookDetailPage() {
   useEffect(() => {
     if (!pb) return;
     // Draft-only playbooks have no detail view; redirect directly to editor
-    if (!pb.publishedVersionId) {
+    if (!pb.activeVersionId) {
       navigate(
         withTenantQuery(
-          `/workspace/playbooks/edit?id=${encodeURIComponent(pb.id)}&step=sop`,
+          `/workspace/playbooks/edit?id=${encodeURIComponent(pb.id)}&step=requirements`,
           activeTenantCode,
         ),
         { replace: true },
       );
       return;
     }
-    setSelectedVersionKey(pb.publishedVersionId);
+    setSelectedVersionKey(pb.activeVersionId);
   }, [pb, navigate, activeTenantCode]);
 
   const toggleStatusMutation = useMutation({
@@ -215,11 +218,14 @@ export function PlaybookDetailPage() {
       : (pb.versions.find((v) => v.id === selectedVersionKey) ?? activeVersion);
   }, [pb, selectedVersionKey, activeVersion]);
 
-  const displaySop =
-    inspectedVersion?.sop ?? activeVersion?.sop ?? pb?.sop ?? "";
+  const displayRequirements =
+    inspectedVersion?.requirements ??
+    activeVersion?.requirements ??
+    pb?.requirements ??
+    "";
   const sopHeadings = useMemo(
-    () => extractMarkdownOutline(displaySop),
-    [displaySop],
+    () => extractMarkdownOutline(displayRequirements),
+    [displayRequirements],
   );
 
   if (detailQuery.isLoading) {
@@ -262,29 +268,17 @@ export function PlaybookDetailPage() {
     );
   }
 
-  const displayInputSchema =
-    inspectedVersion?.inputSchema ??
-    activeVersion?.inputSchema ??
-    pb.draftInputSchema;
-  const displayOutputSchema =
-    inspectedVersion?.outputSchema ??
-    activeVersion?.outputSchema ??
-    pb.draftOutputSchema;
-  const displayConnectors =
-    inspectedVersion?.connectors ??
-    activeVersion?.connectors ??
-    pb.connectors ??
-    [];
-  const displayPlaybooks =
-    inspectedVersion?.playbooks ??
-    activeVersion?.playbooks ??
-    pb.playbooks ??
-    [];
-  const displayModels =
-    inspectedVersion?.models ?? activeVersion?.models ?? pb.models ?? [];
+  const displayDesign =
+    inspectedVersion?.design ?? activeVersion?.design ?? pb.design;
+  const displayInputSchema = displayDesign.inputSchema;
+  const displayOutputSchema = displayDesign.outputSchema;
+  const displayDiagram = displayDesign.diagram ?? null;
+  const displayConnectors = displayDesign.dependencies?.connectors ?? [];
+  const displayPlaybooks = displayDesign.dependencies?.playbooks ?? [];
+  const displayModels = displayDesign.dependencies?.models ?? [];
   const displayTestCases =
-    inspectedVersion?.testCases ?? activeVersion?.testCases ?? pb.testCases;
-  const inspectedCode = inspectedVersion?.code ?? pb.draftCode;
+    inspectedVersion?.test.cases ?? activeVersion?.test.cases ?? pb.test.cases;
+  const inspectedCode = inspectedVersion?.develop.code ?? pb.develop.code;
 
   const copyText = (value: string) => {
     void navigator.clipboard.writeText(value).then(() => {
@@ -294,19 +288,24 @@ export function PlaybookDetailPage() {
 
   const tabs = [
     {
-      key: "sop" as const,
-      label: t("playbooks.step.sop"),
+      key: "requirements" as const,
+      label: "需求",
       icon: <FileTextOutlined style={{ fontSize: 14 }} />,
     },
     {
-      key: "spec" as const,
-      label: t("playbooks.step.spec"),
+      key: "design" as const,
+      label: "设计",
       icon: <SchemaIcon size={14} />,
     },
     {
-      key: "code" as const,
-      label: t("playbooks.step.code"),
+      key: "develop" as const,
+      label: "开发",
       icon: <CodeTagIcon size={14} />,
+    },
+    {
+      key: "test" as const,
+      label: "测试",
+      icon: <ExperimentOutlined style={{ fontSize: 14 }} />,
     },
   ];
 
@@ -361,7 +360,7 @@ export function PlaybookDetailPage() {
         },
       },
     );
-  } else if (canWrite && pb.status === "disabled" && pb.publishedVersionId) {
+  } else if (canWrite && pb.status === "disabled" && pb.activeVersionId) {
     headerMoreItems.push(
       { type: "divider" },
       {
@@ -403,11 +402,7 @@ export function PlaybookDetailPage() {
                 flex: 1,
               }}
             >
-              <PlaybookIconAvatar
-                iconUrl={pb.iconUrl}
-                name={pb.name}
-                size={52}
-              />
+              <PlaybookIconAvatar iconUrl={null} name={pb.name} size={52} />
               <div style={{ minWidth: 0, flex: 1 }}>
                 {/* 1. 名称 */}
                 <Space size={8} wrap align="center">
@@ -420,8 +415,7 @@ export function PlaybookDetailPage() {
                   >
                     {t(`playbooks.status.${pb.status}` as MessageKey)}
                   </Tag>
-                  {(inspectedVersion?.versionNumber ??
-                    pb.publishedVersionNumber) && (
+                  {(inspectedVersion?.version ?? pb.activeVersion) && (
                     <Tooltip title={t("playbooks.detail.historyVersions")}>
                       <button
                         type="button"
@@ -445,16 +439,14 @@ export function PlaybookDetailPage() {
                           }}
                         >
                           <span>
-                            v
-                            {inspectedVersion?.versionNumber ??
-                              pb.publishedVersionNumber}
+                            v{inspectedVersion?.version ?? pb.activeVersion}
                           </span>
                           <DownOutlined style={{ fontSize: 10 }} />
                         </Tag>
                       </button>
                     </Tooltip>
                   )}
-                  {pb.publishedVersionNumber && pb.hasUnpublishedChanges && (
+                  {pb.activeVersion && pb.hasDraft && (
                     <Tag color="warning" style={{ marginInlineEnd: 0 }}>
                       {t("playbooks.badge.draftDirty")}
                     </Tag>
@@ -651,8 +643,8 @@ export function PlaybookDetailPage() {
             })}
           </div>
 
-          {/* Tab 1: SOP Specification */}
-          {activeTab === "sop" && (
+          {/* Tab 1: Requirements */}
+          {activeTab === "requirements" && (
             <div
               style={{
                 display: "flex",
@@ -714,7 +706,7 @@ export function PlaybookDetailPage() {
                     <FileTextOutlined
                       style={{ fontSize: 13, color: token.colorTextSecondary }}
                     />
-                    <span>{t("playbooks.step.sop")}</span>
+                    <span>需求</span>
                   </Space>
                 }
                 style={{
@@ -733,16 +725,23 @@ export function PlaybookDetailPage() {
                 }}
               >
                 <SopMarkdownPreview
-                  content={displaySop}
+                  content={displayRequirements}
                   scrollToLine={scrollToLine}
                 />
               </Card>
             </div>
           )}
 
-          {/* Tab 2: Spec — Schema + Dependencies (Connectors / Sub-playbooks / Models) + Test Suite */}
-          {activeTab === "spec" && (
-            <Space direction="vertical" size={16} style={{ width: "100%" }}>
+          {/* Tab 2: Design — Diagram + Schema + Dependencies */}
+          {activeTab === "design" && (
+            <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+              {/* Flowchart (2-layer drill-down, read-only) */}
+              <PlaybookDiagramCard
+                diagram={displayDiagram}
+                canWrite={false}
+                generating={false}
+              />
+
               {/* Schema */}
               <Card
                 title={
@@ -757,21 +756,40 @@ export function PlaybookDetailPage() {
                 }}
                 styles={{
                   header: {
+                    height: 48,
                     minHeight: 48,
-                    padding: "0 20px",
+                    padding: "0 24px",
                     marginBottom: 0,
                   },
-                  body: { padding: 0 },
+                  body: { padding: "0 24px 24px" },
                 }}
               >
-                <ReadonlySchemaSection
-                  title={t("playbooks.schema.inputTitle")}
-                  schema={displayInputSchema}
-                />
-                <ReadonlySchemaSection
-                  title={t("playbooks.schema.outputTitle")}
-                  schema={displayOutputSchema}
-                  showTopBorder
+                <Tabs
+                  defaultActiveKey="input"
+                  items={[
+                    {
+                      key: "input",
+                      label: t("playbooks.schema.inputTitle"),
+                      children: (
+                        <ReadonlySchemaSection
+                          flat
+                          title={t("playbooks.schema.inputTitle")}
+                          schema={displayInputSchema}
+                        />
+                      ),
+                    },
+                    {
+                      key: "output",
+                      label: t("playbooks.schema.outputTitle"),
+                      children: (
+                        <ReadonlySchemaSection
+                          flat
+                          title={t("playbooks.schema.outputTitle")}
+                          schema={displayOutputSchema}
+                        />
+                      ),
+                    },
+                  ]}
                 />
               </Card>
 
@@ -781,7 +799,12 @@ export function PlaybookDetailPage() {
                 playbooks={displayPlaybooks}
                 models={displayModels}
               />
+            </div>
+          )}
 
+          {/* Tab 4: Test — Test Cases */}
+          {activeTab === "test" && (
+            <Space direction="vertical" size={16} style={{ width: "100%" }}>
               {/* Test Suite */}
               <Card
                 title={
@@ -789,7 +812,7 @@ export function PlaybookDetailPage() {
                     <ExperimentOutlined
                       style={{ fontSize: 13, color: token.colorTextSecondary }}
                     />
-                    <span>{t("playbooks.step.tests")}</span>
+                    <span>测试</span>
                   </Space>
                 }
                 style={{
@@ -961,26 +984,17 @@ export function PlaybookDetailPage() {
             </Space>
           )}
 
-          {/* Tab 3: Code — Full-width Read-only Code Viewer */}
-          {activeTab === "code" && (
+          {/* Tab 3: Develop — Full-width Read-only Code Viewer */}
+          {activeTab === "develop" && (
             <Card
               title={
                 <Space size={6}>
                   <CodeTagIcon size={14} color={token.colorTextSecondary} />
-                  <span>{t("playbooks.step.code")}</span>
+                  <span>开发</span>
                 </Space>
               }
               extra={
                 <Space size={8}>
-                  {pb.references.map((ref) => (
-                    <Tag
-                      key={ref.code}
-                      color="geekblue"
-                      style={{ marginInlineEnd: 0 }}
-                    >
-                      {ref.code}@v{ref.versionNumber}
-                    </Tag>
-                  ))}
                   <Tooltip title={t("playbooks.detail.copyCode")}>
                     <Button
                       size="small"
@@ -1036,11 +1050,11 @@ export function PlaybookDetailPage() {
         <VersionTimeline
           items={pb.versions.map((v) => ({
             id: v.id,
-            versionNumber: v.versionNumber,
+            versionNumber: v.version ?? 0,
             changelog: v.changelog,
             createdBy: v.createdBy,
             createdAt: v.createdAt,
-            isCurrent: v.id === pb.publishedVersionId,
+            isCurrent: v.id === pb.activeVersionId,
           }))}
           selectedId={selectedVersionKey}
           emptyDescription={t("playbooks.versions.empty")}
@@ -1055,8 +1069,8 @@ export function PlaybookDetailPage() {
       <PlaybookRunDrawer
         open={debugOpen}
         playbookId={pb.id}
-        inputSchema={activeVersion?.inputSchema ?? pb.draftInputSchema}
-        initialInput={debugInitialInput ?? pb.testCases[0]?.input ?? null}
+        inputSchema={activeVersion?.design.inputSchema ?? pb.design.inputSchema}
+        initialInput={debugInitialInput ?? pb.test.cases[0]?.input ?? null}
         onClose={() => setDebugOpen(false)}
       />
 

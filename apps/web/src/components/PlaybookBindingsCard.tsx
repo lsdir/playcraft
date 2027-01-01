@@ -32,6 +32,7 @@ export interface PlaybookBindingsCardProps {
   bindings: PlaybookDependencyBinding[];
   canWrite: boolean;
   onChangeBindings: (next: PlaybookDependencyBinding[]) => void;
+  embedded?: boolean;
 }
 
 export function PlaybookBindingsCard({
@@ -39,6 +40,7 @@ export function PlaybookBindingsCard({
   bindings,
   canWrite,
   onChangeBindings,
+  embedded = false,
 }: PlaybookBindingsCardProps) {
   const { t } = useI18n();
   const { message } = AntdApp.useApp();
@@ -64,9 +66,7 @@ export function PlaybookBindingsCard({
         if (!active) return;
         setAvailable(
           res.items.filter(
-            (p) =>
-              p.publishedVersionId !== null &&
-              p.publishedVersionNumber !== null,
+            (p) => p.activeVersionId !== null && p.activeVersion !== null,
           ),
         );
       })
@@ -111,7 +111,9 @@ export function PlaybookBindingsCard({
   const persistBindings = async (next: PlaybookDependencyBinding[]) => {
     setSaving(true);
     try {
-      await updatePlaybookDraft(playbookId, { playbooks: next });
+      await updatePlaybookDraft(playbookId, {
+        design: { dependencies: { playbooks: next } },
+      });
       onChangeBindings(next);
     } finally {
       setSaving(false);
@@ -129,16 +131,16 @@ export function PlaybookBindingsCard({
     const toAdd: PlaybookDependencyBinding[] = [];
     for (const targetId of pendingIds) {
       const pb = availableById.get(targetId);
-      if (!pb || !pb.publishedVersionId || pb.publishedVersionNumber === null) {
+      if (!pb || !pb.activeVersionId || pb.activeVersion === null) {
         continue;
       }
       toAdd.push({
         alias: pb.code,
         playbookId: pb.id,
-        playbookVersionId: pb.publishedVersionId,
+        playbookVersionId: pb.activeVersionId,
         playbookCode: pb.code,
         playbookName: pb.name,
-        playbookVersion: pb.publishedVersionNumber,
+        playbookVersion: pb.activeVersion,
       });
     }
     if (toAdd.length > 0) {
@@ -158,10 +160,7 @@ export function PlaybookBindingsCard({
     binding: PlaybookDependencyBinding,
     latestPb: PlaybookItem,
   ) => {
-    if (
-      !latestPb.publishedVersionId ||
-      latestPb.publishedVersionNumber === null
-    ) {
+    if (!latestPb.activeVersionId || latestPb.activeVersion === null) {
       message.error(t("playbooks.deps.msgMissingVersion"));
       return;
     }
@@ -169,8 +168,8 @@ export function PlaybookBindingsCard({
       b.playbookId === binding.playbookId
         ? {
             ...b,
-            playbookVersionId: latestPb.publishedVersionId as string,
-            playbookVersion: latestPb.publishedVersionNumber as number,
+            playbookVersionId: latestPb.activeVersionId as string,
+            playbookVersion: latestPb.activeVersion as number,
             playbookName: latestPb.name,
             playbookCode: latestPb.code,
           }
@@ -179,7 +178,7 @@ export function PlaybookBindingsCard({
     await persistBindings(next);
     message.success(
       t("playbooks.deps.msgUpgraded", {
-        version: latestPb.publishedVersionNumber,
+        version: latestPb.activeVersion,
       }),
     );
   };
@@ -220,20 +219,20 @@ export function PlaybookBindingsCard({
         const latest = availableById.get(record.playbookId);
         const currentVer =
           record.playbookVersion ??
-          (latest && latest.publishedVersionId === record.playbookVersionId
-            ? (latest.publishedVersionNumber ?? undefined)
+          (latest && latest.activeVersionId === record.playbookVersionId
+            ? (latest.activeVersion ?? undefined)
             : undefined);
         const hasUpgrade =
           latest !== undefined &&
-          latest.publishedVersionNumber !== null &&
+          latest.activeVersion !== null &&
           currentVer !== undefined &&
-          latest.publishedVersionNumber > currentVer;
-        if (hasUpgrade && latest && latest.publishedVersionNumber !== null) {
+          latest.activeVersion > currentVer;
+        if (hasUpgrade && latest && latest.activeVersion !== null) {
           return (
             <Space size={6}>
               <Tooltip title={t("playbooks.deps.newVersionTooltip")}>
                 <Tag color="warning" style={{ marginInlineEnd: 0 }}>
-                  v{currentVer} → v{latest.publishedVersionNumber}
+                  v{currentVer} → v{latest.activeVersion}
                 </Tag>
               </Tooltip>
               {canWrite && (
@@ -245,7 +244,7 @@ export function PlaybookBindingsCard({
                   onClick={() => void handleUpgrade(record, latest)}
                 >
                   {t("playbooks.deps.upgradeTo", {
-                    version: latest.publishedVersionNumber,
+                    version: latest.activeVersion,
                   })}
                 </Button>
               )}
@@ -356,7 +355,7 @@ export function PlaybookBindingsCard({
                   </div>
                 </Space>
                 <Tag style={{ marginInlineEnd: 0, flexShrink: 0 }}>
-                  v{pb.publishedVersionNumber}
+                  v{pb.activeVersion}
                 </Tag>
               </button>
             );
@@ -394,31 +393,16 @@ export function PlaybookBindingsCard({
     </div>
   );
 
-  return (
-    <Card
-      title={
-        <Space size={6}>
-          <FunctionOutlined
-            style={{ fontSize: 13, color: token.colorTextSecondary }}
-          />
-          <span>{t("playbooks.deps.title")}</span>
-        </Space>
-      }
-      style={{ borderRadius: token.borderRadiusLG }}
-      styles={{
-        header: { minHeight: 48, padding: "0 24px" },
-        body: { padding: 24 },
+  const tableContent = (
+    <div
+      style={{
+        border: `1px solid ${token.colorBorderSecondary}`,
+        borderRadius: token.borderRadiusLG,
+        overflow: "hidden",
       }}
     >
-      <div
-        style={{
-          border: `1px solid ${token.colorBorderSecondary}`,
-          borderRadius: token.borderRadiusLG,
-          overflow: "hidden",
-        }}
-      >
-        <Table<PlaybookDependencyBinding>
-          className={
+      <Table<PlaybookDependencyBinding>
+        className={
             bindings.length === 0
               ? "pc-schema-table pc-schema-table-empty"
               : "pc-schema-table"
@@ -471,6 +455,41 @@ export function PlaybookBindingsCard({
           </Popover>
         )}
       </div>
+  );
+
+  if (embedded) {
+    return (
+      <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+        <Space size={6}>
+          <FunctionOutlined
+            style={{ fontSize: 13, color: token.colorTextSecondary }}
+          />
+          <Text strong style={{ fontSize: 13 }}>
+            {t("playbooks.deps.title")}
+          </Text>
+        </Space>
+        {tableContent}
+      </div>
+    );
+  }
+
+  return (
+    <Card
+      title={
+        <Space size={6}>
+          <FunctionOutlined
+            style={{ fontSize: 13, color: token.colorTextSecondary }}
+          />
+          <span>{t("playbooks.deps.title")}</span>
+        </Space>
+      }
+      style={{ borderRadius: token.borderRadiusLG }}
+      styles={{
+        header: { height: 48, minHeight: 48, padding: "0 24px" },
+        body: { padding: 24 },
+      }}
+    >
+      {tableContent}
     </Card>
   );
 }

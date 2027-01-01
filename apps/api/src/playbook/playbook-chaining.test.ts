@@ -178,10 +178,24 @@ describe("playbook chaining internal invoke route", () => {
       url: `/api/playbooks/${child.id}/draft`,
       headers: { cookie },
       payload: {
-        draftCode:
-          "export async function execute(input: any) { return input; }",
+        develop: {
+          code: "export async function execute(input: any) { return input; }",
+        },
         testCases: [],
       },
+    });
+    for (const stage of ["requirements", "design", "develop"] as const) {
+      await app.inject({
+        method: "POST",
+        url: `/api/playbooks/${child.id}/stages/${stage}/confirm`,
+        headers: { cookie },
+      });
+    }
+    await app.inject({
+      method: "POST",
+      url: `/api/playbooks/${child.id}/test`,
+      headers: { cookie },
+      payload: {},
     });
     const pubChildRes = await app.inject({
       method: "POST",
@@ -190,7 +204,7 @@ describe("playbook chaining internal invoke route", () => {
       payload: { changelog: "v1" },
     });
     const pubChild = pubChildRes.json<PlaybookDetail>();
-    const childVersionId = pubChild.publishedVersionId ?? "";
+    const childVersionId = pubChild.activeVersionId ?? "";
 
     // Create & publish parent playbook A with dependency on B@v1
     const createParent = await app.inject({
@@ -205,17 +219,35 @@ describe("playbook chaining internal invoke route", () => {
       url: `/api/playbooks/${parent.id}/draft`,
       headers: { cookie },
       payload: {
-        draftCode:
-          'export async function execute(input: any, ctx: any) { return ctx.playbook("sub").call(input); }',
-        playbooks: [
-          {
-            alias: "sub",
-            playbookId: child.id,
-            playbookVersionId: childVersionId,
+        develop: {
+          code: 'export async function execute(input: any, ctx: any) { return ctx.playbook("sub").call(input); }',
+        },
+        design: {
+          dependencies: {
+            playbooks: [
+              {
+                alias: "sub",
+                playbookId: child.id,
+                playbookVersionId: childVersionId,
+              },
+            ],
           },
-        ],
+        },
         testCases: [],
       },
+    });
+    for (const stage of ["requirements", "design", "develop"] as const) {
+      await app.inject({
+        method: "POST",
+        url: `/api/playbooks/${parent.id}/stages/${stage}/confirm`,
+        headers: { cookie },
+      });
+    }
+    await app.inject({
+      method: "POST",
+      url: `/api/playbooks/${parent.id}/test`,
+      headers: { cookie },
+      payload: {},
     });
     const pubParentRes = await app.inject({
       method: "POST",
@@ -225,11 +257,14 @@ describe("playbook chaining internal invoke route", () => {
     });
     expect(pubParentRes.statusCode).toBe(200);
     const pubParent = pubParentRes.json<PlaybookDetail>();
-    expect(pubParent.versions[0]?.playbooks).toEqual([
+    expect(pubParent.versions[0]?.design.dependencies.playbooks).toEqual([
       {
         alias: "sub",
         playbookId: child.id,
         playbookVersionId: childVersionId,
+        playbookCode: "child-pb",
+        playbookName: "子剧本",
+        playbookVersion: 1,
       },
     ]);
 

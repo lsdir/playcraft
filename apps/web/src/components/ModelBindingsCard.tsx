@@ -36,6 +36,7 @@ export interface ModelBindingsCardProps {
   bindings: PlaybookModelBinding[];
   canWrite: boolean;
   onChangeBindings: (next: PlaybookModelBinding[]) => void;
+  embedded?: boolean;
 }
 
 export function ModelBindingsCard({
@@ -43,6 +44,7 @@ export function ModelBindingsCard({
   bindings,
   canWrite,
   onChangeBindings,
+  embedded = false,
 }: ModelBindingsCardProps) {
   const { t } = useI18n();
   const { message } = AntdApp.useApp();
@@ -116,7 +118,9 @@ export function ModelBindingsCard({
   const persistBindings = async (next: PlaybookModelBinding[]) => {
     setSaving(true);
     try {
-      await updatePlaybookDraft(playbookId, { models: next });
+      await updatePlaybookDraft(playbookId, {
+        design: { dependencies: { models: next } },
+      });
       onChangeBindings(next);
     } finally {
       setSaving(false);
@@ -329,31 +333,16 @@ export function ModelBindingsCard({
     </div>
   );
 
-  return (
-    <Card
-      title={
-        <Space size={6}>
-          <ThunderboltOutlined
-            style={{ fontSize: 13, color: token.colorTextSecondary }}
-          />
-          <span>{t("playbooks.models.title")}</span>
-        </Space>
-      }
-      style={{ borderRadius: token.borderRadiusLG }}
-      styles={{
-        header: { minHeight: 48, padding: "0 24px" },
-        body: { padding: 24 },
+  const tableContent = (
+    <div
+      style={{
+        border: `1px solid ${token.colorBorderSecondary}`,
+        borderRadius: token.borderRadiusLG,
+        overflow: "hidden",
       }}
     >
-      <div
-        style={{
-          border: `1px solid ${token.colorBorderSecondary}`,
-          borderRadius: token.borderRadiusLG,
-          overflow: "hidden",
-        }}
-      >
-        <Table<PlaybookModelBinding>
-          className={
+      <Table<PlaybookModelBinding>
+        className={
             bindings.length === 0
               ? "pc-schema-table pc-schema-table-empty"
               : "pc-schema-table"
@@ -406,6 +395,41 @@ export function ModelBindingsCard({
           </Popover>
         )}
       </div>
+  );
+
+  if (embedded) {
+    return (
+      <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+        <Space size={6}>
+          <ThunderboltOutlined
+            style={{ fontSize: 13, color: token.colorTextSecondary }}
+          />
+          <Text strong style={{ fontSize: 13 }}>
+            {t("playbooks.models.title")}
+          </Text>
+        </Space>
+        {tableContent}
+      </div>
+    );
+  }
+
+  return (
+    <Card
+      title={
+        <Space size={6}>
+          <ThunderboltOutlined
+            style={{ fontSize: 13, color: token.colorTextSecondary }}
+          />
+          <span>{t("playbooks.models.title")}</span>
+        </Space>
+      }
+      style={{ borderRadius: token.borderRadiusLG }}
+      styles={{
+        header: { height: 48, minHeight: 48, padding: "0 24px" },
+        body: { padding: 24 },
+      }}
+    >
+      {tableContent}
     </Card>
   );
 }

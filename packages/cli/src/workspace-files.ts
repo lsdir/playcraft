@@ -3,6 +3,7 @@ import path from "node:path";
 import type {
   ExternalPlaybookDraft,
   ExternalUpdatePlaybookDraftRequest,
+  PlaybookDependencies,
   PlaybookTestCase,
 } from "@pc/shared";
 
@@ -12,6 +13,7 @@ export interface LocalPlaybookManifest {
   description: string;
   inputSchema: Record<string, unknown>;
   outputSchema: Record<string, unknown>;
+  dependencies?: PlaybookDependencies;
   testCases: PlaybookTestCase[];
 }
 
@@ -26,14 +28,15 @@ export async function writePlaybookWorkspace(
     code: draft.code,
     name: draft.name,
     description: draft.description,
-    inputSchema: draft.inputSchema,
-    outputSchema: draft.outputSchema,
-    testCases: draft.testCases,
+    inputSchema: draft.design.inputSchema,
+    outputSchema: draft.design.outputSchema,
+    dependencies: draft.design.dependencies,
+    testCases: draft.test.cases,
   };
 
   const manifestPath = path.join(resolvedDir, "playbook.json");
   const codePath = path.join(resolvedDir, "index.ts");
-  const sopPath = path.join(resolvedDir, "SOP.md");
+  const requirementsPath = path.join(resolvedDir, "REQUIREMENTS.md");
 
   await writeFile(
     manifestPath,
@@ -42,20 +45,22 @@ export async function writePlaybookWorkspace(
   );
   await writeFile(
     codePath,
-    draft.sourceCode.endsWith("\n")
-      ? draft.sourceCode
-      : `${draft.sourceCode}\n`,
+    draft.develop.code.endsWith("\n")
+      ? draft.develop.code
+      : `${draft.develop.code}\n`,
     "utf8",
   );
   await writeFile(
-    sopPath,
-    draft.sop.endsWith("\n") ? draft.sop : `${draft.sop}\n`,
+    requirementsPath,
+    draft.requirements.endsWith("\n")
+      ? draft.requirements
+      : `${draft.requirements}\n`,
     "utf8",
   );
 
   return {
     dir: resolvedDir,
-    files: [manifestPath, codePath, sopPath],
+    files: [manifestPath, codePath, requirementsPath],
   };
 }
 
@@ -94,8 +99,17 @@ export async function readPlaybookWorkspace(targetDir: string): Promise<{
     throw new Error(`剧本清单缺少有效的 code 字段：${manifestPath}`);
   }
 
-  const sourceCode = await readOptionalUtf8(path.join(resolvedDir, "index.ts"));
-  const sop = await readOptionalUtf8(path.join(resolvedDir, "SOP.md"));
+  const developCode = await readOptionalUtf8(
+    path.join(resolvedDir, "index.ts"),
+  );
+  const requirements = await readOptionalUtf8(
+    path.join(resolvedDir, "REQUIREMENTS.md"),
+  );
+
+  const hasDesign =
+    (parsed.inputSchema && typeof parsed.inputSchema === "object") ||
+    (parsed.outputSchema && typeof parsed.outputSchema === "object") ||
+    (parsed.dependencies && typeof parsed.dependencies === "object");
 
   return {
     dir: resolvedDir,
@@ -105,14 +119,23 @@ export async function readPlaybookWorkspace(targetDir: string): Promise<{
       ...(typeof parsed.description === "string"
         ? { description: parsed.description }
         : {}),
-      ...(sop !== undefined ? { sop } : {}),
-      ...(sourceCode !== undefined ? { sourceCode } : {}),
-      ...(parsed.inputSchema && typeof parsed.inputSchema === "object"
-        ? { inputSchema: parsed.inputSchema }
+      ...(requirements !== undefined ? { requirements } : {}),
+      ...(hasDesign
+        ? {
+            design: {
+              ...(parsed.inputSchema && typeof parsed.inputSchema === "object"
+                ? { inputSchema: parsed.inputSchema }
+                : {}),
+              ...(parsed.outputSchema && typeof parsed.outputSchema === "object"
+                ? { outputSchema: parsed.outputSchema }
+                : {}),
+              ...(parsed.dependencies && typeof parsed.dependencies === "object"
+                ? { dependencies: parsed.dependencies }
+                : {}),
+            },
+          }
         : {}),
-      ...(parsed.outputSchema && typeof parsed.outputSchema === "object"
-        ? { outputSchema: parsed.outputSchema }
-        : {}),
+      ...(developCode !== undefined ? { develop: { code: developCode } } : {}),
       ...(Array.isArray(parsed.testCases)
         ? { testCases: parsed.testCases }
         : {}),

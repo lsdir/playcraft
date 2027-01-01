@@ -153,7 +153,7 @@ Development and verification tooling:
   `GET /api/v1/executions`, `GET /api/v1/executions/:id`,
   `POST /api/v1/executions/:id/cancel`, plus OAuth-user-only local authoring
   endpoints `GET/PATCH /api/v1/playbooks/:code/draft`,
-  `POST /api/v1/playbooks/:code/verify`, and
+  `POST /api/v1/playbooks/:code/confirm`, `POST /api/v1/playbooks/:code/test`, and
   `POST /api/v1/playbooks/:code/publish`) fronted by
   a unified `ExternalAuthGateway` accepting both machine API Keys (`pc_sk_*`)
   and OAuth 2.0 PKCE user tokens (`pc_oat_*`, intersecting token permissions

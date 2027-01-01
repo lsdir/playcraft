@@ -6,7 +6,7 @@ import {
   PlaycraftTimeoutError,
 } from "@pc/sdk";
 import {
-  type ExternalVerifyPlaybookRequest,
+  type ExternalTestPlaybookRequest,
   OAUTH_ALLOWED_PERMISSIONS,
   OAUTH_CLI_CLIENT_ID,
   OAUTH_DEFAULT_CLI_PERMISSIONS,
@@ -60,9 +60,11 @@ Auth Commands:
 Playbook Commands:
   playbooks list               List published playbooks available to current identity
   playbooks get <code>         Show playbook details and input/output JSON Schema
-  playbooks pull <code>        Pull code, SOP, and manifest into local files
+  playbooks pull <code>        Pull code, REQUIREMENTS.md, and manifest into local files
   playbooks push [<code>]      Push local workspace files to server draft
-  playbooks verify [<code>]    Run cloud static check and sandbox test cases
+  playbooks confirm <stage> [<code>]
+                               Confirm requirements, design, or develop stage gate
+  playbooks test [<code>]      Run cloud static check and sandbox test cases (0 cases = compile pass)
   playbooks publish [<code>]   Publish draft as a new immutable version
 
 Execution Commands:
@@ -122,11 +124,13 @@ Subcommands:
   get <code>
       Inspect a published playbook's metadata and input/output JSON Schema
   pull <code> [--dir <path>]
-      Download playbook into local playbook.json, index.ts, and SOP.md (OAuth + playbook:write)
+      Download playbook into local playbook.json, index.ts, and REQUIREMENTS.md (OAuth + playbook:write)
   push [<code>] [--dir <path>]
       Upload local workspace files to the server draft (OAuth + playbook:write)
-  verify [<code>] [--dir <path>]
-      Run cloud static check and sandbox tests (pass --dir to verify local files; exit 0 on pass)
+  confirm <requirements|design|develop> [<code>]
+      Mark a playbook stage gate as passed (test stage is passed via playbooks test)
+  test [<code>] [--dir <path>]
+      Run cloud static check and sandbox tests (0 cases = compile-only pass; exit 0 on pass)
   publish [<code>] [--dir <path>] [--changelog <msg>]
       Publish server draft (or push --dir first then publish) as a new immutable version
 `,
@@ -633,7 +637,39 @@ async function handlePlaybooks(
     return 0;
   }
 
-  if (sub === "verify") {
+  if (sub === "confirm") {
+    const parsed = parseArgs({
+      args: rest,
+      options: {
+        url: { type: "string" },
+        json: { type: "boolean", default: false },
+      },
+      allowPositionals: true,
+    });
+    const stage = parsed.positionals[0]?.trim();
+    if (stage !== "requirements" && stage !== "design" && stage !== "develop") {
+      throw new Error(
+        "用法：playcraft playbooks confirm <requirements|design|develop> [<code>] [--json]",
+      );
+    }
+    let code = parsed.positionals[1]?.trim() ?? "";
+    if (!code) {
+      const workspace = await readPlaybookWorkspace(".");
+      code = workspace.code;
+    }
+    const { client } = await createClient(ctx, parsed.values.url);
+    const updated = await client.confirmPlaybookStage(code, stage);
+    if (parsed.values.json) {
+      writeJson(io, updated);
+    } else {
+      io.stdout(
+        `Confirmed stage '${stage}' for ${updated.code} (${updated.stages[stage].status})\n`,
+      );
+    }
+    return 0;
+  }
+
+  if (sub === "test") {
     const parsed = parseArgs({
       args: rest,
       options: {
@@ -645,35 +681,37 @@ async function handlePlaybooks(
     });
     const positionalCode = parsed.positionals[0]?.trim();
     let code = positionalCode ?? "";
-    let overridePayload: ExternalVerifyPlaybookRequest | undefined;
+    let overridePayload: ExternalTestPlaybookRequest | undefined;
 
     if (parsed.values.dir) {
       const workspace = await readPlaybookWorkspace(parsed.values.dir);
       if (!code) code = workspace.code;
       overridePayload = {
-        sourceCode: workspace.payload.sourceCode,
-        inputSchema: workspace.payload.inputSchema,
-        outputSchema: workspace.payload.outputSchema,
+        code: workspace.payload.develop?.code,
+        inputSchema: workspace.payload.design?.inputSchema,
+        outputSchema: workspace.payload.design?.outputSchema,
         testCases: workspace.payload.testCases,
       };
     }
 
     if (!code) {
       throw new Error(
-        "用法：playcraft playbooks verify <code> [--dir <path>] [--json]",
+        "用法：playcraft playbooks test <code> [--dir <path>] [--json]",
       );
     }
 
     const { client } = await createClient(ctx, parsed.values.url);
-    const result = await client.verifyPlaybook(code, overridePayload);
+    const result = await client.testPlaybook(code, overridePayload);
     if (parsed.values.json) {
       writeJson(io, result);
     } else {
       const passedCount = result.testResults.filter((r) => r.passed).length;
       writeLines(io, [
-        `Verify ${code}: ${result.ok ? "PASSED" : "FAILED"}`,
+        `Test ${code}: ${result.ok ? "PASSED" : "FAILED"}`,
         `Static Check: ${result.staticCheck.ok ? "ok" : `${result.staticCheck.issues.length} issue(s)`}`,
-        `Test Cases:   ${passedCount}/${result.testResults.length} passed`,
+        result.testResults.length === 0
+          ? "Test Cases:   0 (compile-only check)"
+          : `Test Cases:   ${passedCount}/${result.testResults.length} passed`,
         ...result.staticCheck.issues.map(
           (i) => `  [${i.severity}] ${i.message}`,
         ),
@@ -729,7 +767,7 @@ async function handlePlaybooks(
   }
 
   throw new Error(
-    "用法：playcraft playbooks <list|get|pull|push|verify|publish> ...（运行 `playcraft --help` 查看帮助）",
+    "用法：playcraft playbooks <list|get|pull|push|confirm|test|publish> ...（运行 `playcraft --help` 查看帮助）",
   );
 }
 

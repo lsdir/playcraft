@@ -33,6 +33,7 @@ export interface ConnectorBindingsCardProps {
   bindings: PlaybookConnectorBinding[];
   canWrite: boolean;
   onChangeBindings: (next: PlaybookConnectorBinding[]) => void;
+  embedded?: boolean;
 }
 
 export function ConnectorBindingsCard({
@@ -40,6 +41,7 @@ export function ConnectorBindingsCard({
   bindings,
   canWrite,
   onChangeBindings,
+  embedded = false,
 }: ConnectorBindingsCardProps) {
   const { t } = useI18n();
   const { message } = AntdApp.useApp();
@@ -102,7 +104,9 @@ export function ConnectorBindingsCard({
   const persistBindings = async (next: PlaybookConnectorBinding[]) => {
     setSaving(true);
     try {
-      await updatePlaybookDraft(playbookId, { connectors: next });
+      await updatePlaybookDraft(playbookId, {
+        design: { dependencies: { connectors: next } },
+      });
       onChangeBindings(next);
     } finally {
       setSaving(false);
@@ -131,7 +135,9 @@ export function ConnectorBindingsCard({
       }
       if (toAdd.length > 0) {
         const next = [...bindings, ...toAdd];
-        await updatePlaybookDraft(playbookId, { connectors: next });
+        await updatePlaybookDraft(playbookId, {
+          design: { dependencies: { connectors: next } },
+        });
         onChangeBindings(next);
         message.success(
           t("connectors.bindings.msgAdded", { count: toAdd.length }),
@@ -172,7 +178,9 @@ export function ConnectorBindingsCard({
             }
           : b,
       );
-      await updatePlaybookDraft(playbookId, { connectors: next });
+      await updatePlaybookDraft(playbookId, {
+        design: { dependencies: { connectors: next } },
+      });
       onChangeBindings(next);
       message.success(
         t("connectors.bindings.msgUpgraded", {
@@ -387,31 +395,16 @@ export function ConnectorBindingsCard({
     </div>
   );
 
-  return (
-    <Card
-      title={
-        <Space size={6}>
-          <ApiOutlined
-            style={{ fontSize: 13, color: token.colorTextSecondary }}
-          />
-          <span>{t("menu.connectors")}</span>
-        </Space>
-      }
-      style={{ borderRadius: token.borderRadiusLG }}
-      styles={{
-        header: { minHeight: 48, padding: "0 24px" },
-        body: { padding: 24 },
+  const tableContent = (
+    <div
+      style={{
+        border: `1px solid ${token.colorBorderSecondary}`,
+        borderRadius: token.borderRadiusLG,
+        overflow: "hidden",
       }}
     >
-      <div
-        style={{
-          border: `1px solid ${token.colorBorderSecondary}`,
-          borderRadius: token.borderRadiusLG,
-          overflow: "hidden",
-        }}
-      >
-        <Table<PlaybookConnectorBinding>
-          className={
+      <Table<PlaybookConnectorBinding>
+        className={
             bindings.length === 0
               ? "pc-schema-table pc-schema-table-empty"
               : "pc-schema-table"
@@ -467,6 +460,41 @@ export function ConnectorBindingsCard({
           </Popover>
         )}
       </div>
+  );
+
+  if (embedded) {
+    return (
+      <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+        <Space size={6}>
+          <ApiOutlined
+            style={{ fontSize: 13, color: token.colorTextSecondary }}
+          />
+          <Text strong style={{ fontSize: 13 }}>
+            {t("menu.connectors")}
+          </Text>
+        </Space>
+        {tableContent}
+      </div>
+    );
+  }
+
+  return (
+    <Card
+      title={
+        <Space size={6}>
+          <ApiOutlined
+            style={{ fontSize: 13, color: token.colorTextSecondary }}
+          />
+          <span>{t("menu.connectors")}</span>
+        </Space>
+      }
+      style={{ borderRadius: token.borderRadiusLG }}
+      styles={{
+        header: { height: 48, minHeight: 48, padding: "0 24px" },
+        body: { padding: 24 },
+      }}
+    >
+      {tableContent}
     </Card>
   );
 }

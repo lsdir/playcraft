@@ -1,6 +1,7 @@
 import { Redis } from "ioredis";
 import { DrizzleAgentBuildJobRepository } from "./agent-build/repository.ts";
 import { AgentBuildService } from "./agent-build/service.ts";
+import { PgAgentMessageRepository } from "./agent-message/repository.ts";
 import { RedisAppCredentialRateLimiter } from "./app-credential/rate-limit.ts";
 import { DrizzleAppCredentialRepository } from "./app-credential/repository.ts";
 import { AppCredentialService } from "./app-credential/service.ts";
@@ -68,6 +69,7 @@ const authRepository = new PgAuthRepository(db);
 const operationLogRepository = new PgOperationLogRepository(db);
 const scheduledJobRepository = new PgScheduledJobRepository(db);
 const modelProviderRepository = new PgModelProviderRepository(db);
+const agentMessageRepository = new PgAgentMessageRepository(db);
 const playbookRepository = new PgPlaybookRepository(db);
 const playbookExecutionRepository = new DrizzlePlaybookExecutionRepository(db);
 const appCredentialRepository = new DrizzleAppCredentialRepository(db);
@@ -149,7 +151,7 @@ const playbookService = new PlaybookService(
     llmUrl: config.playbook.llmCallbackUrl,
   },
   modelService,
-  { maxTimeoutMs: config.playbook.maxTimeoutMs },
+  { maxTimeoutMs: config.playbook.maxTimeoutMs, agentMessageRepository },
 );
 const agentBuildJobRepository = new DrizzleAgentBuildJobRepository(db);
 const agentBuildService = new AgentBuildService({

@@ -167,12 +167,30 @@ async function createAndPublishPlaybook(
     url: `/api/playbooks/${created.id}/draft`,
     headers: { cookie },
     payload: {
-      draftCode:
-        "export async function execute(input: any) { return { ok: true }; }",
+      requirements: "## 目标\n检查服务状态",
+      develop: {
+        code: "export async function execute(input: any) { return { ok: true }; }",
+      },
       testCases: [],
     },
   });
   expect(updateRes.statusCode).toBe(200);
+
+  for (const stage of ["requirements", "design", "develop"] as const) {
+    const confirmRes = await app.inject({
+      method: "POST",
+      url: `/api/playbooks/${created.id}/stages/${stage}/confirm`,
+      headers: { cookie },
+    });
+    expect(confirmRes.statusCode).toBe(200);
+  }
+  const testRes = await app.inject({
+    method: "POST",
+    url: `/api/playbooks/${created.id}/test`,
+    headers: { cookie },
+    payload: {},
+  });
+  expect(testRes.statusCode).toBe(200);
 
   const publishRes = await app.inject({
     method: "POST",

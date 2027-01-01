@@ -132,7 +132,7 @@ e2e/            Playwright 端到端测试、本地 Mock 上游服务与辅助�
   `GET /api/v1/playbooks/:code`、`POST /api/v1/playbooks/:code/executions` 返回
   `202 Accepted`、`GET /api/v1/executions`、`GET /api/v1/executions/:id`、
   `POST /api/v1/executions/:id/cancel`，以及面向 OAuth 研发用户的
-  `GET/PATCH /api/v1/playbooks/:code/draft`、`POST /api/v1/playbooks/:code/verify`
+  `GET/PATCH /api/v1/playbooks/:code/draft`、`POST /api/v1/playbooks/:code/confirm`、`POST /api/v1/playbooks/:code/test`
   与 `POST /api/v1/playbooks/:code/publish`），
   由统一外部鉴权网关（`ExternalAuthGateway`）同时受理机器应用凭证（`pc_sk_*`）与
   OAuth 2.0 PKCE 用户令牌（`pc_oat_*`，实时 RBAC 与令牌权限取交集）。外部业务系统

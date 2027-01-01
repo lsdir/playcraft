@@ -500,7 +500,7 @@ export function AgentBuildModal({
             </Button>
             <Button
               type="primary"
-              icon={<AiSparkleIcon size={14} />}
+              icon={<AiSparkleIcon size={14} tone="current" />}
               loading={aiLoading}
               disabled={blankSubmitting}
               style={aiButtonStyle}
@@ -530,7 +530,7 @@ export function AgentBuildModal({
             </Button>
             <Button
               type="primary"
-              icon={<AiSparkleIcon size={14} />}
+              icon={<AiSparkleIcon size={14} tone="current" />}
               loading={aiLoading}
               style={aiButtonStyle}
               onClick={() => void handleSubmitStep()}

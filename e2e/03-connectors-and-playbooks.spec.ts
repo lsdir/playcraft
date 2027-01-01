@@ -92,25 +92,42 @@ test.describe("connectors, playbook chaining, ctx.model, and @ mentions", () => 
       `/api/playbooks/${child.id}/draft`,
       {
         data: {
-          draftCode: `export async function execute(input: { target: string }) {
+          develop: {
+            code: `export async function execute(input: { target: string }) {
   return { echoed: input.target, fromChild: true };
 }`,
-          draftInputSchema: {
-            type: "object",
-            properties: { target: { type: "string" } },
-            required: ["target"],
           },
-          draftOutputSchema: {
-            type: "object",
-            properties: {
-              echoed: { type: "string" },
-              fromChild: { type: "boolean" },
+          design: {
+            inputSchema: {
+              type: "object",
+              properties: { target: { type: "string" } },
+              required: ["target"],
+            },
+            outputSchema: {
+              type: "object",
+              properties: {
+                echoed: { type: "string" },
+                fromChild: { type: "boolean" },
+              },
             },
           },
         },
       },
     );
     expect(patchChildRes.ok()).toBe(true);
+    for (const stage of ["requirements", "design", "develop"] as const) {
+      expect(
+        (
+          await page.request.post(
+            `/api/playbooks/${child.id}/stages/${stage}/confirm`,
+          )
+        ).ok(),
+      ).toBe(true);
+    }
+    expect(
+      (await page.request.post(`/api/playbooks/${child.id}/test`, { data: {} }))
+        .ok(),
+    ).toBe(true);
     const pubChildRes = await page.request.post(
       `/api/playbooks/${child.id}/publish`,
       { data: { changelog: "v1" } },
@@ -118,8 +135,8 @@ test.describe("connectors, playbook chaining, ctx.model, and @ mentions", () => 
     expect(pubChildRes.ok()).toBe(true);
     const pubChild = (await pubChildRes.json()) as {
       id: string;
-      publishedVersionId: string;
-      publishedVersionNumber: number;
+      activeVersionId: string;
+      activeVersion: number;
     };
 
     // 4. Create parent playbook combining connector + child playbook + model.
@@ -134,47 +151,52 @@ test.describe("connectors, playbook chaining, ctx.model, and @ mentions", () => 
       `/api/playbooks/${parent.id}/draft`,
       {
         data: {
-          sop: "调用连接器、子剧本与模型并返回汇总结果。",
-          draftInputSchema: {
-            type: "object",
-            properties: {
-              target: { type: "string" },
-              ticket: { type: "string" },
+          requirements: "调用连接器、子剧本与模型并返回汇总结果。",
+          design: {
+            inputSchema: {
+              type: "object",
+              properties: {
+                target: { type: "string" },
+                ticket: { type: "string" },
+              },
+              required: ["target", "ticket"],
             },
-            required: ["target", "ticket"],
+            outputSchema: {
+              type: "object",
+              properties: {
+                region: { type: "string" },
+                echoed: { type: "string" },
+                summary: { type: "string" },
+                category: { type: "string" },
+                urgent: { type: "boolean" },
+              },
+            },
+            dependencies: {
+              connectors: [
+                {
+                  alias: "mock-status",
+                  connectorId: pubConnector.id,
+                  connectorVersionId: pubConnector.activeVersionId,
+                },
+              ],
+              playbooks: [
+                {
+                  alias: "child-echo",
+                  playbookId: pubChild.id,
+                  playbookVersionId: pubChild.activeVersionId,
+                },
+              ],
+              models: [
+                {
+                  alias: modelRef,
+                  providerId: mockProvider?.id,
+                  modelId: "mock-chat",
+                },
+              ],
+            },
           },
-          draftOutputSchema: {
-            type: "object",
-            properties: {
-              region: { type: "string" },
-              echoed: { type: "string" },
-              summary: { type: "string" },
-              category: { type: "string" },
-              urgent: { type: "boolean" },
-            },
-          },
-          connectors: [
-            {
-              alias: "mock-status",
-              connectorId: pubConnector.id,
-              connectorVersionId: pubConnector.activeVersionId,
-            },
-          ],
-          playbooks: [
-            {
-              alias: "child-echo",
-              playbookId: pubChild.id,
-              playbookVersionId: pubChild.publishedVersionId,
-            },
-          ],
-          models: [
-            {
-              alias: modelRef,
-              providerId: mockProvider?.id,
-              modelId: "mock-chat",
-            },
-          ],
-          draftCode: `export async function execute(input: { target: string; ticket: string }, ctx: any) {
+          develop: {
+            code: `export async function execute(input: { target: string; ticket: string }, ctx: any) {
   const connRes = await ctx.connector("mock-status").call({ target: input.target });
   const childRes = await ctx.playbook("child-echo").call({ target: input.target });
   const plain = await ctx.model("${modelRef}").chat({ prompt: input.ticket });
@@ -197,13 +219,14 @@ test.describe("connectors, playbook chaining, ctx.model, and @ mentions", () => 
     urgent: structured.object.urgent,
   };
 }`,
+          },
         },
       },
     );
     expect(patchParentRes.ok()).toBe(true);
 
-    // 5. Open editor Spec step: verify ModelBindingsCard displays enriched fields & NO executeModel dropdown.
-    await page.goto(`/workspace/playbooks/edit?id=${parent.id}&step=spec`);
+    // 5. Open editor Design step: verify ModelBindingsCard displays enriched fields & NO executeModel dropdown.
+    await page.goto(`/workspace/playbooks/edit?id=${parent.id}&step=design`);
     await expect(page.getByText("模型依赖")).toBeVisible();
     await expect(page.getByText("mock-chat@mock-openai")).toBeVisible();
     await expect(page.getByText("Mock OpenAI")).toBeVisible();
@@ -242,7 +265,23 @@ test.describe("connectors, playbook chaining, ctx.model, and @ mentions", () => 
       code: modelRef,
     });
 
-    // 7. Publish parent playbook via API and verify enriched models in response immediately.
+    // 7. Confirm stages, run test (0 cases = compile-only pass), publish parent playbook via API, and verify enriched models.
+    for (const stage of ["requirements", "design", "develop"] as const) {
+      expect(
+        (
+          await page.request.post(
+            `/api/playbooks/${parent.id}/stages/${stage}/confirm`,
+          )
+        ).ok(),
+      ).toBe(true);
+    }
+    expect(
+      (
+        await page.request.post(`/api/playbooks/${parent.id}/test`, {
+          data: {},
+        })
+      ).ok(),
+    ).toBe(true);
     const pubParentRes = await page.request.post(
       `/api/playbooks/${parent.id}/publish`,
       { data: { changelog: "v1" } },
@@ -250,14 +289,18 @@ test.describe("connectors, playbook chaining, ctx.model, and @ mentions", () => 
     expect(pubParentRes.ok()).toBe(true);
     const pubParent = (await pubParentRes.json()) as {
       id: string;
-      models: Array<{
-        alias: string;
-        providerCode?: string;
-        providerName?: string;
-        modelName?: string;
-      }>;
+      design: {
+        dependencies: {
+          models: Array<{
+            alias: string;
+            providerCode?: string;
+            providerName?: string;
+            modelName?: string;
+          }>;
+        };
+      };
     };
-    expect(pubParent.models).toEqual([
+    expect(pubParent.design.dependencies.models).toEqual([
       expect.objectContaining({
         alias: modelRef,
         providerCode: "mock-openai",

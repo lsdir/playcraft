@@ -1,4 +1,5 @@
 import {
+  type ExternalConfirmPlaybookStageRequest,
   type ExternalExecutionDetail,
   type ExternalExecutionItem,
   type ExternalPlaybookDetail,
@@ -7,15 +8,16 @@ import {
   type ExternalPublishPlaybookRequest,
   type ExternalSubmitExecutionRequest,
   type ExternalSubmitExecutionResponse,
+  type ExternalTestPlaybookRequest,
+  type ExternalTestPlaybookResponse,
   type ExternalUpdatePlaybookDraftRequest,
-  type ExternalVerifyPlaybookRequest,
-  type ExternalVerifyPlaybookResponse,
   type ExternalWhoamiResponse,
   type ListExternalExecutionsQuery,
   OAUTH_CLI_CLIENT_ID,
   type OAuthTokenResponse,
   type PaginatedResult,
   type PlaybookExecutionStatus,
+  type PlaybookGateStage,
   isPlaybookExecutionTerminal,
 } from "@pc/shared";
 import { PlaycraftApiError, PlaycraftTimeoutError } from "./errors.js";
@@ -250,14 +252,27 @@ export class PlaycraftClient {
     );
   }
 
-  async verifyPlaybook(
+  async confirmPlaybookStage(
     code: string,
-    request?: ExternalVerifyPlaybookRequest,
+    stage: Exclude<PlaybookGateStage, "test">,
     options?: RequestOptions,
-  ): Promise<ExternalVerifyPlaybookResponse> {
-    return this.#request<ExternalVerifyPlaybookResponse>(
+  ): Promise<ExternalPlaybookDraft> {
+    const body: ExternalConfirmPlaybookStageRequest = { stage };
+    return this.#request<ExternalPlaybookDraft>(
       "POST",
-      `/api/v1/playbooks/${encodeURIComponent(code)}/verify`,
+      `/api/v1/playbooks/${encodeURIComponent(code)}/confirm`,
+      { body, signal: options?.signal },
+    );
+  }
+
+  async testPlaybook(
+    code: string,
+    request?: ExternalTestPlaybookRequest,
+    options?: RequestOptions,
+  ): Promise<ExternalTestPlaybookResponse> {
+    return this.#request<ExternalTestPlaybookResponse>(
+      "POST",
+      `/api/v1/playbooks/${encodeURIComponent(code)}/test`,
       { body: request ?? {}, signal: options?.signal },
     );
   }

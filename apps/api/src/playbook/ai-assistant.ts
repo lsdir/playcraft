@@ -2,9 +2,10 @@ import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type {
   AdmissionGateStep,
+  AgentMessageMetadata,
+  AgentMessageRole,
   ModelRef,
-  PlaybookAiMessageMetadata,
-  PlaybookAiRole,
+  PlaybookDiagram,
   PlaybookModelBinding,
   PlaybookTestCase,
 } from "@pc/shared";
@@ -18,18 +19,24 @@ import {
   DEFAULT_CONTEXT_WINDOW,
   MAX_HISTORY_TURNS,
   PLAYBOOK_CONTEXT_CONTRACT,
+  PLAYBOOK_DIAGRAM_CONTRACT,
   type PlaybookAiStreamCallbacks,
   type PlaybookAiStreamResult,
   type PlaybookAiStreamStatus,
   type PlaybookConversationTurn,
   TAIL_KEEP_MESSAGES,
+  applySearchReplaceEdits,
   buildConversationMessages,
   buildStreamMetadata,
   estimateTokens,
   extractStreamErrorMessage,
   extractedSchemasZod,
+  formatDiagramSection,
+  generatedDesignZod,
   generatedTestCasesZod,
+  normalizePlaybookDiagram,
   parseJsonObjectFromModel,
+  playbookDiagramZod,
   stripCodeFence,
 } from "./ai-assistant-helpers.ts";
 import type { PlaybookRunner } from "./runner.ts";
@@ -99,9 +106,9 @@ export class PlaybookAiAssistant {
       existingSummary?: string | null;
       messages: ReadonlyArray<{
         id: string;
-        role: PlaybookAiRole;
+        role: AgentMessageRole;
         content: string;
-        metadata?: PlaybookAiMessageMetadata | null;
+        metadata?: AgentMessageMetadata | null;
       }>;
       abortSignal?: AbortSignal;
     },
@@ -248,12 +255,12 @@ export class PlaybookAiAssistant {
 
     const systemPrompt =
       input.mode === "draft"
-        ? "你是 Playcraft 的 SOP 编写助手。请根据用户的需求直接输出结构化的中文 Markdown SOP（包含 ## 1. 目标、## 2. 输入说明、## 3. 处理步骤（含 3.1/3.2 子步骤）、## 4. 边界与异常处理、## 5. 输出预期）。只输出 SOP Markdown 正文，不要包含多余寒暄或外层代码围栏。"
-        : "你是 Playcraft 的 SOP 编写助手。请根据用户修改意见更新给定 SOP，尽量保留未涉及的段落与编号结构，只输出修改后的完整 SOP Markdown 正文，不要包含多余解释或外层代码围栏。";
+        ? "你是 Playcraft 的需求编写助手。请根据用户的需求直接输出结构化的中文 Markdown 需求文档（包含 ## 1. 目标、## 2. 输入说明、## 3. 处理步骤（含 3.1/3.2 子步骤）、## 4. 边界与异常处理、## 5. 输出预期）。只输出需求文档 Markdown 正文，不要包含多余寒暄或外层代码围栏。"
+        : "你是 Playcraft 的需求编写助手。请根据用户修改意见更新给定需求文档，尽量保留未涉及的段落与编号结构，只输出修改后的完整需求文档 Markdown 正文，不要包含多余解释或外层代码围栏。";
 
     const userParts: string[] = [];
     if (input.mode === "refine") {
-      userParts.push(`当前 SOP（最新快照）：\n${input.sop}`);
+      userParts.push(`当前需求文档（最新快照）：\n${input.sop}`);
       if (
         input.selectedText &&
         input.startLine !== undefined &&
@@ -283,7 +290,7 @@ export class PlaybookAiAssistant {
     };
   }
 
-  async streamSopChat(
+  async streamRequirementsChat(
     tenantId: string,
     input: {
       sop: string;
@@ -316,13 +323,14 @@ export class PlaybookAiAssistant {
     const docState: { current: { content: string; summary: string } | null } = {
       current: null,
     };
-    const systemPrompt = `你是 Playcraft 的 SOP 编写与咨询助手。
-请根据用户意图决定是否修改左侧 SOP 文档：
-- 当用户要求起草、生成、修改、完善、重写或调整 SOP 内容时，调用工具 \`update_sop\` 提交完整的新版中文 Markdown SOP（包含 ## 1. 目标、## 2. 输入说明、## 3. 处理步骤（含 3.1/3.2 子步骤）、## 4. 边界与异常处理、## 5. 输出预期）和简短的修改摘要 summary，然后用一两句话向用户说明改动点。
-- 当用户只是提问、咨询、要求解释某一步的含义、讨论边界情况或寻求建议时，**不要调用 \`update_sop\`**，直接用清晰简洁的中文回答用户问题即可，不要强行重写 SOP。
-- 只在 \`update_sop.content\` 中输出 SOP Markdown 正文（不要外层代码围栏）。`;
+    const systemPrompt = `你是 Playcraft 的需求编写与咨询助手。
+请根据用户意图决定是否修改左侧需求文档：
+- 当用户要求局部修改、补充或调整已有需求文档的个别段落时，**优先调用 \`edit_requirements\`** 提交精确的 \`search / replace\` 局部替换补丁（每条 \`search\` 必须逐字匹配当前文档且唯一出现），避免整篇重写。
+- 当用户要求从零起草、大面积重写或结构调整需求文档时，调用工具 \`update_requirements\` 提交完整的新版中文 Markdown 需求文档（包含 ## 1. 目标、## 2. 输入说明、## 3. 处理步骤（含 3.1/3.2 子步骤）、## 4. 边界与异常处理、## 5. 输出预期）和简短摘要 summary。
+- 当用户只是提问、咨询、要求解释某一步的含义、讨论边界情况或寻求建议时，**不要调用任何修改工具**，直接用清晰简洁的中文回答用户问题即可。
+- 完成修改后用一两句话向用户说明改动点；\`update_requirements.content\` 只输出 Markdown 正文（不要外层代码围栏）。`;
 
-    const userParts: string[] = [`当前 SOP（最新快照）：\n${input.sop}`];
+    const userParts: string[] = [`当前需求文档（最新快照）：\n${input.sop}`];
     if (
       input.selectedText &&
       input.startLine !== undefined &&
@@ -344,18 +352,56 @@ export class PlaybookAiAssistant {
       ),
       temperature: 0.3,
       abortSignal: input.abortSignal,
-      stopWhen: stepCountIs(3),
+      stopWhen: stepCountIs(5),
       tools: {
-        update_sop: tool({
+        edit_requirements: tool({
           description:
-            "仅在用户明确要求起草、生成或修改 SOP 文档时调用。纯问答或解释场景不要调用。",
+            "局部修改已有需求文档（推荐）。通过一组原子 search/replace 精确替换段落，避免整篇重写。",
           inputSchema: z.object({
-            content: z.string().describe("修改后的完整中文 Markdown SOP 正文"),
-            summary: z.string().describe("一句话概括本次 SOP 的主要改动"),
+            edits: z
+              .array(
+                z.object({
+                  search: z
+                    .string()
+                    .describe("当前需求文档中逐字匹配且唯一存在的原始片段"),
+                  replace: z.string().describe("替换后的新片段"),
+                }),
+              )
+              .min(1)
+              .describe("按顺序原子应用的局部替换列表"),
+            summary: z.string().describe("一句话概括本次需求文档的主要改动"),
+          }),
+          execute: async ({ edits, summary }) => {
+            const base = docState.current?.content ?? input.sop;
+            const patched = applySearchReplaceEdits(base, edits);
+            if (!patched.ok) {
+              return { applied: false, error: patched.error };
+            }
+            const cleanSummary = summary.trim() || "已局部更新需求文档";
+            docState.current = {
+              content: patched.content,
+              summary: cleanSummary,
+            };
+            callbacks.onDocumentUpdate(docState.current);
+            return {
+              applied: true,
+              appliedCount: patched.appliedCount,
+              summary: cleanSummary,
+            };
+          },
+        }),
+        update_requirements: tool({
+          description:
+            "仅在从零起草、大面积重写需求文档，或局部替换无法满足时调用。纯问答场景不要调用。",
+          inputSchema: z.object({
+            content: z
+              .string()
+              .describe("修改后的完整中文 Markdown 需求文档正文"),
+            summary: z.string().describe("一句话概括本次需求文档的主要改动"),
           }),
           execute: async ({ content, summary }) => {
             const cleaned = stripCodeFence(content);
-            const cleanSummary = summary.trim() || "已更新 SOP 内容";
+            const cleanSummary = summary.trim() || "已更新需求文档内容";
             docState.current = { content: cleaned, summary: cleanSummary };
             callbacks.onDocumentUpdate(docState.current);
             return { applied: true, summary: cleanSummary };
@@ -386,7 +432,11 @@ export class PlaybookAiAssistant {
         }
         replyText += part.text;
         callbacks.onTextDelta(part.text);
-      } else if (part.type === "tool-call" && part.toolName === "update_sop") {
+      } else if (
+        part.type === "tool-call" &&
+        (part.toolName === "update_requirements" ||
+          part.toolName === "edit_requirements")
+      ) {
         if (emittedReasoning) {
           emittedReasoning = false;
           callbacks.onTextDelta("\n\n");
@@ -481,6 +531,7 @@ export class PlaybookAiAssistant {
       playbooks?: import("@pc/shared").PlaybookDependencyBinding[];
       models?: import("@pc/shared").PlaybookModelBinding[];
       testCases?: PlaybookTestCase[];
+      diagram?: PlaybookDiagram;
       summaries: string[];
     } = { summaries: [] };
     const docState: { current: { content: string; summary: string } | null } = {
@@ -503,6 +554,7 @@ export class PlaybookAiAssistant {
           ...(patchState.playbooks ? { playbooks: patchState.playbooks } : {}),
           ...(patchState.models ? { models: patchState.models } : {}),
           ...(patchState.testCases ? { testCases: patchState.testCases } : {}),
+          ...(patchState.diagram ? { diagram: patchState.diagram } : {}),
         }),
         summary: mergedSummary,
       };
@@ -540,8 +592,10 @@ export class PlaybookAiAssistant {
             .join("\n")
         : "（暂无可用 chat 模型）";
 
-    const systemPrompt = `你是 Playcraft 的「规格定义（Spec）」统一 Agent，同时负责左侧卡片：**参数定义（inputSchema / outputSchema）**、**依赖连接器**、**子剧本依赖**、**模型依赖**、**测试用例**。
+    const systemPrompt = `你是 Playcraft 的「设计（Design）」统一 Agent，同时负责左侧卡片：**流程图（diagram）**、**参数定义（inputSchema / outputSchema）**、**依赖连接器**、**子剧本依赖**、**模型依赖**、**测试用例**。
 请根据用户意图自主决定调用哪一个或多个工具（只发一次对话，按需协同修改）：
+- 需要生成、更新或重构两层业务流程图时，调用 \`update_diagram\`，严格遵守以下规范：
+${PLAYBOOK_DIAGRAM_CONTRACT}
 - 需要查找可用连接器时，调用 \`search_connectors\`。
 - 需要查找可复用的已发布子剧本时，调用 \`search_playbooks\`（会返回其输入/输出 Schema）。
 - 需要查找可用 chat 模型时，调用 \`search_models\`。
@@ -554,7 +608,7 @@ export class PlaybookAiAssistant {
 修改完成后用一两句话概括实际改动点。`;
 
     const userPrompt = [
-      `流程说明（SOP）：\n${input.sop}`,
+      `需求文档：\n${input.sop}`,
       `当前输入 Schema：\n${JSON.stringify(input.inputSchema, null, 2)}`,
       `当前输出 Schema：\n${JSON.stringify(input.outputSchema, null, 2)}`,
       `当前已绑定连接器：\n${JSON.stringify(input.connectors ?? [], null, 2)}`,
@@ -842,6 +896,62 @@ export class PlaybookAiAssistant {
             };
           },
         }),
+        update_diagram: tool({
+          description:
+            "在用户要求生成、修改或调整两层业务流程图时调用。包含 overview（flowchart LR）与 details（各节点下钻 flowchart TD）。",
+          inputSchema: z.object({
+            overview: z
+              .string()
+              .describe(
+                "第一层总览 Mermaid（flowchart LR，4~6 个主干阶段节点）",
+              ),
+            summary: z
+              .string()
+              .min(1)
+              .describe(
+                "必填：总览图的 PPT 汇报式中文 Markdown 说明（包含核心意图、关键规则/分支要点、异常与边界）",
+              ),
+            details: z
+              .array(
+                z.object({
+                  nodeId: z.string().describe("overview 中对应节点 ID，如 S1"),
+                  title: z.string().describe("下钻子图标题"),
+                  summary: z
+                    .string()
+                    .min(1)
+                    .describe(
+                      "必填：该子图独立的 PPT 汇报式中文 Markdown 说明（包含核心意图、关键规则/分支要点、异常与边界）",
+                    ),
+                  mermaid: z
+                    .string()
+                    .describe(
+                      "该节点的细节子图 Mermaid（flowchart TD，3~8 个节点）",
+                    ),
+                }),
+              )
+              .default([])
+              .describe("可下钻的阶段细节子图列表"),
+            changeSummary: z.string().optional().describe("一句话概括本次变动"),
+          }),
+          execute: async ({ overview, summary, details, changeSummary }) => {
+            const normalized = normalizePlaybookDiagram({
+              overview,
+              summary,
+              details,
+            });
+            if (!normalized) {
+              return { applied: false, error: "overview 流程图不能为空" };
+            }
+            patchState.diagram = normalized;
+            const cleanSummary = changeSummary?.trim() || "已更新流程图";
+            emitPatch(cleanSummary);
+            return {
+              applied: true,
+              detailCount: normalized.details.length,
+              summary: cleanSummary,
+            };
+          },
+        }),
         update_test_cases: tool({
           description: "仅在用户要求新增、修改或重新生成测试用例时调用。",
           inputSchema: z.object({
@@ -908,6 +1018,7 @@ export class PlaybookAiAssistant {
       } else if (
         part.type === "tool-call" &&
         (part.toolName === "update_schemas" ||
+          part.toolName === "update_diagram" ||
           part.toolName === "set_connectors" ||
           part.toolName === "set_playbooks" ||
           part.toolName === "set_models" ||
@@ -975,7 +1086,7 @@ export class PlaybookAiAssistant {
 - 当用户只是提问、分析测试覆盖度、排查某条用例预期是否合理时，**不要调用 \`update_test_cases\`**，直接用简洁清晰的中文回答即可。`;
 
     const userPrompt = [
-      `流程说明（SOP）：\n${input.sop}`,
+      `需求文档：\n${input.sop}`,
       `输入 Schema：\n${JSON.stringify(input.inputSchema, null, 2)}`,
       `输出 Schema：\n${JSON.stringify(input.outputSchema, null, 2)}`,
       `当前测试用例：\n${JSON.stringify(input.testCases, null, 2)}`,
@@ -1109,7 +1220,200 @@ export class PlaybookAiAssistant {
     };
   }
 
-  async extractSchemasFromSop(
+  async generateDiagram(
+    tenantId: string,
+    input: {
+      sop: string;
+      model?: ModelRef | null;
+      defaultModel?: ModelRef | null;
+    },
+  ): Promise<{
+    diagram: PlaybookDiagram;
+    model: ModelRef;
+  }> {
+    const model = await this.#resolveModel(
+      tenantId,
+      input.model,
+      input.defaultModel,
+    );
+    const { languageModel } = await this.#modelService.resolveLanguageModel(
+      tenantId,
+      model.providerId,
+      model.modelId,
+    );
+
+    const systemPrompt = `你是 Playcraft 的「流程图设计」Agent。请仅根据需求文档生成两层业务流程图（Mermaid 语法）与对应 PPT 汇报式说明：
+${PLAYBOOK_DIAGRAM_CONTRACT}
+JSON 字符串中换行使用 \\n。
+
+严格只返回一个 JSON 对象，不要包含任何解释、思考过程或 Markdown 代码围栏，格式示例：
+{
+  "overview": "flowchart LR\\n  In([\\"输入\\"]) --> S1[\\"1. 校验与清洗\\"]\\n  S1 --> S2[\\"2. 核心处理\\"]\\n  S2 --> Out([\\"输出结果\\"])",
+  "summary": "**核心意图**：...\\n\\n**关键规则 / 分支**\\n- ...\\n- ...\\n\\n**异常与边界**\\n- ...",
+  "details": [
+    {
+      "nodeId": "S1",
+      "title": "1. 校验与清洗",
+      "summary": "**核心意图**：...\\n\\n**关键规则 / 分支**\\n- ...\\n\\n**异常与边界**\\n- ...",
+      "mermaid": "flowchart TD\\n  A([\\"原始输入\\"]) --> B{\\"字段合法？\\"}\\n  B -- \\"否\\" --> C([\\"返回错误\\"])\\n  B -- \\"是\\" --> D([\\"清洗后数据\\"])"
+    }
+  ]
+}`;
+
+    const result = await generateText({
+      model: languageModel,
+      system: systemPrompt,
+      prompt: `需求文档：\n${input.sop}`,
+      temperature: 0.15,
+    });
+
+    const rawJson = parseJsonObjectFromModel(result.text, "流程图");
+    const parsedResult = playbookDiagramZod.safeParse(rawJson);
+    if (!parsedResult.success || !parsedResult.data.overview.trim()) {
+      throw new AppError(
+        502,
+        "AI_INVALID_RESPONSE",
+        "模型返回的流程图结构不符合要求，请重试",
+      );
+    }
+    const diagram = parsedResult.success
+      ? normalizePlaybookDiagram(parsedResult.data)
+      : null;
+    if (!diagram) {
+      throw new AppError(
+        502,
+        "AI_INVALID_RESPONSE",
+        "模型返回的流程图结构不符合要求，请重试",
+      );
+    }
+    return { diagram, model };
+  }
+
+  async generateDesign(
+    tenantId: string,
+    input: {
+      sop: string;
+      model?: ModelRef | null;
+      defaultModel?: ModelRef | null;
+      feedback?: string;
+    },
+  ): Promise<{
+    inputSchema: Record<string, unknown>;
+    outputSchema: Record<string, unknown>;
+    testCases: PlaybookTestCase[];
+    diagram: PlaybookDiagram | null;
+    model: ModelRef;
+  }> {
+    const model = await this.#resolveModel(
+      tenantId,
+      input.model,
+      input.defaultModel,
+    );
+    const { languageModel } = await this.#modelService.resolveLanguageModel(
+      tenantId,
+      model.providerId,
+      model.modelId,
+    );
+
+    const systemPrompt = `你是 Playcraft 的「设计（Design）」统一 Agent。请根据需求文档一次性完成：
+1. 输入/输出 JSON Schema（根节点 type 必须为 "object"）。
+2. TDD 验收测试用例（0-4 条）：每条用例的 input 和 expectedOutput 必须严格符合你刚刚定义的 Schema；若需求高度依赖未提供示例的外部实时响应或无法确定字面量，允许返回空数组 []，不要编造缺乏依据的断言。
+3. 两层业务流程图 diagram（Mermaid 语法）：
+${PLAYBOOK_DIAGRAM_CONTRACT}
+   JSON 字符串中换行使用 \\n。
+
+严格只返回一个 JSON 对象，不要包含任何解释、思考过程或 Markdown 代码围栏，格式示例：
+{
+  "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "required": [],
+    "additionalProperties": false
+  },
+  "outputSchema": {
+    "type": "object",
+    "properties": {},
+    "required": [],
+    "additionalProperties": false
+  },
+  "testCases": [
+    {
+      "name": "用例名称",
+      "input": {},
+      "expectedOutput": {}
+    }
+  ],
+  "diagram": {
+    "overview": "flowchart LR\\n  In([\\"输入\\"]) --> S1[\\"1. 校验与清洗\\"]\\n  S1 --> S2[\\"2. 核心处理\\"]\\n  S2 --> Out([\\"输出结果\\"])",
+    "summary": "**核心意图**：...\\n\\n**关键规则 / 分支**\\n- ...\\n- ...\\n\\n**异常与边界**\\n- ...",
+    "details": [
+      {
+        "nodeId": "S1",
+        "title": "1. 校验与清洗",
+        "summary": "**核心意图**：...\\n\\n**关键规则 / 分支**\\n- ...\\n\\n**异常与边界**\\n- ...",
+        "mermaid": "flowchart TD\\n  A([\\"原始输入\\"]) --> B{\\"字段合法？\\"}\\n  B -- \\"否\\" --> C([\\"返回错误\\"])\\n  B -- \\"是\\" --> D([\\"清洗后数据\\"])"
+      }
+    ]
+  }
+}`;
+
+    const promptParts = [`需求文档：\n${input.sop}`];
+    if (input.feedback?.trim()) {
+      promptParts.push(`补充说明：\n${input.feedback.trim()}`);
+    }
+
+    const result = await generateText({
+      model: languageModel,
+      system: systemPrompt,
+      prompt: promptParts.join("\n\n"),
+      temperature: 0.15,
+    });
+
+    const rawJson = parseJsonObjectFromModel(result.text, "设计方案");
+    const parsedResult = generatedDesignZod.safeParse(rawJson);
+    if (!parsedResult.success) {
+      throw new AppError(
+        502,
+        "AI_INVALID_RESPONSE",
+        "模型返回的设计结构不符合要求（需包含 inputSchema、outputSchema 与 testCases），请重试",
+      );
+    }
+    const parsed = parsedResult.data;
+
+    const schemaIssues = [
+      ...validateJsonSchema(parsed.inputSchema, "输入 Schema"),
+      ...validateJsonSchema(parsed.outputSchema, "输出 Schema"),
+    ];
+    if (schemaIssues.length > 0) {
+      throw new AppError(
+        502,
+        "AI_INVALID_RESPONSE",
+        schemaIssues[0]?.message ?? "生成的 Schema 校验未通过",
+      );
+    }
+
+    const ts = Date.now();
+    const testCases: PlaybookTestCase[] = parsed.testCases.map((item, idx) => ({
+      id: `tc-ai-${ts}-${idx + 1}`,
+      name: item.name.trim() || `AI 用例 ${idx + 1}`,
+      input: item.input,
+      expectedOutput: item.expectedOutput,
+    }));
+
+    const diagram: PlaybookDiagram | null = parsed.diagram
+      ? normalizePlaybookDiagram(parsed.diagram)
+      : null;
+
+    return {
+      inputSchema: parsed.inputSchema,
+      outputSchema: parsed.outputSchema,
+      testCases,
+      diagram,
+      model,
+    };
+  }
+
+  async extractSchemasFromRequirements(
     tenantId: string,
     input: {
       sop: string;
@@ -1133,7 +1437,7 @@ export class PlaybookAiAssistant {
       model.modelId,
     );
 
-    const systemPrompt = `你是 Playcraft 的 Schema 提取助手。请根据用户提供的 SOP 提取严格合法的 JSON Schema（inputSchema 与 outputSchema 根节点 type 必须为 "object"）。
+    const systemPrompt = `你是 Playcraft 的 Schema 提取助手。请根据用户提供的需求文档提取严格合法的 JSON Schema（inputSchema 与 outputSchema 根节点 type 必须为 "object"）。
 严格只返回一个 JSON 对象，不要包含任何解释、思考过程或 Markdown 代码围栏，格式示例：
 {
   "inputSchema": {
@@ -1217,7 +1521,7 @@ export class PlaybookAiAssistant {
       model.modelId,
     );
 
-    const systemPrompt = `你是 Playcraft 的测试用例生成助手。请根据 SOP 与输入/输出 Schema，仅针对预期输出能够确定、有明确依据的场景生成 0-4 条测试用例（每条用例的 input 和 expectedOutput 必须严格符合对应的 JSON Schema）。
+    const systemPrompt = `你是 Playcraft 的测试用例生成助手。请根据需求文档与输入/输出 Schema，仅针对预期输出能够确定、有明确依据的场景生成 0-4 条测试用例（每条用例的 input 和 expectedOutput 必须严格符合对应的 JSON Schema）。
 规则：
 - 若需求高度依赖未提供示例的外部实时响应，或用户未明确规定具体输出字面量、难以避免猜测时，允许返回空数组 \`"testCases": []\`，不要编造缺乏依据的断言。
 严格只返回一个 JSON 对象，不要包含任何解释、思考过程或 Markdown 代码围栏，格式示例：
@@ -1232,7 +1536,7 @@ export class PlaybookAiAssistant {
 }`;
 
     const promptParts = [
-      `SOP：\n${input.sop}`,
+      `需求文档：\n${input.sop}`,
       `输入 Schema：\n${JSON.stringify(input.inputSchema, null, 2)}`,
       `输出 Schema：\n${JSON.stringify(input.outputSchema, null, 2)}`,
     ];
@@ -1315,7 +1619,7 @@ ${PLAYBOOK_CONTEXT_CONTRACT}`;
 
     const boundModelsSection = formatBoundModelsSection(input.models);
     const userParts = [
-      `SOP：\n${input.sop}`,
+      `需求文档：\n${input.sop}`,
       `输入 Schema：\n${JSON.stringify(input.inputSchema, null, 2)}`,
       `输出 Schema：\n${JSON.stringify(input.outputSchema, null, 2)}`,
       ...(boundModelsSection ? [boundModelsSection] : []),
@@ -1388,14 +1692,16 @@ ${PLAYBOOK_CONTEXT_CONTRACT}`;
     };
     const systemPrompt = `你是 Playcraft 的 TypeScript 剧本代码编写与咨询助手。
 请根据用户意图决定是否修改左侧代码：
-- 当用户要求修改、优化、重构、修复错误或补充代码逻辑时，调用工具 \`update_code\` 提交完整 TypeScript 源代码与简短摘要 summary，然后用一两句话说明改动点。
-- 当用户只是提问、解释某段代码、讨论实现方案或排查思路时，**不要调用 \`update_code\`**，直接用清晰简洁的中文回答问题。
+- 当用户要求局部修改、修复 Bug、补充校验或调整已有代码的个别函数/分支时，**优先调用 \`edit_code\`** 提交精确的 \`search / replace\` 局部替换补丁（每条 \`search\` 必须逐字匹配当前代码且唯一出现），避免整份重写。
+- 当用户要求从零编写、全文件重构或大面积改写代码时，调用工具 \`update_code\` 提交完整 TypeScript 源代码与简短摘要 summary。
+- 当用户只是提问、解释某段代码、讨论实现方案或排查思路时，**不要调用任何修改工具**，直接用清晰简洁的中文回答问题。
+- 完成修改后用一两句话说明改动点。
 
-代码运行契约（调用 \`update_code\` 时必须严格遵守）：
+代码运行契约（修改代码时必须严格遵守）：
 1. 直接运行在 Node.js 24 LTS 原生可擦除 TypeScript 子集上，禁止使用 enum、namespace 和构造函数参数属性。
 2. 禁止导入第三方包；仅允许安全的 node:* 内置模块（如 node:crypto、node:url、node:util、node:buffer）。
 3. 必须导出唯一异步入口：export async function execute(input: Input, ctx: PlaybookContext): Promise<Output>。
-4. \`update_code.sourceCode\` 只输出纯 TypeScript 源代码，不要包含 Markdown 代码围栏。
+4. 只输出纯 TypeScript 源代码，不要包含 Markdown 代码围栏。
 5. 代码需便于人工审核：为关键函数、核心分支、边界条件与非直观逻辑补充简洁清晰的中文注释，说明“为什么这样做”。
 
 平台已全局内置 PlaybookContext 类型与运行时对象（直接写 ctx: PlaybookContext 即可，禁止在代码中重复声明 interface PlaybookContext，也无需 import）；可直接使用：
@@ -1403,7 +1709,7 @@ ${PLAYBOOK_CONTEXT_CONTRACT}`;
 
     const boundModelsSection = formatBoundModelsSection(input.models);
     const userParts = [
-      `SOP：\n${input.sop}`,
+      `需求文档：\n${input.sop}`,
       `输入 Schema：\n${JSON.stringify(input.inputSchema, null, 2)}`,
       `输出 Schema：\n${JSON.stringify(input.outputSchema, null, 2)}`,
       ...(boundModelsSection ? [boundModelsSection] : []),
@@ -1430,11 +1736,49 @@ ${PLAYBOOK_CONTEXT_CONTRACT}`;
       ),
       temperature: 0.1,
       abortSignal: input.abortSignal,
-      stopWhen: stepCountIs(3),
+      stopWhen: stepCountIs(5),
       tools: {
+        edit_code: tool({
+          description:
+            "局部修改已有代码（推荐）。通过一组原子 search/replace 精确替换片段，避免整文件重写。",
+          inputSchema: z.object({
+            edits: z
+              .array(
+                z.object({
+                  search: z
+                    .string()
+                    .describe(
+                      "当前代码中逐字匹配且唯一存在的原始片段（含缩进）",
+                    ),
+                  replace: z.string().describe("替换后的新代码片段"),
+                }),
+              )
+              .min(1)
+              .describe("按顺序原子应用的局部替换列表"),
+            summary: z.string().describe("一句话概括本次代码的主要改动"),
+          }),
+          execute: async ({ edits, summary }) => {
+            const base = docState.current?.content ?? input.code;
+            const patched = applySearchReplaceEdits(base, edits);
+            if (!patched.ok) {
+              return { applied: false, error: patched.error };
+            }
+            const cleanSummary = summary.trim() || "已局部更新代码";
+            docState.current = {
+              content: patched.content,
+              summary: cleanSummary,
+            };
+            callbacks.onDocumentUpdate(docState.current);
+            return {
+              applied: true,
+              appliedCount: patched.appliedCount,
+              summary: cleanSummary,
+            };
+          },
+        }),
         update_code: tool({
           description:
-            "仅在用户明确要求修改、修复或补充代码时调用。纯问答或代码解释场景不要调用。",
+            "仅在从零编写、全文件重构，或局部替换无法满足时调用。纯问答或代码解释场景不要调用。",
           inputSchema: z.object({
             sourceCode: z.string().describe("修改后的完整 TypeScript 源代码"),
             summary: z.string().describe("一句话概括本次代码的主要改动"),
@@ -1472,7 +1816,10 @@ ${PLAYBOOK_CONTEXT_CONTRACT}`;
         }
         replyText += part.text;
         callbacks.onTextDelta(part.text);
-      } else if (part.type === "tool-call" && part.toolName === "update_code") {
+      } else if (
+        part.type === "tool-call" &&
+        (part.toolName === "update_code" || part.toolName === "edit_code")
+      ) {
         if (emittedReasoning) {
           emittedReasoning = false;
           callbacks.onTextDelta("\n\n");
@@ -1505,6 +1852,7 @@ ${PLAYBOOK_CONTEXT_CONTRACT}`;
       inputSchema: Record<string, unknown>;
       outputSchema: Record<string, unknown>;
       testCases: PlaybookTestCase[];
+      diagram?: PlaybookDiagram | null;
       models?: readonly import("@pc/shared").PlaybookModelBinding[];
       model?: ModelRef | null;
       defaultModel?: ModelRef | null;
@@ -1516,7 +1864,7 @@ ${PLAYBOOK_CONTEXT_CONTRACT}`;
     sourceCode: string;
     model: ModelRef;
     summary: string;
-    metadata: PlaybookAiMessageMetadata;
+    metadata: AgentMessageMetadata;
   }> {
     const startedAt = Date.now();
     const emitLog = (text: string) => {
@@ -1574,7 +1922,7 @@ ${PLAYBOOK_CONTEXT_CONTRACT}`;
       model.modelId,
     );
 
-    const systemPrompt = `你是 Playcraft 的代码生成引擎。请根据 SOP、输入/输出 Schema 与测试用例，生成高质量、无第三方依赖的现代 TypeScript 剧本代码。
+    const systemPrompt = `你是 Playcraft 的代码开发引擎。请根据需求文档、输入/输出 Schema 与测试用例，生成高质量、无第三方依赖的现代 TypeScript 剧本代码。
 硬性约束：
 1. 必须符合 Node.js 24 LTS 原生可擦除 TypeScript 子集（禁止 enum、namespace、构造函数参数属性）。
 2. 仅允许导入安全的 node:* 内置模块（禁止 node:fs、node:child_process、node:net、node:http 等）。
@@ -1593,10 +1941,12 @@ ${PLAYBOOK_CONTEXT_CONTRACT}
 
     const boundModelsText = formatBoundModelsSection(input.models);
     const boundModelsSection = boundModelsText ? `\n\n${boundModelsText}` : "";
+    const diagramText = formatDiagramSection(input.diagram);
+    const diagramSection = diagramText ? `\n\n${diagramText}` : "";
     const genStream = streamText({
       model: languageModel,
       system: systemPrompt,
-      prompt: `SOP：\n${input.sop}${boundModelsSection}\n\n输入 Schema：\n${JSON.stringify(input.inputSchema, null, 2)}\n\n输出 Schema：\n${JSON.stringify(input.outputSchema, null, 2)}\n\n测试用例：\n${JSON.stringify(input.testCases, null, 2)}`,
+      prompt: `需求文档：\n${input.sop}${diagramSection}${boundModelsSection}\n\n输入 Schema：\n${JSON.stringify(input.inputSchema, null, 2)}\n\n输出 Schema：\n${JSON.stringify(input.outputSchema, null, 2)}\n\n测试用例：\n${JSON.stringify(input.testCases, null, 2)}`,
       temperature: 0.1,
     });
 

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
   type AppCredentialLogOutcome,
+  type ConfirmPlaybookStageRequest,
   DEFAULT_RUNTIME_MAX_TIMEOUT_MS,
   type ExternalExecutionDetail,
   type ExternalExecutionItem,
@@ -10,15 +11,16 @@ import {
   type ExternalPublishPlaybookRequest,
   type ExternalSubmitExecutionRequest,
   type ExternalSubmitExecutionResponse,
+  type ExternalTestPlaybookRequest,
+  type ExternalTestPlaybookResponse,
   type ExternalUpdatePlaybookDraftRequest,
-  type ExternalVerifyPlaybookRequest,
-  type ExternalVerifyPlaybookResponse,
   type ExternalWhoamiResponse,
   PLAYBOOK_EXECUTION_SOURCES,
   PLAYBOOK_EXECUTION_STATUSES,
   type PaginatedResult,
   type PlaybookExecutionSource,
   type PlaybookExecutionStatus,
+  type PlaybookGateStage,
 } from "@pc/shared";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { AppCredentialService } from "../app-credential/service.ts";
@@ -410,10 +412,52 @@ export function registerExternalPlaybookRoutes(
 
   app.post<{
     Params: { code: string };
-    Body: ExternalVerifyPlaybookRequest;
+    Body: { stage?: string } & ConfirmPlaybookStageRequest;
   }>(
-    "/api/v1/playbooks/:code/verify",
-    async (request, reply): Promise<ExternalVerifyPlaybookResponse> => {
+    "/api/v1/playbooks/:code/confirm",
+    async (request, reply): Promise<ExternalPlaybookDraft> => {
+      const playbookCode = parsePlaybookCode(request.params.code);
+      return withExternalContext(
+        request,
+        reply,
+        playbookCode,
+        async ({ principal }) => {
+          const user = gateway.requireOAuthUser(principal);
+          gateway.requirePermission(user, "playbook:write");
+          const rawStage = request.body?.stage;
+          if (
+            rawStage !== "requirements" &&
+            rawStage !== "design" &&
+            rawStage !== "develop"
+          ) {
+            throw new AppError(
+              400,
+              "INVALID_STAGE",
+              "stage 参数仅支持 requirements、design 或 develop；test 阶段请调用 POST /test",
+            );
+          }
+          const stage: Exclude<PlaybookGateStage, "test"> = rawStage;
+          const draft =
+            await playbookService.confirmExternalPlaybookStageByCode(
+              user.tenantId,
+              playbookCode,
+              stage,
+              user.username,
+              request.body,
+              connectorAccessFilterFor(user),
+            );
+          return { body: draft };
+        },
+      );
+    },
+  );
+
+  app.post<{
+    Params: { code: string };
+    Body: ExternalTestPlaybookRequest;
+  }>(
+    "/api/v1/playbooks/:code/test",
+    async (request, reply): Promise<ExternalTestPlaybookResponse> => {
       const playbookCode = parsePlaybookCode(request.params.code);
       return withExternalContext(
         request,
@@ -425,14 +469,15 @@ export function registerExternalPlaybookRoutes(
           const body = request.body;
           const hasOverride =
             body &&
-            (body.sourceCode !== undefined ||
+            (body.code !== undefined ||
               body.inputSchema !== undefined ||
               body.outputSchema !== undefined ||
               body.testCases !== undefined);
-          const result = await playbookService.verifyExternalPlaybookByCode(
+          const result = await playbookService.testExternalPlaybookByCode(
             user.tenantId,
             playbookCode,
             hasOverride ? body : undefined,
+            user.username,
           );
           return { body: result };
         },

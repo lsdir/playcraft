@@ -8,9 +8,14 @@ import type {
   PlaybookInvocationAccepted,
 } from "./playbook-execution.js";
 import type {
+  PlaybookDesign,
+  PlaybookDevelop,
+  PlaybookGateStage,
+  PlaybookStagesMap,
   PlaybookStatus,
+  PlaybookTest,
   PlaybookTestCase,
-  PlaybookVerifyResult,
+  PlaybookTestReport,
 } from "./playbook.js";
 import type { TenantRef } from "./tenant.js";
 
@@ -128,26 +133,29 @@ export interface ExternalPlaybookDraft {
   status: PlaybookStatus;
   activeVersion: number | null;
   hasDraft: boolean;
-  sop: string;
-  sourceCode: string;
-  inputSchema: Record<string, unknown>;
-  outputSchema: Record<string, unknown>;
-  testCases: PlaybookTestCase[];
+  requirements: string;
+  design: PlaybookDesign;
+  develop: PlaybookDevelop;
+  test: PlaybookTest;
+  stages: PlaybookStagesMap;
   updatedAt: string;
 }
 
 export interface ExternalUpdatePlaybookDraftRequest {
   name?: string;
   description?: string;
-  sop?: string;
-  sourceCode?: string;
-  inputSchema?: Record<string, unknown>;
-  outputSchema?: Record<string, unknown>;
+  requirements?: string;
+  design?: Partial<PlaybookDesign>;
+  develop?: Partial<PlaybookDevelop>;
   testCases?: PlaybookTestCase[];
 }
 
-export interface ExternalVerifyPlaybookRequest {
-  sourceCode?: string;
+export interface ExternalConfirmPlaybookStageRequest {
+  stage: Exclude<PlaybookGateStage, "test">;
+}
+
+export interface ExternalTestPlaybookRequest {
+  code?: string;
   inputSchema?: Record<string, unknown>;
   outputSchema?: Record<string, unknown>;
   testCases?: PlaybookTestCase[];
@@ -157,4 +165,4 @@ export interface ExternalPublishPlaybookRequest {
   changelog?: string;
 }
 
-export type ExternalVerifyPlaybookResponse = PlaybookVerifyResult;
+export type ExternalTestPlaybookResponse = PlaybookTestReport;
