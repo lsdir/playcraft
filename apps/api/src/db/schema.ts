@@ -24,8 +24,10 @@ import type {
   PlaybookExecutionLog,
   PlaybookExecutorInfo,
   PlaybookIcon,
+  PlaybookScheduleLastStatus,
   PlaybookStagesMap,
   PlaybookStatus,
+  PlaybookTriggerType,
   PlaybookVersionStatus,
   ScheduleConfig,
   ScheduleType,
@@ -427,6 +429,10 @@ export const playbookInvocations = pgTable(
       (): AnyPgColumn => appCredentials.id,
       { onDelete: "set null" },
     ),
+    triggerType: varchar("trigger_type", {
+      length: 32,
+    }).$type<PlaybookTriggerType>(),
+    triggerId: uuid("trigger_id"),
     createdBy: varchar("created_by", { length: 64 }).notNull().default(""),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
@@ -459,6 +465,61 @@ export const playbookInvocations = pgTable(
       table.credentialId,
       table.createdAt,
     ),
+    index("playbook_invocations_tenant_trigger_created_idx").on(
+      table.tenantId,
+      table.triggerType,
+      table.triggerId,
+      table.createdAt,
+    ),
+  ],
+);
+
+export const playbookSchedules = pgTable(
+  "playbook_schedules",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    playbookId: uuid("playbook_id")
+      .notNull()
+      .references(() => playbooks.id, { onDelete: "cascade" }),
+    name: varchar("name", { length: 128 }).notNull(),
+    description: varchar("description", { length: 500 }).notNull().default(""),
+    scheduleType: varchar("schedule_type", { length: 16 })
+      .$type<ScheduleType>()
+      .notNull(),
+    scheduleConfig: jsonb("schedule_config").$type<ScheduleConfig>().notNull(),
+    input: jsonb("input")
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default({}),
+    enabled: boolean("enabled").notNull().default(true),
+    lastRunAt: timestamp("last_run_at", { withTimezone: true }),
+    lastExecutionId: uuid("last_execution_id"),
+    lastStatus: varchar("last_status", { length: 16 })
+      .$type<PlaybookScheduleLastStatus | "">()
+      .notNull()
+      .default(""),
+    createdBy: varchar("created_by", { length: 64 }).notNull().default(""),
+    updatedBy: varchar("updated_by", { length: 64 }).notNull().default(""),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index("playbook_schedules_tenant_updated_idx").on(
+      table.tenantId,
+      table.updatedAt,
+    ),
+    index("playbook_schedules_tenant_playbook_idx").on(
+      table.tenantId,
+      table.playbookId,
+    ),
+    index("playbook_schedules_enabled_idx").on(table.enabled),
   ],
 );
 

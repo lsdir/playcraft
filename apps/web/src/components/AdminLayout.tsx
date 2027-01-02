@@ -2,6 +2,7 @@ import {
   ApartmentOutlined,
   ApiOutlined,
   AppstoreOutlined,
+  ClockCircleOutlined,
   ClusterOutlined,
   DeploymentUnitOutlined,
   DownOutlined,
@@ -152,6 +153,13 @@ export function AdminLayout() {
       path: "/workspace/executions",
       name: t("menu.playbookExecutions"),
       icon: <HistoryOutlined />,
+    });
+  }
+  if (hasPermission("playbook:read")) {
+    workspaceChildren.push({
+      path: "/workspace/schedules",
+      name: t("menu.playbookSchedules"),
+      icon: <ClockCircleOutlined />,
     });
   }
 

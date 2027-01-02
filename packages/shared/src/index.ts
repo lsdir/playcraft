@@ -16,6 +16,7 @@ export * from "./permissions.js";
 export * from "./playbook.js";
 export * from "./playbook-execution.js";
 export * from "./playbook-runtime.js";
+export * from "./playbook-schedule.js";
 export * from "./portal-agent.js";
 export * from "./runtime-queue.js";
 export * from "./scheduler.js";

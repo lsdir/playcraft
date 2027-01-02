@@ -17,6 +17,8 @@ export async function fetchPlaybookExecutions(
   if (query.traceId) params.set("traceId", query.traceId);
   if (query.status) params.set("status", query.status);
   if (query.source) params.set("source", query.source);
+  if (query.triggerType) params.set("triggerType", query.triggerType);
+  if (query.triggerId) params.set("triggerId", query.triggerId);
   if (query.keyword) params.set("keyword", query.keyword);
   if (query.from) params.set("from", query.from);
   if (query.to) params.set("to", query.to);

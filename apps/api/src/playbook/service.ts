@@ -46,6 +46,7 @@ import {
   type PlaybookTestCase,
   type PlaybookTestCaseResult,
   type PlaybookTestReport,
+  type PlaybookTriggerType,
   type PlaybookVersionItem,
   type PublishPlaybookRequest,
   type ResolvedPlaybookDependency,
@@ -2082,6 +2083,9 @@ export class PlaybookService {
       actorUsername: string;
       credentialId?: string | null;
       allowedPlaybookIds?: ReadonlySet<string>;
+      source?: PlaybookExecutionSource;
+      triggerType?: PlaybookTriggerType | null;
+      triggerId?: string | null;
     },
   ): Promise<PlaybookInvocationAccepted> {
     const pb = await this.#requirePlaybookByCode(tenantId, code);
@@ -2118,7 +2122,10 @@ export class PlaybookService {
       traceId: payload.traceId,
       actorUsername: payload.actorUsername,
       credentialId: payload.credentialId ?? null,
-      source: "api",
+      source: payload.source ?? "api",
+      triggerType:
+        payload.triggerType ?? (payload.credentialId ? "app_credential" : null),
+      triggerId: payload.triggerId ?? payload.credentialId ?? null,
     });
   }
 
@@ -2574,6 +2581,8 @@ export class PlaybookService {
     source?: PlaybookExecutionSource;
     input: Record<string, unknown>;
     credentialId?: string | null;
+    triggerType?: PlaybookTriggerType | null;
+    triggerId?: string | null;
     actorUsername?: string;
   }): Promise<void> {
     if (!this.#executionRepo) return;
@@ -2588,6 +2597,9 @@ export class PlaybookService {
       status: "created",
       input: toRedactedRecord(params.input),
       credentialId: params.credentialId ?? null,
+      triggerType:
+        params.triggerType ?? (params.credentialId ? "app_credential" : null),
+      triggerId: params.triggerId ?? params.credentialId ?? null,
       createdBy: params.actorUsername ?? "",
     });
   }
@@ -2716,6 +2728,8 @@ export class PlaybookService {
       actorUsername?: string;
       credentialId?: string | null;
       source?: PlaybookExecutionSource;
+      triggerType?: PlaybookTriggerType | null;
+      triggerId?: string | null;
     },
   ): Promise<PlaybookInvocationAccepted> {
     const prepared = await this.#prepareInvocation(tenantId, id, payload);
@@ -2741,6 +2755,8 @@ export class PlaybookService {
       source: payload.source,
       input,
       credentialId: payload.credentialId ?? null,
+      triggerType: payload.triggerType ?? null,
+      triggerId: payload.triggerId ?? null,
       actorUsername: payload.actorUsername,
     });
 

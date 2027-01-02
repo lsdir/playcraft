@@ -81,6 +81,11 @@ const PlaybookExecutionsPage = lazy(() =>
     default: m.PlaybookExecutionsPage,
   })),
 );
+const PlaybookSchedulesPage = lazy(() =>
+  import("./pages/PlaybookSchedulesPage.tsx").then((m) => ({
+    default: m.PlaybookSchedulesPage,
+  })),
+);
 const PlaybooksPage = lazy(() =>
   import("./pages/PlaybooksPage.tsx").then((m) => ({
     default: m.PlaybooksPage,
@@ -190,6 +195,14 @@ export function App() {
             element={
               <RequirePermission permission="playbook_execution:read">
                 <PlaybookExecutionsPage />
+              </RequirePermission>
+            }
+          />
+          <Route
+            path="workspace/schedules"
+            element={
+              <RequirePermission permission="playbook:read">
+                <PlaybookSchedulesPage />
               </RequirePermission>
             }
           />
