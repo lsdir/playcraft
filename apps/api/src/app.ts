@@ -14,6 +14,7 @@ import type { ModelService } from "./model/service.ts";
 import type { OAuthService } from "./oauth/service.ts";
 import { registerOperationLogHooks } from "./operation-log/plugin.ts";
 import type { OperationLogRepository } from "./operation-log/repository.ts";
+import type { PlaybookScheduleService } from "./playbook-schedule/service.ts";
 import type { PlaybookExecutionRepository } from "./playbook/execution-repository.ts";
 import type { PlaybookService } from "./playbook/service.ts";
 import type { PortalAgentService } from "./portal-agent/service.ts";
@@ -31,6 +32,7 @@ import { registerModelRoutes } from "./routes/models.ts";
 import { registerOAuthRoutes } from "./routes/oauth.ts";
 import { registerOperationLogRoutes } from "./routes/operation-logs.ts";
 import { registerPlaybookExecutionRoutes } from "./routes/playbook-executions.ts";
+import { registerPlaybookScheduleRoutes } from "./routes/playbook-schedules.ts";
 import { registerPlaybookRoutes } from "./routes/playbooks.ts";
 import { registerPortalAgentRoutes } from "./routes/portal-agent.ts";
 import { registerRoleRoutes } from "./routes/roles.ts";
@@ -57,6 +59,7 @@ export interface BuildAppOptions {
   readonly variableService?: VariableService;
   readonly dashboardRepository?: DashboardRepository;
   readonly portalAgentService?: PortalAgentService;
+  readonly playbookScheduleService?: PlaybookScheduleService;
   readonly isProduction?: boolean;
   readonly trustProxy?: boolean | string | string[];
   readonly checkReady?: () => Promise<{ ok: boolean; detail?: string }>;
@@ -208,6 +211,12 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     if (options.portalAgentService) {
       registerPortalAgentRoutes(app, {
         portalAgentService: options.portalAgentService,
+        guards,
+      });
+    }
+    if (options.playbookScheduleService) {
+      registerPlaybookScheduleRoutes(app, {
+        playbookScheduleService: options.playbookScheduleService,
         guards,
       });
     }

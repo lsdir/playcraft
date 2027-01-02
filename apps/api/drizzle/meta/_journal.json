@@ -148,6 +148,13 @@
       "when": 1767312000000,
       "tag": "0020_variables",
       "breakpoints": false
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1767398400000,
+      "tag": "0021_playbook_schedules",
+      "breakpoints": false
     }
   ]
 }

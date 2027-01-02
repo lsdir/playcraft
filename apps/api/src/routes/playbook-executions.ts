@@ -1,11 +1,13 @@
 import {
   PLAYBOOK_EXECUTION_SOURCES,
   PLAYBOOK_EXECUTION_STATUSES,
+  PLAYBOOK_TRIGGER_TYPES,
   type PaginatedResult,
   type PlaybookExecutionDetail,
   type PlaybookExecutionItem,
   type PlaybookExecutionSource,
   type PlaybookExecutionStatus,
+  type PlaybookTriggerType,
 } from "@pc/shared";
 import type { FastifyInstance } from "fastify";
 import { type AuthGuards, requireTenantId } from "../auth/guards.ts";
@@ -30,6 +32,8 @@ interface ListPlaybookExecutionsQuerystring {
   traceId?: string;
   status?: string;
   source?: string;
+  triggerType?: string;
+  triggerId?: string;
   keyword?: string;
   from?: string;
   to?: string;
@@ -54,6 +58,8 @@ export function registerPlaybookExecutionRoutes(
         traceId,
         status,
         source,
+        triggerType,
+        triggerId,
         keyword,
         from,
         to,
@@ -80,6 +86,13 @@ export function registerPlaybookExecutionRoutes(
           "INVALID_SOURCE",
           "非法的触发来源筛选值",
         ),
+        triggerType: parseOptionalEnum<PlaybookTriggerType>(
+          triggerType,
+          PLAYBOOK_TRIGGER_TYPES,
+          "INVALID_TRIGGER_TYPE",
+          "非法的发起方类型筛选值",
+        ),
+        triggerId: normalizeOptionalId(triggerId),
         keyword: normalizeSearchTerm(keyword),
         from: parseOptionalDate(from),
         to: parseOptionalDate(to),

@@ -9,9 +9,11 @@ import {
 import {
   PLAYBOOK_EXECUTION_SOURCES,
   PLAYBOOK_EXECUTION_STATUSES,
+  PLAYBOOK_TRIGGER_TYPES,
   type PlaybookExecutionItem,
   type PlaybookExecutionSource,
   type PlaybookExecutionStatus,
+  type PlaybookTriggerType,
   isPlaybookExecutionTerminal,
 } from "@pc/shared";
 import {
@@ -142,6 +144,11 @@ export function PlaybookExecutionsPage() {
         searchParams.get("source"),
         PLAYBOOK_EXECUTION_SOURCES,
       ),
+      triggerType: parseEnumParam(
+        searchParams.get("triggerType"),
+        PLAYBOOK_TRIGGER_TYPES,
+      ),
+      triggerId: searchParams.get("triggerId")?.trim() || undefined,
       keyword: searchParams.get("keyword")?.trim() || undefined,
       from: parseValidDateParam(searchParams.get("from")),
       to: parseValidDateParam(searchParams.get("to")),
@@ -191,6 +198,8 @@ export function PlaybookExecutionsPage() {
     traceId?: string;
     status?: PlaybookExecutionStatus;
     source?: PlaybookExecutionSource;
+    triggerType?: PlaybookTriggerType;
+    triggerId?: string;
     keyword?: string;
     from?: string;
     to?: string;
@@ -460,6 +469,8 @@ export function PlaybookExecutionsPage() {
               typeof values.source === "string" ? values.source : null,
               PLAYBOOK_EXECUTION_SOURCES,
             ),
+            triggerType: urlQuery.triggerType,
+            triggerId: urlQuery.triggerId,
             playbookId: trimOptionalString(values.playbookId),
             traceId: trimOptionalString(values.traceId),
             from: range ? toIsoString(range[0]) : undefined,
@@ -490,6 +501,8 @@ export function PlaybookExecutionsPage() {
               traceId: urlQuery.traceId,
               status: urlQuery.status,
               source: urlQuery.source,
+              triggerType: urlQuery.triggerType,
+              triggerId: urlQuery.triggerId,
               keyword: urlQuery.keyword,
               from: urlQuery.from,
               to: urlQuery.to,

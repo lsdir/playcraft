@@ -7,6 +7,7 @@ import type {
   PlaybookExecutionStatus,
   PlaybookExecutionTerminalStatus,
   PlaybookExecutorInfo,
+  PlaybookTriggerType,
 } from "@pc/shared";
 import {
   type SQL,
@@ -51,6 +52,8 @@ export interface CreatePlaybookExecutionInput {
   >;
   readonly input: Record<string, unknown> | null;
   readonly credentialId?: string | null;
+  readonly triggerType?: PlaybookTriggerType | null;
+  readonly triggerId?: string | null;
   readonly createdBy: string;
 }
 
@@ -86,6 +89,8 @@ export interface PlaybookExecutionListFilter {
   readonly source?: PlaybookExecutionSource;
   readonly createdBy?: string;
   readonly credentialId?: string;
+  readonly triggerType?: PlaybookTriggerType;
+  readonly triggerId?: string;
   readonly keyword?: string;
   readonly from?: Date;
   readonly to?: Date;
@@ -133,6 +138,8 @@ const ITEM_SELECT_COLUMNS = {
   executor: playbookInvocations.executor,
   durationMs: playbookInvocations.durationMs,
   credentialId: playbookInvocations.credentialId,
+  triggerType: playbookInvocations.triggerType,
+  triggerId: playbookInvocations.triggerId,
   createdBy: playbookInvocations.createdBy,
   createdAt: playbookInvocations.createdAt,
   startedAt: playbookInvocations.startedAt,
@@ -155,6 +162,8 @@ function toItem(row: {
   executor: PlaybookExecutorInfo | null;
   durationMs: number | null;
   credentialId: string | null;
+  triggerType: PlaybookTriggerType | null;
+  triggerId: string | null;
   createdBy: string;
   createdAt: Date;
   startedAt: Date | null;
@@ -176,6 +185,8 @@ function toItem(row: {
     executor: row.executor,
     durationMs: row.durationMs,
     credentialId: row.credentialId,
+    triggerType: row.triggerType,
+    triggerId: row.triggerId,
     createdBy: row.createdBy,
     createdAt: row.createdAt.toISOString(),
     startedAt: row.startedAt ? row.startedAt.toISOString() : null,
@@ -205,6 +216,9 @@ export class DrizzlePlaybookExecutionRepository
       status: initialStatus,
       input: input.input,
       credentialId: input.credentialId ?? null,
+      triggerType:
+        input.triggerType ?? (input.credentialId ? "app_credential" : null),
+      triggerId: input.triggerId ?? input.credentialId ?? null,
       createdBy: input.createdBy,
       ...(initialStatus === "running" ? { startedAt: new Date() } : {}),
     });
@@ -382,6 +396,12 @@ export class DrizzlePlaybookExecutionRepository
         eq(playbookInvocations.credentialId, filter.credentialId),
       );
     }
+    if (filter.triggerType !== undefined) {
+      conditions.push(eq(playbookInvocations.triggerType, filter.triggerType));
+    }
+    if (filter.triggerId !== undefined) {
+      conditions.push(eq(playbookInvocations.triggerId, filter.triggerId));
+    }
     if (filter.from) {
       conditions.push(gte(playbookInvocations.createdAt, filter.from));
     }
@@ -454,6 +474,8 @@ interface StoredInMemoryExecution {
   executor: PlaybookExecutorInfo | null;
   durationMs: number | null;
   credentialId: string | null;
+  triggerType: PlaybookTriggerType | null;
+  triggerId: string | null;
   createdBy: string;
   createdAt: Date;
   startedAt: Date | null;
@@ -500,6 +522,9 @@ export class InMemoryPlaybookExecutionRepository
       executor: null,
       durationMs: null,
       credentialId: input.credentialId ?? null,
+      triggerType:
+        input.triggerType ?? (input.credentialId ? "app_credential" : null),
+      triggerId: input.triggerId ?? input.credentialId ?? null,
       createdBy: input.createdBy,
       createdAt: now,
       startedAt: initialStatus === "running" ? now : null,

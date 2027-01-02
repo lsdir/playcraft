@@ -44,6 +44,14 @@ export const PLAYBOOK_EXECUTION_SOURCES = [
 export type PlaybookExecutionSource =
   (typeof PLAYBOOK_EXECUTION_SOURCES)[number];
 
+export const PLAYBOOK_TRIGGER_TYPES = [
+  "schedule",
+  "app_credential",
+  "user",
+  "playbook",
+] as const;
+export type PlaybookTriggerType = (typeof PLAYBOOK_TRIGGER_TYPES)[number];
+
 export interface PlaybookExecutorInfo {
   readonly hostname: string;
   readonly ip?: string;
@@ -55,6 +63,8 @@ export interface ListPlaybookExecutionsQuery extends PageQuery {
   traceId?: string;
   status?: PlaybookExecutionStatus;
   source?: PlaybookExecutionSource;
+  triggerType?: PlaybookTriggerType;
+  triggerId?: string;
   keyword?: string;
   from?: string;
   to?: string;
@@ -76,6 +86,8 @@ export interface PlaybookExecutionItem {
   executor: PlaybookExecutorInfo | null;
   durationMs: number | null;
   credentialId?: string | null;
+  triggerType?: PlaybookTriggerType | null;
+  triggerId?: string | null;
   createdBy: string;
   createdAt: string;
   startedAt: string | null;

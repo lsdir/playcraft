@@ -22,6 +22,8 @@ import { RedisOAuthCodeStore } from "./oauth/code-store.ts";
 import { DrizzleOAuthTokenRepository } from "./oauth/repository.ts";
 import { OAuthService } from "./oauth/service.ts";
 import { PgOperationLogRepository } from "./operation-log/repository.ts";
+import { DrizzlePlaybookScheduleRepository } from "./playbook-schedule/repository.ts";
+import { PlaybookScheduleService } from "./playbook-schedule/service.ts";
 import { PlaybookAiAssistant } from "./playbook/ai-assistant.ts";
 import { DrizzlePlaybookExecutionRepository } from "./playbook/execution-repository.ts";
 import { BullMqPlaybookRunner } from "./playbook/queue-runner.ts";
@@ -188,6 +190,17 @@ const portalAgentService = new PortalAgentService({
   dashboardRepository,
   agentBuildService,
 });
+const playbookScheduleRepository = new DrizzlePlaybookScheduleRepository(db);
+const playbookScheduleService = new PlaybookScheduleService(
+  playbookScheduleRepository,
+  playbookService,
+  {
+    redisUrl: config.redisUrl,
+    onError(error, context) {
+      loggerRef.warn?.({ err: error }, context);
+    },
+  },
+);
 
 const loginRateLimiter = new RedisLoginRateLimiter(redis, {
   onError(error) {
@@ -212,6 +225,7 @@ const app = buildApp({
   variableService,
   dashboardRepository,
   portalAgentService,
+  playbookScheduleService,
   isProduction: config.isProduction,
   trustProxy: config.trustProxy,
   checkReady: async () => {
@@ -250,6 +264,15 @@ try {
 }
 
 try {
+  await playbookScheduleService.start();
+} catch (error) {
+  app.log.warn(
+    { err: error },
+    "Playbook schedule worker initialization deferred until Redis is reachable",
+  );
+}
+
+try {
   await objectStorage.ensureBucket();
 } catch (error) {
   app.log.warn(
@@ -268,6 +291,7 @@ const shutdown = async (): Promise<number> => {
     await agentBuildService.close();
     await queuePlaybookRunner.close();
     await schedulerService.close();
+    await playbookScheduleService.close();
     await redis.quit().catch(() => {
       redis.disconnect();
     });
