@@ -29,29 +29,27 @@ interface DateParts {
   ss: string;
 }
 
+const DATE_FORMAT_OPTIONS: Intl.DateTimeFormatOptions = {
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+  hour12: false,
+};
+
 function getDatePartsInTimezone(date: Date, timezone: string): DateParts {
   let formatter: Intl.DateTimeFormat;
   try {
     formatter = new Intl.DateTimeFormat("en-CA", {
+      ...DATE_FORMAT_OPTIONS,
       timeZone: timezone,
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-      second: "2-digit",
-      hour12: false,
     });
   } catch {
     formatter = new Intl.DateTimeFormat("en-CA", {
+      ...DATE_FORMAT_OPTIONS,
       timeZone: DEFAULT_TIMEZONE,
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-      second: "2-digit",
-      hour12: false,
     });
   }
 
@@ -74,8 +72,7 @@ function applyMonthOffset(base: Date, months: number, timezone: string): Date {
   const parts = getDatePartsInTimezone(base, timezone);
   const year = Number(parts.yyyy);
   const monthIdx = Number(parts.mm) - 1 + months;
-  const shifted = new Date(Date.UTC(year, monthIdx, 1, 12, 0, 0));
-  return shifted;
+  return new Date(Date.UTC(year, monthIdx, 1, 12, 0, 0));
 }
 
 function formatDataWorksPattern(parts: DateParts, pattern: string): string {

@@ -121,6 +121,21 @@ const TIMEZONE_OPTIONS = [
   { value: "Europe/London", label: "Europe/London" },
 ];
 
+const LAST_STATUS_COLOR = {
+  submitted: "success",
+  skipped: "warning",
+  failed: "error",
+} as const;
+
+function setOptionalParam(
+  params: URLSearchParams,
+  key: string,
+  value: string | undefined,
+): void {
+  if (value) params.set(key, value);
+  else params.delete(key);
+}
+
 function formatDateTime(iso: string | null): string {
   if (!iso) return "-";
   const d = new Date(iso);
@@ -408,14 +423,8 @@ export function PlaybookSchedulesPage() {
       hideInSearch: true,
       render: (_, record) => {
         if (!record.lastStatus) return "-";
-        const color =
-          record.lastStatus === "submitted"
-            ? "success"
-            : record.lastStatus === "skipped"
-              ? "warning"
-              : "error";
         return (
-          <Tag bordered={false} color={color}>
+          <Tag bordered={false} color={LAST_STATUS_COLOR[record.lastStatus]}>
             {t(`schedules.lastStatus.${record.lastStatus}`)}
           </Tag>
         );
@@ -550,22 +559,23 @@ export function PlaybookSchedulesPage() {
                 ? false
                 : undefined;
 
-          if (keyword) nextParams.set("keyword", keyword);
-          else nextParams.delete("keyword");
-          if (scheduleType) nextParams.set("scheduleType", scheduleType);
-          else nextParams.delete("scheduleType");
-          if (enabledRaw) nextParams.set("enabled", enabledRaw);
-          else nextParams.delete("enabled");
-          if (params.current && params.current > 1) {
-            nextParams.set("page", String(params.current));
-          } else {
-            nextParams.delete("page");
-          }
-          if (params.pageSize && params.pageSize !== 20) {
-            nextParams.set("pageSize", String(params.pageSize));
-          } else {
-            nextParams.delete("pageSize");
-          }
+          setOptionalParam(nextParams, "keyword", keyword || undefined);
+          setOptionalParam(nextParams, "scheduleType", scheduleType);
+          setOptionalParam(nextParams, "enabled", enabledRaw);
+          setOptionalParam(
+            nextParams,
+            "page",
+            params.current && params.current > 1
+              ? String(params.current)
+              : undefined,
+          );
+          setOptionalParam(
+            nextParams,
+            "pageSize",
+            params.pageSize && params.pageSize !== 20
+              ? String(params.pageSize)
+              : undefined,
+          );
           setSearchParams(nextParams, { replace: true });
 
           const res = await fetchPlaybookSchedules({

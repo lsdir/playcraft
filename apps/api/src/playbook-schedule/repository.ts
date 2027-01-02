@@ -448,18 +448,13 @@ export class InMemoryPlaybookScheduleRepository
     const existing = await this.findById(tenantId, id);
     if (!existing) return null;
     const playbookId = input.playbookId ?? existing.playbookId;
-    const pb =
-      input.playbookId !== undefined
-        ? (this.#playbookLookup(tenantId, playbookId) ?? {
-            code: existing.playbookCode,
-            name: existing.playbookName,
-            status: existing.playbookStatus,
-          })
-        : {
-            code: existing.playbookCode,
-            name: existing.playbookName,
-            status: existing.playbookStatus,
-          };
+    const pb = (input.playbookId !== undefined
+      ? this.#playbookLookup(tenantId, playbookId)
+      : undefined) ?? {
+      code: existing.playbookCode,
+      name: existing.playbookName,
+      status: existing.playbookStatus,
+    };
     const updated: PlaybookScheduleRecord = {
       ...existing,
       playbookId,

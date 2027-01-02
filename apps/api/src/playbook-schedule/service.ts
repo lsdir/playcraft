@@ -73,6 +73,14 @@ function validateInput(raw: unknown): Record<string, unknown> {
   return raw as Record<string, unknown>;
 }
 
+function getScheduleTimezone(
+  record: Pick<PlaybookScheduleRecord, "scheduleType" | "scheduleConfig">,
+): string | undefined {
+  return record.scheduleType === "cron"
+    ? (record.scheduleConfig as CronScheduleConfig).timezone
+    : undefined;
+}
+
 function computeNextRunAt(
   record: Pick<
     PlaybookScheduleRecord,
@@ -268,11 +276,11 @@ export class PlaybookScheduleService {
     }
 
     try {
-      const tz =
-        record.scheduleType === "cron"
-          ? (record.scheduleConfig as CronScheduleConfig).timezone
-          : undefined;
-      const resolvedInput = resolveScheduleInput(record.input, now, tz);
+      const resolvedInput = resolveScheduleInput(
+        record.input,
+        now,
+        getScheduleTimezone(record),
+      );
       const accepted =
         await this.#playbookService.submitPublishedPlaybookByCode(
           record.tenantId,
@@ -466,11 +474,11 @@ export class PlaybookScheduleService {
       );
     }
     const now = new Date();
-    const tz =
-      record.scheduleType === "cron"
-        ? (record.scheduleConfig as CronScheduleConfig).timezone
-        : undefined;
-    const resolvedInput = resolveScheduleInput(record.input, now, tz);
+    const resolvedInput = resolveScheduleInput(
+      record.input,
+      now,
+      getScheduleTimezone(record),
+    );
     const accepted = await this.#playbookService.submitPublishedPlaybookByCode(
       tenantId,
       record.playbookCode,
