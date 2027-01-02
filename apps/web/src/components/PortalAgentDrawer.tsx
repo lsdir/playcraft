@@ -250,15 +250,19 @@ export function PortalAgentDrawer({ open, onClose }: PortalAgentDrawerProps) {
     });
   };
 
+  const resetStreamingState = () => {
+    setStreamingStatus("");
+    setStreamingText("");
+    setStreamingCards([]);
+  };
+
   const handleSend = async (explicitText?: string) => {
     const content = (explicitText ?? draft).trim();
     if (!content || streaming) return;
 
     if (!explicitText) setDraft("");
     setStreaming(true);
-    setStreamingStatus("");
-    setStreamingText("");
-    setStreamingCards([]);
+    resetStreamingState();
 
     const tempUserMsg: PortalAgentMessage = {
       id: `local-${Date.now()}`,
@@ -282,9 +286,7 @@ export function PortalAgentDrawer({ open, onClose }: PortalAgentDrawerProps) {
           onCard: (card) => setStreamingCards((prev) => [...prev, card]),
           onDone: (savedMessage) => {
             setMessages((prev) => [...prev, savedMessage]);
-            setStreamingStatus("");
-            setStreamingText("");
-            setStreamingCards([]);
+            resetStreamingState();
             refreshSessions();
           },
           onError: (err) => {
@@ -304,9 +306,7 @@ export function PortalAgentDrawer({ open, onClose }: PortalAgentDrawerProps) {
     const nextId = `s_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
     setSessionId(nextId);
     setMessages([]);
-    setStreamingStatus("");
-    setStreamingText("");
-    setStreamingCards([]);
+    resetStreamingState();
     setSessionsOpen(false);
   };
 
@@ -317,9 +317,7 @@ export function PortalAgentDrawer({ open, onClose }: PortalAgentDrawerProps) {
       if (targetSessionId === sessionId) {
         setSessionId("main");
         setMessages([]);
-        setStreamingStatus("");
-        setStreamingText("");
-        setStreamingCards([]);
+        resetStreamingState();
       }
     } catch (error) {
       message.error(resolveApiErrorMessage(error, t, "portalAgent.clearError"));
@@ -330,9 +328,7 @@ export function PortalAgentDrawer({ open, onClose }: PortalAgentDrawerProps) {
     try {
       await clearPortalAgentMessages(sessionId);
       setMessages([]);
-      setStreamingStatus("");
-      setStreamingText("");
-      setStreamingCards([]);
+      resetStreamingState();
       refreshSessions();
     } catch (error) {
       message.error(resolveApiErrorMessage(error, t, "portalAgent.clearError"));

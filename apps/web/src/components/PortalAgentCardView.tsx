@@ -28,6 +28,104 @@ const STATUS_COLOR_MAP: Record<string, string> = {
   failed: "error",
 };
 
+function resolveRunStatusLabel(
+  status: string,
+  t: (key: string) => string,
+): string {
+  if (status === "succeeded") return t("portalAgent.run.succeeded");
+  if (status === "failed") return t("portalAgent.run.failed");
+  if (status === "cancelled") return t("portalAgent.run.cancelled");
+  return t("portalAgent.run.running");
+}
+
+function CardHeader({
+  title,
+  actionLabel,
+  onAction,
+  marginBottom = 6,
+}: {
+  readonly title: string;
+  readonly actionLabel: React.ReactNode;
+  readonly onAction: () => void;
+  readonly marginBottom?: number;
+}) {
+  return (
+    <div
+      style={{
+        display: "flex",
+        justifyContent: "space-between",
+        alignItems: "center",
+        marginBottom,
+      }}
+    >
+      <Typography.Text strong style={{ fontSize: 12 }}>
+        {title}
+      </Typography.Text>
+      <Button
+        type="link"
+        size="small"
+        style={{ paddingInline: 0, height: "auto" }}
+        onClick={onAction}
+      >
+        {actionLabel}
+      </Button>
+    </div>
+  );
+}
+
+function CardListRow({
+  title,
+  subtitle,
+  subtitleMono,
+  trailing,
+  onClick,
+}: {
+  readonly title: string;
+  readonly subtitle: string;
+  readonly subtitleMono?: boolean;
+  readonly trailing: React.ReactNode;
+  readonly onClick: () => void;
+}) {
+  const { token } = theme.useToken();
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      style={{
+        border: "none",
+        background: token.colorFillQuaternary,
+        borderRadius: 6,
+        padding: "6px 8px",
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "space-between",
+        gap: 8,
+        cursor: "pointer",
+        textAlign: "left",
+        width: "100%",
+      }}
+    >
+      <div style={{ minWidth: 0, flex: 1 }}>
+        <Typography.Text strong ellipsis style={{ fontSize: 12 }}>
+          {title}
+        </Typography.Text>
+        <Typography.Text
+          type="secondary"
+          ellipsis
+          style={{
+            display: "block",
+            fontSize: 11,
+            ...(subtitleMono ? { fontFamily: token.fontFamilyCode } : {}),
+          }}
+        >
+          {subtitle}
+        </Typography.Text>
+      </div>
+      {trailing}
+    </button>
+  );
+}
+
 function getCardStepHeader(
   card: PortalAgentCard,
   t: (key: string, params?: Record<string, string | number>) => string,
@@ -77,14 +175,7 @@ function getCardStepHeader(
         title: `${card.playbookName}`,
         meta: card.durationMs !== null ? `${card.durationMs}ms` : "",
         tag: {
-          label:
-            card.status === "succeeded"
-              ? t("portalAgent.run.succeeded")
-              : card.status === "failed"
-                ? t("portalAgent.run.failed")
-                : card.status === "cancelled"
-                  ? t("portalAgent.run.cancelled")
-                  : t("portalAgent.run.running"),
+          label: resolveRunStatusLabel(card.status, t),
           color: STATUS_COLOR_MAP[card.status] ?? "default",
         },
       };
@@ -347,27 +438,17 @@ export function PortalAgentCardView({
 
     return (
       <div style={boxStyle}>
-        <div
-          style={{
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "center",
-            marginBottom: 8,
-          }}
-        >
-          <Typography.Text strong style={{ fontSize: 12 }}>
-            {t("portalAgent.card.dashboard")}
-          </Typography.Text>
-          <Button
-            type="link"
-            size="small"
-            style={{ paddingInline: 0, height: "auto" }}
-            onClick={() => onNavigate(`/?range=${card.range}`)}
-          >
-            {t("portalAgent.card.open")}{" "}
-            <RightOutlined style={{ fontSize: 10 }} />
-          </Button>
-        </div>
+        <CardHeader
+          title={t("portalAgent.card.dashboard")}
+          actionLabel={
+            <>
+              {t("portalAgent.card.open")}{" "}
+              <RightOutlined style={{ fontSize: 10 }} />
+            </>
+          }
+          onAction={() => onNavigate(`/?range=${card.range}`)}
+          marginBottom={8}
+        />
         <div
           style={{
             display: "grid",
@@ -407,26 +488,11 @@ export function PortalAgentCardView({
   if (card.kind === "playbooks") {
     return (
       <div style={boxStyle}>
-        <div
-          style={{
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "center",
-            marginBottom: 6,
-          }}
-        >
-          <Typography.Text strong style={{ fontSize: 12 }}>
-            {t("portalAgent.card.playbooks")}
-          </Typography.Text>
-          <Button
-            type="link"
-            size="small"
-            style={{ paddingInline: 0, height: "auto" }}
-            onClick={() => onNavigate("/workspace/playbooks")}
-          >
-            {t("home.list.viewAll")}
-          </Button>
-        </div>
+        <CardHeader
+          title={t("portalAgent.card.playbooks")}
+          actionLabel={t("home.list.viewAll")}
+          onAction={() => onNavigate("/workspace/playbooks")}
+        />
         {card.items.length === 0 ? (
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
             {t("portalAgent.card.empty")}
@@ -439,48 +505,22 @@ export function PortalAgentCardView({
                   ? `/workspace/playbooks/edit?id=${encodeURIComponent(item.id)}`
                   : `/workspace/playbooks/detail?id=${encodeURIComponent(item.id)}`;
               return (
-                <button
+                <CardListRow
                   key={item.id}
-                  type="button"
+                  title={item.name}
+                  subtitle={item.code}
+                  subtitleMono
                   onClick={() => onNavigate(target)}
-                  style={{
-                    border: "none",
-                    background: token.colorFillQuaternary,
-                    borderRadius: 6,
-                    padding: "6px 8px",
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    gap: 8,
-                    cursor: "pointer",
-                    textAlign: "left",
-                    width: "100%",
-                  }}
-                >
-                  <div style={{ minWidth: 0, flex: 1 }}>
-                    <Typography.Text strong ellipsis style={{ fontSize: 12 }}>
-                      {item.name}
-                    </Typography.Text>
-                    <Typography.Text
-                      type="secondary"
-                      ellipsis
-                      style={{
-                        display: "block",
-                        fontSize: 11,
-                        fontFamily: token.fontFamilyCode,
-                      }}
+                  trailing={
+                    <Tag
+                      bordered={false}
+                      color={STATUS_COLOR_MAP[item.status] ?? "default"}
+                      style={{ marginInlineEnd: 0, fontSize: 11 }}
                     >
-                      {item.code}
-                    </Typography.Text>
-                  </div>
-                  <Tag
-                    bordered={false}
-                    color={STATUS_COLOR_MAP[item.status] ?? "default"}
-                    style={{ marginInlineEnd: 0, fontSize: 11 }}
-                  >
-                    {item.status}
-                  </Tag>
-                </button>
+                      {item.status}
+                    </Tag>
+                  }
+                />
               );
             })}
           </div>
@@ -492,26 +532,11 @@ export function PortalAgentCardView({
   if (card.kind === "executions") {
     return (
       <div style={boxStyle}>
-        <div
-          style={{
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "center",
-            marginBottom: 6,
-          }}
-        >
-          <Typography.Text strong style={{ fontSize: 12 }}>
-            {t("portalAgent.card.executions")}
-          </Typography.Text>
-          <Button
-            type="link"
-            size="small"
-            style={{ paddingInline: 0, height: "auto" }}
-            onClick={() => onNavigate("/workspace/executions")}
-          >
-            {t("home.list.viewAll")}
-          </Button>
-        </div>
+        <CardHeader
+          title={t("portalAgent.card.executions")}
+          actionLabel={t("home.list.viewAll")}
+          onAction={() => onNavigate("/workspace/executions")}
+        />
         {card.items.length === 0 ? (
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
             {t("portalAgent.card.empty")}
@@ -519,61 +544,38 @@ export function PortalAgentCardView({
         ) : (
           <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
             {card.items.map((item) => (
-              <button
+              <CardListRow
                 key={item.id}
-                type="button"
+                title={item.playbookName}
+                subtitle={item.errorMessage || item.traceId}
                 onClick={() =>
                   onNavigate(
                     `/workspace/executions?traceId=${encodeURIComponent(item.traceId)}`,
                   )
                 }
-                style={{
-                  border: "none",
-                  background: token.colorFillQuaternary,
-                  borderRadius: 6,
-                  padding: "6px 8px",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  gap: 8,
-                  cursor: "pointer",
-                  textAlign: "left",
-                  width: "100%",
-                }}
-              >
-                <div style={{ minWidth: 0, flex: 1 }}>
-                  <Typography.Text strong ellipsis style={{ fontSize: 12 }}>
-                    {item.playbookName}
-                  </Typography.Text>
-                  <Typography.Text
-                    type="secondary"
-                    ellipsis
-                    style={{ display: "block", fontSize: 11 }}
-                  >
-                    {item.errorMessage || item.traceId}
-                  </Typography.Text>
-                </div>
-                <Space size={4} style={{ flexShrink: 0 }}>
-                  {item.durationMs !== null && (
-                    <Typography.Text
-                      type="secondary"
-                      style={{
-                        fontSize: 11,
-                        fontVariantNumeric: "tabular-nums",
-                      }}
+                trailing={
+                  <Space size={4} style={{ flexShrink: 0 }}>
+                    {item.durationMs !== null && (
+                      <Typography.Text
+                        type="secondary"
+                        style={{
+                          fontSize: 11,
+                          fontVariantNumeric: "tabular-nums",
+                        }}
+                      >
+                        {item.durationMs}ms
+                      </Typography.Text>
+                    )}
+                    <Tag
+                      bordered={false}
+                      color={STATUS_COLOR_MAP[item.status] ?? "default"}
+                      style={{ marginInlineEnd: 0, fontSize: 11 }}
                     >
-                      {item.durationMs}ms
-                    </Typography.Text>
-                  )}
-                  <Tag
-                    bordered={false}
-                    color={STATUS_COLOR_MAP[item.status] ?? "default"}
-                    style={{ marginInlineEnd: 0, fontSize: 11 }}
-                  >
-                    {item.status}
-                  </Tag>
-                </Space>
-              </button>
+                      {item.status}
+                    </Tag>
+                  </Space>
+                }
+              />
             ))}
           </div>
         )}
@@ -584,26 +586,11 @@ export function PortalAgentCardView({
   if (card.kind === "connectors") {
     return (
       <div style={boxStyle}>
-        <div
-          style={{
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "center",
-            marginBottom: 6,
-          }}
-        >
-          <Typography.Text strong style={{ fontSize: 12 }}>
-            {t("portalAgent.card.connectors")}
-          </Typography.Text>
-          <Button
-            type="link"
-            size="small"
-            style={{ paddingInline: 0, height: "auto" }}
-            onClick={() => onNavigate("/integrations/connectors")}
-          >
-            {t("home.list.viewAll")}
-          </Button>
-        </div>
+        <CardHeader
+          title={t("portalAgent.card.connectors")}
+          actionLabel={t("home.list.viewAll")}
+          onAction={() => onNavigate("/integrations/connectors")}
+        />
         {card.items.length === 0 ? (
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
             {t("portalAgent.card.empty")}
@@ -616,48 +603,22 @@ export function PortalAgentCardView({
                   ? `/integrations/connectors/edit?id=${encodeURIComponent(item.id)}`
                   : `/integrations/connectors/detail?id=${encodeURIComponent(item.id)}`;
               return (
-                <button
+                <CardListRow
                   key={item.id}
-                  type="button"
+                  title={item.name}
+                  subtitle={item.code}
+                  subtitleMono
                   onClick={() => onNavigate(target)}
-                  style={{
-                    border: "none",
-                    background: token.colorFillQuaternary,
-                    borderRadius: 6,
-                    padding: "6px 8px",
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    gap: 8,
-                    cursor: "pointer",
-                    textAlign: "left",
-                    width: "100%",
-                  }}
-                >
-                  <div style={{ minWidth: 0, flex: 1 }}>
-                    <Typography.Text strong ellipsis style={{ fontSize: 12 }}>
-                      {item.name}
-                    </Typography.Text>
-                    <Typography.Text
-                      type="secondary"
-                      ellipsis
-                      style={{
-                        display: "block",
-                        fontSize: 11,
-                        fontFamily: token.fontFamilyCode,
-                      }}
+                  trailing={
+                    <Tag
+                      bordered={false}
+                      color={STATUS_COLOR_MAP[item.status] ?? "default"}
+                      style={{ marginInlineEnd: 0, fontSize: 11 }}
                     >
-                      {item.code}
-                    </Typography.Text>
-                  </div>
-                  <Tag
-                    bordered={false}
-                    color={STATUS_COLOR_MAP[item.status] ?? "default"}
-                    style={{ marginInlineEnd: 0, fontSize: 11 }}
-                  >
-                    {item.status}
-                  </Tag>
-                </button>
+                      {item.status}
+                    </Tag>
+                  }
+                />
               );
             })}
           </div>
@@ -669,26 +630,11 @@ export function PortalAgentCardView({
   if (card.kind === "models") {
     return (
       <div style={boxStyle}>
-        <div
-          style={{
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "center",
-            marginBottom: 6,
-          }}
-        >
-          <Typography.Text strong style={{ fontSize: 12 }}>
-            {t("portalAgent.card.models")}
-          </Typography.Text>
-          <Button
-            type="link"
-            size="small"
-            style={{ paddingInline: 0, height: "auto" }}
-            onClick={() => onNavigate("/integrations/models")}
-          >
-            {t("home.list.viewAll")}
-          </Button>
-        </div>
+        <CardHeader
+          title={t("portalAgent.card.models")}
+          actionLabel={t("home.list.viewAll")}
+          onAction={() => onNavigate("/integrations/models")}
+        />
         {card.groups.length === 0 ? (
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
             {t("portalAgent.card.empty")}
@@ -725,26 +671,11 @@ export function PortalAgentCardView({
   if (card.kind === "variables") {
     return (
       <div style={boxStyle}>
-        <div
-          style={{
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "center",
-            marginBottom: 6,
-          }}
-        >
-          <Typography.Text strong style={{ fontSize: 12 }}>
-            {t("portalAgent.card.variables")}
-          </Typography.Text>
-          <Button
-            type="link"
-            size="small"
-            style={{ paddingInline: 0, height: "auto" }}
-            onClick={() => onNavigate("/integrations/variables")}
-          >
-            {t("home.list.viewAll")}
-          </Button>
-        </div>
+        <CardHeader
+          title={t("portalAgent.card.variables")}
+          actionLabel={t("home.list.viewAll")}
+          onAction={() => onNavigate("/integrations/variables")}
+        />
         {card.apps.length === 0 ? (
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
             {t("portalAgent.card.empty")}
@@ -895,13 +826,7 @@ export function PortalAgentCardView({
             color={STATUS_COLOR_MAP[card.status] ?? "default"}
             style={{ marginInlineEnd: 0, fontSize: 11 }}
           >
-            {card.status === "succeeded"
-              ? t("portalAgent.run.succeeded")
-              : card.status === "failed"
-                ? t("portalAgent.run.failed")
-                : card.status === "cancelled"
-                  ? t("portalAgent.run.cancelled")
-                  : t("portalAgent.run.running")}
+            {resolveRunStatusLabel(card.status, t as (key: string) => string)}
           </Tag>
         </Space>
       </div>

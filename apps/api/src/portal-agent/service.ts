@@ -69,6 +69,19 @@ function hasPermission(user: AuthUser, permission: PermissionCode): boolean {
   return isSystemAdmin(user.username) || user.permissions.includes(permission);
 }
 
+async function runSafely<T>(
+  fn: () => Promise<T>,
+): Promise<T | { ok: false; error: string }> {
+  try {
+    return await fn();
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
+
 function toPortalMessage(record: AgentMessageRecord): PortalAgentMessage {
   return {
     id: record.id,
@@ -317,18 +330,13 @@ export class PortalAgentService {
         }),
         execute: async ({ playbookCode }) => {
           callbacks.emitStatus(`正在读取剧本「${playbookCode}」草稿…`);
-          try {
+          return runSafely(async () => {
             const draft = await playbookService.getExternalPlaybookDraftByCode(
               tenantId,
               playbookCode,
             );
             return { ok: true, draft };
-          } catch (error) {
-            return {
-              ok: false,
-              error: error instanceof Error ? error.message : String(error),
-            };
-          }
+          });
         },
       });
 
@@ -573,6 +581,30 @@ export class PortalAgentService {
       });
     }
 
+    const emitBuildJobResult = (params: {
+      targetType: "playbook" | "connector";
+      id: string;
+      code: string;
+      name: string;
+      jobId: string;
+      status: string;
+      editPath: string;
+    }) => {
+      callbacks.emitCard({
+        kind: "build_job",
+        targetType: params.targetType,
+        targetId: params.id,
+        code: params.code,
+        name: params.name,
+        jobId: params.jobId,
+        status: params.status,
+      });
+      return {
+        ok: true,
+        ...params,
+      };
+    };
+
     if (hasPermission(user, "playbook:write") && this.#deps.playbookService) {
       const playbookService = this.#deps.playbookService;
       const accessFilter = resolveConnectorAccessFilter(user);
@@ -585,7 +617,7 @@ export class PortalAgentService {
         }),
         execute: async ({ code, name, description }) => {
           callbacks.emitStatus(`正在创建剧本「${name}」…`);
-          try {
+          return runSafely(async () => {
             const created = await playbookService.createPlaybook(
               tenantId,
               user.username,
@@ -611,12 +643,7 @@ export class PortalAgentService {
               status: created.status,
               editPath: `/workspace/playbooks/edit?id=${created.id}`,
             };
-          } catch (error) {
-            return {
-              ok: false,
-              error: error instanceof Error ? error.message : String(error),
-            };
-          }
+          });
         },
       });
 
@@ -642,7 +669,7 @@ export class PortalAgentService {
           testCases,
         }) => {
           callbacks.emitStatus(`正在更新剧本「${playbookCode}」草稿…`);
-          try {
+          return runSafely(async () => {
             const updated =
               await playbookService.updateExternalPlaybookDraftByCode(
                 tenantId,
@@ -677,12 +704,7 @@ export class PortalAgentService {
               stages: updated.stages,
               editPath: `/workspace/playbooks/edit?id=${updated.id}`,
             };
-          } catch (error) {
-            return {
-              ok: false,
-              error: error instanceof Error ? error.message : String(error),
-            };
-          }
+          });
         },
       });
 
@@ -695,7 +717,7 @@ export class PortalAgentService {
         }),
         execute: async ({ playbookCode, stage }) => {
           callbacks.emitStatus(`正在确认「${playbookCode}」的 ${stage} 阶段…`);
-          try {
+          return runSafely(async () => {
             const updated =
               await playbookService.confirmExternalPlaybookStageByCode(
                 tenantId,
@@ -711,12 +733,7 @@ export class PortalAgentService {
               stage,
               stages: updated.stages,
             };
-          } catch (error) {
-            return {
-              ok: false,
-              error: error instanceof Error ? error.message : String(error),
-            };
-          }
+          });
         },
       });
 
@@ -728,7 +745,7 @@ export class PortalAgentService {
         }),
         execute: async ({ playbookCode }) => {
           callbacks.emitStatus(`正在测试剧本「${playbookCode}」…`);
-          try {
+          return runSafely(async () => {
             const report = await playbookService.testExternalPlaybookByCode(
               tenantId,
               playbookCode,
@@ -736,12 +753,7 @@ export class PortalAgentService {
               user.username,
             );
             return { ok: report.ok, report };
-          } catch (error) {
-            return {
-              ok: false,
-              error: error instanceof Error ? error.message : String(error),
-            };
-          }
+          });
         },
       });
 
@@ -754,7 +766,7 @@ export class PortalAgentService {
         }),
         execute: async ({ playbookCode, changelog }) => {
           callbacks.emitStatus(`正在发布剧本「${playbookCode}」…`);
-          try {
+          return runSafely(async () => {
             const published =
               await playbookService.publishExternalPlaybookByCode(
                 tenantId,
@@ -782,12 +794,7 @@ export class PortalAgentService {
               activeVersion: published.activeVersion,
               detailPath: `/workspace/playbooks/detail?id=${published.id}`,
             };
-          } catch (error) {
-            return {
-              ok: false,
-              error: error instanceof Error ? error.message : String(error),
-            };
-          }
+          });
         },
       });
 
@@ -803,7 +810,7 @@ export class PortalAgentService {
           }),
           execute: async ({ code, name, description }) => {
             callbacks.emitStatus(`正在启动智能构建剧本「${name}」…`);
-            try {
+            return runSafely(async () => {
               const { playbook, job } =
                 await agentBuildService.startPlaybookBuild(
                   tenantId,
@@ -811,18 +818,7 @@ export class PortalAgentService {
                   { code, name, description, clarifications: [] },
                   accessFilter,
                 );
-              const card: PortalAgentCard = {
-                kind: "build_job",
-                targetType: "playbook",
-                targetId: playbook.id,
-                code: playbook.code,
-                name: playbook.name,
-                jobId: job.id,
-                status: job.status,
-              };
-              callbacks.emitCard(card);
-              return {
-                ok: true,
+              return emitBuildJobResult({
                 targetType: "playbook",
                 id: playbook.id,
                 code: playbook.code,
@@ -830,13 +826,8 @@ export class PortalAgentService {
                 jobId: job.id,
                 status: job.status,
                 editPath: `/workspace/playbooks/edit?id=${playbook.id}`,
-              };
-            } catch (error) {
-              return {
-                ok: false,
-                error: error instanceof Error ? error.message : String(error),
-              };
-            }
+              });
+            });
           },
         });
       }
@@ -854,7 +845,7 @@ export class PortalAgentService {
         }),
         execute: async ({ code, name, description }) => {
           callbacks.emitStatus(`正在创建连接器「${name}」…`);
-          try {
+          return runSafely(async () => {
             const created = await connectorService.createConnector(
               tenantId,
               user.username,
@@ -881,12 +872,7 @@ export class PortalAgentService {
               status: created.status,
               editPath: `/integrations/connectors/edit?id=${created.id}`,
             };
-          } catch (error) {
-            return {
-              ok: false,
-              error: error instanceof Error ? error.message : String(error),
-            };
-          }
+          });
         },
       });
 
@@ -902,25 +888,14 @@ export class PortalAgentService {
           }),
           execute: async ({ code, name, description }) => {
             callbacks.emitStatus(`正在启动智能构建连接器「${name}」…`);
-            try {
+            return runSafely(async () => {
               const { connector, job } =
                 await agentBuildService.startConnectorBuild(
                   tenantId,
                   user.username,
                   { code, name, description, clarifications: [] },
                 );
-              const card: PortalAgentCard = {
-                kind: "build_job",
-                targetType: "connector",
-                targetId: connector.id,
-                code: connector.code,
-                name: connector.name,
-                jobId: job.id,
-                status: job.status,
-              };
-              callbacks.emitCard(card);
-              return {
-                ok: true,
+              return emitBuildJobResult({
                 targetType: "connector",
                 id: connector.id,
                 code: connector.code,
@@ -928,13 +903,8 @@ export class PortalAgentService {
                 jobId: job.id,
                 status: job.status,
                 editPath: `/integrations/connectors/edit?id=${connector.id}`,
-              };
-            } catch (error) {
-              return {
-                ok: false,
-                error: error instanceof Error ? error.message : String(error),
-              };
-            }
+              });
+            });
           },
         });
       }
