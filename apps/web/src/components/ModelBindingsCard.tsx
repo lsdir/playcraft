@@ -343,58 +343,58 @@ export function ModelBindingsCard({
     >
       <Table<PlaybookModelBinding>
         className={
-            bindings.length === 0
-              ? "pc-schema-table pc-schema-table-empty"
-              : "pc-schema-table"
-          }
-          rowKey="alias"
-          size="middle"
-          scroll={{ x: "max-content" }}
-          pagination={false}
-          dataSource={bindings}
-          columns={columns}
-        />
-        {canWrite && (
-          <Popover
-            trigger="click"
-            placement="top"
-            open={pickerOpen}
-            onOpenChange={(nextOpen) => {
-              if (nextOpen) setPickerOpen(true);
-              else resetPicker();
+          bindings.length === 0
+            ? "pc-schema-table pc-schema-table-empty"
+            : "pc-schema-table"
+        }
+        rowKey="alias"
+        size="middle"
+        scroll={{ x: "max-content" }}
+        pagination={false}
+        dataSource={bindings}
+        columns={columns}
+      />
+      {canWrite && (
+        <Popover
+          trigger="click"
+          placement="top"
+          open={pickerOpen}
+          onOpenChange={(nextOpen) => {
+            if (nextOpen) setPickerOpen(true);
+            else resetPicker();
+          }}
+          content={pickerContent}
+        >
+          <button
+            type="button"
+            onMouseEnter={() => setAddRowHovered(true)}
+            onMouseLeave={() => setAddRowHovered(false)}
+            style={{
+              width: "100%",
+              height: 38,
+              border: "none",
+              borderTop: `1px solid ${token.colorBorderSecondary}`,
+              background: addRowHovered
+                ? token.colorFillAlter
+                : token.colorBgContainer,
+              color: addRowHovered
+                ? token.colorPrimary
+                : token.colorTextSecondary,
+              fontSize: 13,
+              cursor: "pointer",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              gap: 6,
+              transition: "background-color 0.15s ease, color 0.15s ease",
             }}
-            content={pickerContent}
           >
-            <button
-              type="button"
-              onMouseEnter={() => setAddRowHovered(true)}
-              onMouseLeave={() => setAddRowHovered(false)}
-              style={{
-                width: "100%",
-                height: 38,
-                border: "none",
-                borderTop: `1px solid ${token.colorBorderSecondary}`,
-                background: addRowHovered
-                  ? token.colorFillAlter
-                  : token.colorBgContainer,
-                color: addRowHovered
-                  ? token.colorPrimary
-                  : token.colorTextSecondary,
-                fontSize: 13,
-                cursor: "pointer",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                gap: 6,
-                transition: "background-color 0.15s ease, color 0.15s ease",
-              }}
-            >
-              <PlusOutlined style={{ fontSize: 12 }} />
-              <span>{t("playbooks.models.addButton")}</span>
-            </button>
-          </Popover>
-        )}
-      </div>
+            <PlusOutlined style={{ fontSize: 12 }} />
+            <span>{t("playbooks.models.addButton")}</span>
+          </button>
+        </Popover>
+      )}
+    </div>
   );
 
   if (embedded) {

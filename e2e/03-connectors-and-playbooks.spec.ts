@@ -125,8 +125,9 @@ test.describe("connectors, playbook chaining, ctx.model, and @ mentions", () => 
       ).toBe(true);
     }
     expect(
-      (await page.request.post(`/api/playbooks/${child.id}/test`, { data: {} }))
-        .ok(),
+      (
+        await page.request.post(`/api/playbooks/${child.id}/test`, { data: {} })
+      ).ok(),
     ).toBe(true);
     const pubChildRes = await page.request.post(
       `/api/playbooks/${child.id}/publish`,
