@@ -45,8 +45,8 @@ jobs:
           cache: pnpm
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
-      - name: Build shared package
-        run: pnpm --filter @pc/shared build
+      - name: Build shared packages
+        run: pnpm --filter @pc/shared build && pnpm --filter @pc/sdk build
       - name: Typecheck
         run: pnpm typecheck
       - name: Lint
