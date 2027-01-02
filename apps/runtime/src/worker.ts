@@ -1,14 +1,12 @@
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 import { format } from "node:util";
-import {
-  type PlaybookExecutionContext,
-  type PlaybookExecutionLog,
-  type PlaybookLogLevel,
-  type PlaybookModelChatRequest,
-  type PlaybookModelChatResponse,
-  redactSecretString,
-  redactSecretValue,
+import type {
+  PlaybookExecutionContext,
+  PlaybookExecutionLog,
+  PlaybookLogLevel,
+  PlaybookModelChatRequest,
+  PlaybookModelChatResponse,
 } from "@pc/shared";
 import { installSandboxModuleHook } from "./sandbox-hook.ts";
 
@@ -37,48 +35,13 @@ interface ParentMessage {
 
 const rawStdoutWrite = process.stdout.write.bind(process.stdout);
 
-let activeSecretValues: string[] = [];
-
 function emitResult(payload: {
   ok: boolean;
   output: Record<string, unknown> | null;
   logs: PlaybookExecutionLog[];
   error?: { code: string; message: string; stack?: string };
 }): void {
-  const safePayload =
-    activeSecretValues.length === 0
-      ? payload
-      : {
-          ...payload,
-          output: redactSecretValue(payload.output, activeSecretValues),
-          logs: payload.logs.map((entry) => ({
-            ...entry,
-            message: redactSecretString(entry.message, activeSecretValues),
-            ...(entry.data !== undefined
-              ? { data: redactSecretValue(entry.data, activeSecretValues) }
-              : {}),
-          })),
-          ...(payload.error
-            ? {
-                error: {
-                  ...payload.error,
-                  message: redactSecretString(
-                    payload.error.message,
-                    activeSecretValues,
-                  ),
-                  ...(payload.error.stack
-                    ? {
-                        stack: redactSecretString(
-                          payload.error.stack,
-                          activeSecretValues,
-                        ),
-                      }
-                    : {}),
-                },
-              }
-            : {}),
-        };
-  rawStdoutWrite(`\n${RESULT_PREFIX}${JSON.stringify(safePayload)}\n`);
+  rawStdoutWrite(`\n${RESULT_PREFIX}${JSON.stringify(payload)}\n`);
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -337,9 +300,6 @@ async function main(): Promise<void> {
   for (const [appCode, entries] of Object.entries(payload.variables ?? {})) {
     frozenVariables[appCode] = Object.freeze({ ...entries });
   }
-  activeSecretValues = (payload.secretValues ?? [])
-    .filter((s): s is string => typeof s === "string" && s.length >= 4)
-    .sort((a, b) => b.length - a.length);
 
   const EMPTY_VARS: Readonly<Record<string, string>> = Object.freeze({});
   const hasOwn = (obj: object, key: string): boolean =>

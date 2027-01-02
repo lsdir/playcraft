@@ -41,6 +41,8 @@ import { useAuth } from "../auth/AuthContext.tsx";
 import { useI18n } from "../preferences/I18nContext.tsx";
 import { useThemeMode } from "../preferences/ThemeContext.tsx";
 import { TENANT_QUERY_KEY, withTenantQuery } from "../utils/urlQuery.ts";
+import { AiSparkleIcon } from "./AiSparkleIcon.tsx";
+import { PortalAgentDrawer } from "./PortalAgentDrawer.tsx";
 import { PreferenceControls } from "./PreferenceControls.tsx";
 import { UserAvatar } from "./UserAvatar.tsx";
 
@@ -54,7 +56,24 @@ export function AdminLayout() {
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const [switchingTenant, setSwitchingTenant] = useState(false);
+  const [agentOpen, setAgentOpen] = useState(false);
   const syncingTenantRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (
+        (event.metaKey || event.ctrlKey) &&
+        event.key.toLowerCase() === "j" &&
+        !event.altKey &&
+        !event.shiftKey
+      ) {
+        event.preventDefault();
+        setAgentOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, []);
 
   const activeTenantCode = user?.currentTenant?.code ?? "";
   const urlTenantCode = searchParams.get(TENANT_QUERY_KEY)?.trim() ?? "";
@@ -508,6 +527,12 @@ export function AdminLayout() {
               </Button>
             </Dropdown>
           )}
+          <Button
+            type="text"
+            icon={<AiSparkleIcon size={16} />}
+            onClick={() => setAgentOpen(true)}
+            aria-label={t("portalAgent.title")}
+          />
           <PreferenceControls />
           {user && (
             <Dropdown menu={{ items: userMenuItems }} placement="bottomRight">
@@ -536,6 +561,11 @@ export function AdminLayout() {
       ) : (
         <Outlet key={user?.tenantId ?? "none"} />
       )}
+      <PortalAgentDrawer
+        key={user?.tenantId ?? "none"}
+        open={agentOpen}
+        onClose={() => setAgentOpen(false)}
+      />
     </ProLayout>
   );
 }
