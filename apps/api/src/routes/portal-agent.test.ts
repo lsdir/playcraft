@@ -38,17 +38,12 @@ describe("PortalAgentService & routes", () => {
       agentMessageRepository,
       modelService: {} as ModelService,
       playbookService: {
-        listPlaybooks: vi.fn(async () => ({
-          total: 1,
-          items: [
-            {
-              id: "pb-1",
-              code: "cli-word-counter",
-              name: "CLI 词频统计",
-              status: "published",
-              description: "统计词频",
-            },
-          ],
+        getExternalPlaybookDraftByCode: vi.fn(async () => ({
+          id: "pb-1",
+          code: "cli-word-counter",
+          name: "CLI 词频统计",
+          status: "published",
+          description: "统计词频",
         })),
         submitPublishedPlaybookByCode,
       } as unknown as PlaybookService,

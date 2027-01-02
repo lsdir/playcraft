@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { AgentMessageMetadata, AgentMessageRole } from "@pc/shared";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, sql } from "drizzle-orm";
 import type { Database } from "../db/client.ts";
 import { agentMessages, agentSummaries } from "../db/schema.ts";
 
@@ -157,9 +157,9 @@ export class PgAgentMessageRepository implements AgentMessageRepository {
     const rows = await this.#db
       .select({
         scope: agentMessages.scope,
-        role: agentMessages.role,
-        content: agentMessages.content,
-        createdAt: agentMessages.createdAt,
+        title: sql<string>`coalesce((array_agg(left(btrim(${agentMessages.content}), 32) order by ${agentMessages.createdAt} asc) filter (where ${agentMessages.role} = 'user' and btrim(${agentMessages.content}) <> ''))[1], '')`,
+        messageCount: sql<number>`count(*)::int`,
+        updatedAt: sql<Date>`max(${agentMessages.createdAt})`,
       })
       .from(agentMessages)
       .where(
@@ -169,8 +169,16 @@ export class PgAgentMessageRepository implements AgentMessageRepository {
           eq(agentMessages.targetId, targetId),
         ),
       )
-      .orderBy(asc(agentMessages.createdAt));
-    return summarizeScopes(rows);
+      .groupBy(agentMessages.scope)
+      .orderBy(desc(sql`max(${agentMessages.createdAt})`))
+      .limit(100);
+    return rows.map((row) => ({
+      scope: row.scope,
+      title: row.title ?? "",
+      messageCount: Number(row.messageCount ?? 0),
+      updatedAt:
+        row.updatedAt instanceof Date ? row.updatedAt : new Date(row.updatedAt),
+    }));
   }
 
   async appendMessage(

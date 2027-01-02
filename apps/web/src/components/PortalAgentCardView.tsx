@@ -28,6 +28,14 @@ const STATUS_COLOR_MAP: Record<string, string> = {
   failed: "error",
 };
 
+function resolveStatusLabel(
+  status: string,
+  t: (key: string) => string,
+): string {
+  const known = STATUS_COLOR_MAP[status];
+  return known ? t(`portalAgent.status.${status}`) : status;
+}
+
 function resolveRunStatusLabel(
   status: string,
   t: (key: string) => string,
@@ -517,7 +525,10 @@ export function PortalAgentCardView({
                       color={STATUS_COLOR_MAP[item.status] ?? "default"}
                       style={{ marginInlineEnd: 0, fontSize: 11 }}
                     >
-                      {item.status}
+                      {resolveStatusLabel(
+                        item.status,
+                        t as (key: string) => string,
+                      )}
                     </Tag>
                   }
                 />
@@ -571,7 +582,10 @@ export function PortalAgentCardView({
                       color={STATUS_COLOR_MAP[item.status] ?? "default"}
                       style={{ marginInlineEnd: 0, fontSize: 11 }}
                     >
-                      {item.status}
+                      {resolveStatusLabel(
+                        item.status,
+                        t as (key: string) => string,
+                      )}
                     </Tag>
                   </Space>
                 }
@@ -615,7 +629,10 @@ export function PortalAgentCardView({
                       color={STATUS_COLOR_MAP[item.status] ?? "default"}
                       style={{ marginInlineEnd: 0, fontSize: 11 }}
                     >
-                      {item.status}
+                      {resolveStatusLabel(
+                        item.status,
+                        t as (key: string) => string,
+                      )}
                     </Tag>
                   }
                 />

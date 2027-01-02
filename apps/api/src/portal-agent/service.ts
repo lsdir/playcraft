@@ -54,6 +54,7 @@ const MAX_AGENT_STEPS = 12;
 const MAX_PLAYBOOK_RUNS_PER_TURN = 5;
 const EXECUTION_POLL_INTERVAL_MS = 350;
 const EXECUTION_WAIT_TIMEOUT_MS = 60_000;
+const MAX_MESSAGE_LENGTH = 8_000;
 const SESSION_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 
 export function normalizePortalSessionId(raw?: string): string {
@@ -77,7 +78,8 @@ async function runSafely<T>(
   } catch (error) {
     return {
       ok: false,
-      error: error instanceof Error ? error.message : String(error),
+      error:
+        error instanceof AppError ? error.message : "内部服务错误，请稍后重试",
     };
   }
 }
@@ -358,20 +360,33 @@ export class PortalAgentService {
             }
             playbookRunsUsed += 1;
 
-            const list = await playbookService.listPlaybooks(tenantId, {
-              keyword: playbookCode,
-              page: 1,
-              pageSize: 5,
-            });
-            const matched = list.items.find(
-              (item) => item.code === playbookCode,
-            );
-            if (!matched) {
-              return {
-                ok: false,
-                errorCode: "PLAYBOOK_NOT_FOUND",
-                errorMessage: `未找到编码为 ${playbookCode} 的剧本`,
+            let matched: {
+              id: string;
+              code: string;
+              name: string;
+              status: string;
+            };
+            try {
+              const draft =
+                await playbookService.getExternalPlaybookDraftByCode(
+                  tenantId,
+                  playbookCode,
+                );
+              matched = {
+                id: draft.id,
+                code: draft.code,
+                name: draft.name,
+                status: draft.status,
               };
+            } catch (error) {
+              if (error instanceof AppError && error.statusCode === 404) {
+                return {
+                  ok: false,
+                  errorCode: "PLAYBOOK_NOT_FOUND",
+                  errorMessage: `未找到编码为 ${playbookCode} 的剧本`,
+                };
+              }
+              throw error;
             }
             if (matched.status !== "published") {
               return {
@@ -928,6 +943,13 @@ export class PortalAgentService {
     if (!trimmed) {
       throw new AppError(400, "EMPTY_MESSAGE", "消息内容不能为空");
     }
+    if (trimmed.length > MAX_MESSAGE_LENGTH) {
+      throw new AppError(
+        400,
+        "MESSAGE_TOO_LONG",
+        `单条消息不能超过 ${MAX_MESSAGE_LENGTH} 个字符`,
+      );
+    }
 
     const startedAt = Date.now();
     const model = await this.#resolveModel(tenantId, input.model);
@@ -987,6 +1009,18 @@ export class PortalAgentService {
     for await (const part of result.textStream) {
       fullText += part;
       callbacks.onDelta(part);
+    }
+
+    if (callbacks.signal?.aborted) {
+      return {
+        id: `aborted-${Date.now()}`,
+        role: "assistant",
+        content: fullText,
+        cards,
+        providerId: model.providerId,
+        modelId: model.modelId,
+        createdAt: new Date().toISOString(),
+      };
     }
 
     const usage = await Promise.resolve(result.usage).catch(() => undefined);

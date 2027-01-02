@@ -561,7 +561,11 @@ export function AdminLayout() {
       ) : (
         <Outlet key={user?.tenantId ?? "none"} />
       )}
-      <PortalAgentDrawer open={agentOpen} onClose={() => setAgentOpen(false)} />
+      <PortalAgentDrawer
+        key={user?.tenantId ?? "none"}
+        open={agentOpen}
+        onClose={() => setAgentOpen(false)}
+      />
     </ProLayout>
   );
 }

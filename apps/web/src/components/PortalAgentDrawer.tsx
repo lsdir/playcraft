@@ -23,6 +23,7 @@ import {
   Button,
   Drawer,
   Input,
+  Popconfirm,
   Popover,
   Space,
   Spin,
@@ -294,10 +295,16 @@ export function PortalAgentDrawer({ open, onClose }: PortalAgentDrawerProps) {
           },
         },
       );
+    } catch (error) {
+      if (!(error instanceof DOMException && error.name === "AbortError")) {
+        message.error(
+          resolveApiErrorMessage(error, t, "portalAgent.sendError"),
+        );
+      }
     } finally {
       abortRef.current = null;
       setStreaming(false);
-      setStreamingStatus("");
+      resetStreamingState();
     }
   };
 
@@ -555,24 +562,25 @@ export function PortalAgentDrawer({ open, onClose }: PortalAgentDrawerProps) {
                           >
                             {item.messageCount}
                           </Text>
-                          <Button
-                            type="text"
-                            size="small"
-                            aria-label={t("portalAgent.sessions.delete")}
-                            icon={
-                              <DeleteOutlined
-                                style={{
-                                  fontSize: 11,
-                                  color: token.colorTextTertiary,
-                                }}
-                              />
-                            }
-                            onClick={(e) => {
-                              e.stopPropagation();
+                          <Popconfirm
+                            title={t("portalAgent.sessions.deleteConfirm")}
+                            okButtonProps={{ danger: true }}
+                            onConfirm={(e) => {
+                              e?.stopPropagation();
                               void handleDeleteSession(item.id);
                             }}
-                            style={{ width: 20, height: 20, padding: 0 }}
-                          />
+                            onCancel={(e) => e?.stopPropagation()}
+                          >
+                            <Button
+                              type="text"
+                              danger
+                              size="small"
+                              aria-label={t("portalAgent.sessions.delete")}
+                              icon={<DeleteOutlined style={{ fontSize: 11 }} />}
+                              onClick={(e) => e.stopPropagation()}
+                              style={{ width: 20, height: 20, padding: 0 }}
+                            />
+                          </Popconfirm>
                         </Space>
                       </div>
                     );
