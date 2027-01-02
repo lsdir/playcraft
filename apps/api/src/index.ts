@@ -27,6 +27,7 @@ import { DrizzlePlaybookExecutionRepository } from "./playbook/execution-reposit
 import { BullMqPlaybookRunner } from "./playbook/queue-runner.ts";
 import { PgPlaybookRepository } from "./playbook/repository.ts";
 import { PlaybookService } from "./playbook/service.ts";
+import { PortalAgentService } from "./portal-agent/service.ts";
 import { registerBuiltinJobs } from "./scheduler/builtin-jobs.ts";
 import { BullMqJobScheduler } from "./scheduler/engine.ts";
 import { PgScheduledJobRepository } from "./scheduler/repository.ts";
@@ -177,6 +178,16 @@ const agentBuildService = new AgentBuildService({
   connectorService,
   redis,
 });
+const portalAgentService = new PortalAgentService({
+  agentMessageRepository,
+  modelService,
+  playbookService,
+  playbookExecutionRepository,
+  connectorService,
+  variableService,
+  dashboardRepository,
+  agentBuildService,
+});
 
 const loginRateLimiter = new RedisLoginRateLimiter(redis, {
   onError(error) {
@@ -200,6 +211,7 @@ const app = buildApp({
   oauthService,
   variableService,
   dashboardRepository,
+  portalAgentService,
   isProduction: config.isProduction,
   trustProxy: config.trustProxy,
   checkReady: async () => {

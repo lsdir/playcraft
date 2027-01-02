@@ -47,6 +47,13 @@ export interface UpsertAgentSummaryInput {
   readonly coveredUntilId: string;
 }
 
+export interface AgentScopeSummary {
+  scope: string;
+  title: string;
+  messageCount: number;
+  updatedAt: Date;
+}
+
 export interface AgentMessageRepository {
   listMessages(
     tenantId: string,
@@ -54,6 +61,11 @@ export interface AgentMessageRepository {
     targetId: string,
     scope: string,
   ): Promise<AgentMessageRecord[]>;
+  listScopes(
+    tenantId: string,
+    targetType: string,
+    targetId: string,
+  ): Promise<AgentScopeSummary[]>;
   appendMessage(input: AppendAgentMessageInput): Promise<AgentMessageRecord>;
   clearMessages(
     tenantId: string,
@@ -73,6 +85,41 @@ export interface AgentMessageRepository {
     scope: string,
   ): Promise<AgentSummaryRecord | null>;
   upsertSummary(input: UpsertAgentSummaryInput): Promise<AgentSummaryRecord>;
+}
+
+function summarizeScopes(
+  rows: readonly {
+    scope: string;
+    role: AgentMessageRole;
+    content: string;
+    createdAt: Date;
+  }[],
+): AgentScopeSummary[] {
+  const map = new Map<string, AgentScopeSummary>();
+  for (const row of rows) {
+    const existing = map.get(row.scope);
+    const trimmed = row.role === "user" ? row.content.trim() : "";
+    const snippet = trimmed ? trimmed.slice(0, 32) : "";
+    if (!existing) {
+      map.set(row.scope, {
+        scope: row.scope,
+        title: snippet,
+        messageCount: 1,
+        updatedAt: row.createdAt,
+      });
+    } else {
+      existing.messageCount += 1;
+      if (!existing.title && snippet) {
+        existing.title = snippet;
+      }
+      if (row.createdAt.getTime() > existing.updatedAt.getTime()) {
+        existing.updatedAt = row.createdAt;
+      }
+    }
+  }
+  return [...map.values()].sort(
+    (a, b) => b.updatedAt.getTime() - a.updatedAt.getTime(),
+  );
 }
 
 export class PgAgentMessageRepository implements AgentMessageRepository {
@@ -100,6 +147,30 @@ export class PgAgentMessageRepository implements AgentMessageRepository {
         ),
       )
       .orderBy(asc(agentMessages.createdAt));
+  }
+
+  async listScopes(
+    tenantId: string,
+    targetType: string,
+    targetId: string,
+  ): Promise<AgentScopeSummary[]> {
+    const rows = await this.#db
+      .select({
+        scope: agentMessages.scope,
+        role: agentMessages.role,
+        content: agentMessages.content,
+        createdAt: agentMessages.createdAt,
+      })
+      .from(agentMessages)
+      .where(
+        and(
+          eq(agentMessages.tenantId, tenantId),
+          eq(agentMessages.targetType, targetType),
+          eq(agentMessages.targetId, targetId),
+        ),
+      )
+      .orderBy(asc(agentMessages.createdAt));
+    return summarizeScopes(rows);
   }
 
   async appendMessage(
@@ -249,6 +320,33 @@ export class InMemoryAgentMessageRepository implements AgentMessageRepository {
         this.#key(tenantId, targetType, targetId, scope),
       ) ?? []),
     ];
+  }
+
+  async listScopes(
+    tenantId: string,
+    targetType: string,
+    targetId: string,
+  ): Promise<AgentScopeSummary[]> {
+    const prefix = `${tenantId}:${targetType}:${targetId}:`;
+    const collected: Array<{
+      scope: string;
+      role: AgentMessageRole;
+      content: string;
+      createdAt: Date;
+    }> = [];
+    for (const [key, list] of this.#messages.entries()) {
+      if (!key.startsWith(prefix)) continue;
+      for (const row of list) {
+        collected.push({
+          scope: row.scope,
+          role: row.role,
+          content: row.content,
+          createdAt: row.createdAt,
+        });
+      }
+    }
+    collected.sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+    return summarizeScopes(collected);
   }
 
   async appendMessage(

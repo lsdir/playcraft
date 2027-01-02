@@ -1,3 +1,5 @@
+import type { PortalAgentCard } from "./portal-agent.js";
+
 export const AGENT_MESSAGE_ROLES = ["user", "assistant", "system"] as const;
 export type AgentMessageRole = (typeof AGENT_MESSAGE_ROLES)[number];
 
@@ -8,6 +10,7 @@ export interface AgentMessageMetadata {
   outputTokens?: number;
   totalTokens?: number;
   durationMs?: number;
+  cards?: PortalAgentCard[];
 }
 
 export interface AgentMessageItem {

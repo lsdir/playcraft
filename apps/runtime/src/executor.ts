@@ -19,6 +19,8 @@ import {
   type ResolvedPlaybookConnector,
   type ResolvedPlaybookDependency,
   type ResolvedPlaybookModel,
+  redactSecretString,
+  redactSecretValue,
 } from "@pc/shared";
 import { executeHttpConnector } from "./connector-executor.ts";
 
@@ -215,13 +217,49 @@ export async function executePlaybookIsolated(
       const callbackAbortController = new AbortController();
       let capturedResultLine = "";
 
+      const secretValues = (request.secretValues ?? [])
+        .filter((s): s is string => typeof s === "string" && s.length >= 4)
+        .sort((a, b) => b.length - a.length);
+      const redactResult = (
+        res: PlaybookExecutionResult,
+      ): PlaybookExecutionResult => {
+        if (secretValues.length === 0) return res;
+        return {
+          ...res,
+          output: redactSecretValue(res.output, secretValues),
+          logs: res.logs.map((entry) => ({
+            ...entry,
+            message: redactSecretString(entry.message, secretValues),
+            ...(entry.data !== undefined
+              ? { data: redactSecretValue(entry.data, secretValues) }
+              : {}),
+          })),
+          ...(res.error
+            ? {
+                error: {
+                  ...res.error,
+                  message: redactSecretString(res.error.message, secretValues),
+                  ...(res.error.stack
+                    ? {
+                        stack: redactSecretString(
+                          res.error.stack,
+                          secretValues,
+                        ),
+                      }
+                    : {}),
+                },
+              }
+            : {}),
+        };
+      };
+
       const finish = (res: PlaybookExecutionResult) => {
         if (finished) return;
         finished = true;
         clearTimeout(timer);
         callbackAbortController.abort();
         abortSignal?.removeEventListener("abort", onAbort);
-        resolve(res);
+        resolve(redactResult(res));
       };
 
       const killChild = () => {
