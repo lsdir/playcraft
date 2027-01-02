@@ -13,6 +13,7 @@ import {
   type PlaybookExecutionItem,
   type PlaybookExecutionSource,
   type PlaybookExecutionStatus,
+  type PlaybookTriggerType,
   isPlaybookExecutionTerminal,
 } from "@pc/shared";
 import {
@@ -197,6 +198,8 @@ export function PlaybookExecutionsPage() {
     traceId?: string;
     status?: PlaybookExecutionStatus;
     source?: PlaybookExecutionSource;
+    triggerType?: PlaybookTriggerType;
+    triggerId?: string;
     keyword?: string;
     from?: string;
     to?: string;
@@ -466,6 +469,8 @@ export function PlaybookExecutionsPage() {
               typeof values.source === "string" ? values.source : null,
               PLAYBOOK_EXECUTION_SOURCES,
             ),
+            triggerType: urlQuery.triggerType,
+            triggerId: urlQuery.triggerId,
             playbookId: trimOptionalString(values.playbookId),
             traceId: trimOptionalString(values.traceId),
             from: range ? toIsoString(range[0]) : undefined,

@@ -218,15 +218,23 @@ export class PlaybookScheduleService {
     }
   }
 
+  async #removeOnceJob(id: string): Promise<void> {
+    if (!this.#queue) return;
+    const job = await this.#queue.getJob(`once-${id}`).catch(() => undefined);
+    await job?.remove().catch(() => {});
+  }
+
   async #syncSchedule(record: PlaybookScheduleRecord): Promise<void> {
     if (!this.#queue) return;
     if (!record.enabled) {
       await this.#queue.removeJobScheduler(record.id).catch(() => {});
+      await this.#removeOnceJob(record.id);
       return;
     }
 
     const payload: ScheduleDispatchPayload = { scheduleId: record.id };
     if (record.scheduleType === "cron") {
+      await this.#removeOnceJob(record.id);
       const cfg = record.scheduleConfig as CronScheduleConfig;
       await this.#queue.upsertJobScheduler(
         record.id,
@@ -236,6 +244,7 @@ export class PlaybookScheduleService {
       return;
     }
     if (record.scheduleType === "interval") {
+      await this.#removeOnceJob(record.id);
       const cfg = record.scheduleConfig as IntervalScheduleConfig;
       await this.#queue.upsertJobScheduler(
         record.id,
@@ -245,8 +254,9 @@ export class PlaybookScheduleService {
       return;
     }
 
-    // One-time schedule: enqueue delayed job directly
+    // One-time schedule: replace any previous delayed job cleanly
     await this.#queue.removeJobScheduler(record.id).catch(() => {});
+    await this.#removeOnceJob(record.id);
     const cfg = record.scheduleConfig as OnceScheduleConfig;
     const delay = new Date(cfg.runAt).getTime() - Date.now();
     if (delay > 0) {
@@ -272,6 +282,12 @@ export class PlaybookScheduleService {
         lastExecutionId: null,
         lastStatus: "skipped",
       });
+      if (record.scheduleType === "once") {
+        await this.#repo.update(record.tenantId, record.id, {
+          enabled: false,
+          updatedBy: "scheduler",
+        });
+      }
       return { executionId: null, status: "skipped" };
     }
 
@@ -298,12 +314,6 @@ export class PlaybookScheduleService {
         lastExecutionId: accepted.executionId,
         lastStatus: "submitted",
       });
-      if (record.scheduleType === "once") {
-        await this.#repo.update(record.tenantId, record.id, {
-          enabled: false,
-          updatedBy: "scheduler",
-        });
-      }
       return { executionId: accepted.executionId, status: "submitted" };
     } catch (error) {
       this.#onError?.(
@@ -316,6 +326,13 @@ export class PlaybookScheduleService {
         lastStatus: "failed",
       });
       return { executionId: null, status: "failed" };
+    } finally {
+      if (record.scheduleType === "once") {
+        await this.#repo.update(record.tenantId, record.id, {
+          enabled: false,
+          updatedBy: "scheduler",
+        });
+      }
     }
   }
 
@@ -455,6 +472,7 @@ export class PlaybookScheduleService {
       throw new AppError(404, "SCHEDULE_NOT_FOUND", "定时触发器不存在");
     }
     await this.#queue?.removeJobScheduler(id).catch(() => {});
+    await this.#removeOnceJob(id);
   }
 
   async triggerNow(

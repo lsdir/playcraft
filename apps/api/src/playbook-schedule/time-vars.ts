@@ -1,15 +1,15 @@
 const DEFAULT_TIMEZONE = "Asia/Shanghai";
 
-const DAY_MS = 24 * 60 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
 const MINUTE_MS = 60 * 1000;
+const MAX_OFFSET = 36_500;
 
 /**
  * Matches standard DataWorks scheduling parameter expressions:
  *   - `${bizdate}` (T-1 in yyyymmdd)
  *   - `$[yyyy-mm-dd]` / `$[yyyymmdd]`
- *   - `$[yyyy-mm-dd-7]` / `$[yyyymmdd+1]` (day offset)
- *   - `$[yyyymm-1]` (month offset when pattern has mm without dd)
+ *   - `$[yyyy-mm-dd-7]` / `$[yyyymmdd+1]` (calendar day offset)
+ *   - `$[yyyymm-1]` (calendar month offset when pattern has mm without dd)
  *   - `$[yyyy-mm-dd hh24:mi:ss]` (current timestamp)
  *   - `$[hh24miss-2/24]` (hour offset: N/24)
  *   - `$[yyyy-mm-dd hh24:mi:ss-30/1440]` (minute offset: N/1440)
@@ -17,17 +17,9 @@ const MINUTE_MS = 60 * 1000;
  * Uses `$[...]` / `${bizdate}` so it never collides with connector `{{app.KEY}}` syntax.
  */
 const BIZDATE_PATTERN = /\$\{\s*bizdate\s*\}/gi;
-const DATAWORKS_EXPR_PATTERN =
-  /\$\[\s*([yYmMdDhH24iIsS: _/-]+?)(?:\s*([+-]\d+)(?:\/(24|1440))?)?\s*\]/g;
-
-interface DateParts {
-  yyyy: string;
-  mm: string;
-  dd: string;
-  hh24: string;
-  mi: string;
-  ss: string;
-}
+const DATAWORKS_EXPR_PATTERN = /\$\[([^\]\r\n]{1,64})\]/g;
+const DATAWORKS_INNER_PATTERN =
+  /^([yYmMdDhH24iIsS: _/-]+?)(?:([+-]\d{1,5})(?:\/(24|1440))?)?$/;
 
 const DATE_FORMAT_OPTIONS: Intl.DateTimeFormatOptions = {
   year: "numeric",
@@ -38,6 +30,15 @@ const DATE_FORMAT_OPTIONS: Intl.DateTimeFormatOptions = {
   second: "2-digit",
   hour12: false,
 };
+
+interface DateParts {
+  yyyy: string;
+  mm: string;
+  dd: string;
+  hh24: string;
+  mi: string;
+  ss: string;
+}
 
 function getDatePartsInTimezone(date: Date, timezone: string): DateParts {
   let formatter: Intl.DateTimeFormat;
@@ -68,11 +69,29 @@ function getDatePartsInTimezone(date: Date, timezone: string): DateParts {
   };
 }
 
+function applyCalendarDayOffset(
+  base: Date,
+  days: number,
+  timezone: string,
+): Date {
+  const parts = getDatePartsInTimezone(base, timezone);
+  return new Date(
+    Date.UTC(
+      Number(parts.yyyy),
+      Number(parts.mm) - 1,
+      Number(parts.dd) + days,
+      12,
+      0,
+      0,
+    ),
+  );
+}
+
 function applyMonthOffset(base: Date, months: number, timezone: string): Date {
   const parts = getDatePartsInTimezone(base, timezone);
-  const year = Number(parts.yyyy);
-  const monthIdx = Number(parts.mm) - 1 + months;
-  return new Date(Date.UTC(year, monthIdx, 1, 12, 0, 0));
+  return new Date(
+    Date.UTC(Number(parts.yyyy), Number(parts.mm) - 1 + months, 1, 12, 0, 0),
+  );
 }
 
 function formatDataWorksPattern(parts: DateParts, pattern: string): string {
@@ -93,41 +112,48 @@ export function resolveScheduleTimeString(
   if (!raw.includes("${") && !raw.includes("$[")) return raw;
 
   const withBizdate = raw.replace(BIZDATE_PATTERN, () => {
-    const yesterday = new Date(now.getTime() - DAY_MS);
+    const yesterday = applyCalendarDayOffset(now, -1, timezone);
     return formatDataWorksPattern(
       getDatePartsInTimezone(yesterday, timezone),
       "yyyymmdd",
     );
   });
 
-  return withBizdate.replace(
-    DATAWORKS_EXPR_PATTERN,
-    (match, rawPattern: string, offsetStr?: string, divisor?: string) => {
-      const pattern = rawPattern.trim();
-      if (!/(yyyy|mm|dd|hh24|mi|ss)/i.test(pattern)) {
-        return match;
-      }
+  return withBizdate.replace(DATAWORKS_EXPR_PATTERN, (match, inner: string) => {
+    const trimmedInner = inner.trim();
+    const parsed = DATAWORKS_INNER_PATTERN.exec(trimmedInner);
+    if (!parsed) return match;
 
-      const offset = offsetStr ? Number(offsetStr) : 0;
-      let targetDate = now;
-      if (offset !== 0) {
-        if (divisor === "24") {
-          targetDate = new Date(now.getTime() + offset * HOUR_MS);
-        } else if (divisor === "1440") {
-          targetDate = new Date(now.getTime() + offset * MINUTE_MS);
-        } else if (/mm/i.test(pattern) && !/dd/i.test(pattern)) {
-          targetDate = applyMonthOffset(now, offset, timezone);
-        } else {
-          targetDate = new Date(now.getTime() + offset * DAY_MS);
-        }
-      }
+    const pattern = (parsed[1] ?? "").trim();
+    const offsetStr = parsed[2];
+    const divisor = parsed[3];
+    if (!/(yyyy|mm|dd|hh24|mi|ss)/i.test(pattern)) {
+      return match;
+    }
 
-      return formatDataWorksPattern(
-        getDatePartsInTimezone(targetDate, timezone),
-        pattern,
-      );
-    },
-  );
+    const rawOffset = offsetStr ? Number(offsetStr) : 0;
+    if (!Number.isFinite(rawOffset) || Math.abs(rawOffset) > MAX_OFFSET) {
+      return match;
+    }
+
+    let targetDate = now;
+    if (rawOffset !== 0) {
+      if (divisor === "24") {
+        targetDate = new Date(now.getTime() + rawOffset * HOUR_MS);
+      } else if (divisor === "1440") {
+        targetDate = new Date(now.getTime() + rawOffset * MINUTE_MS);
+      } else if (/mm/i.test(pattern) && !/dd/i.test(pattern)) {
+        targetDate = applyMonthOffset(now, rawOffset, timezone);
+      } else {
+        targetDate = applyCalendarDayOffset(now, rawOffset, timezone);
+      }
+    }
+
+    return formatDataWorksPattern(
+      getDatePartsInTimezone(targetDate, timezone),
+      pattern,
+    );
+  });
 }
 
 /**

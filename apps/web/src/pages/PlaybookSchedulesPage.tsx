@@ -349,9 +349,15 @@ export function PlaybookSchedulesPage() {
       content: t("schedules.deleteConfirmContent", { name: item.name }),
       okButtonProps: { danger: true },
       onOk: async () => {
-        await deletePlaybookSchedule(item.id);
-        message.success(t("schedules.deleteSuccess"));
-        await actionRef.current?.reload();
+        try {
+          await deletePlaybookSchedule(item.id);
+          message.success(t("schedules.deleteSuccess"));
+          await actionRef.current?.reload();
+        } catch (error) {
+          message.error(
+            resolveApiErrorMessage(error, t, "schedules.saveFailed"),
+          );
+        }
       },
     });
   };
@@ -507,11 +513,22 @@ export function PlaybookSchedulesPage() {
     },
   ];
 
-  const initialPage = Math.max(1, Number(searchParams.get("page") ?? 1) || 1);
-  const initialPageSize = Math.min(
-    100,
-    Math.max(1, Number(searchParams.get("pageSize") ?? 20) || 20),
-  );
+  const rawPage = Number(searchParams.get("page"));
+  const initialPage = Number.isInteger(rawPage) && rawPage >= 1 ? rawPage : 1;
+  const rawPageSize = Number(searchParams.get("pageSize"));
+  const initialPageSize =
+    Number.isInteger(rawPageSize) && rawPageSize >= 1 && rawPageSize <= 100
+      ? rawPageSize
+      : 20;
+  const initialKeyword = searchParams.get("keyword")?.trim() || undefined;
+  const rawType = searchParams.get("scheduleType");
+  const initialScheduleType =
+    rawType === "cron" || rawType === "interval" || rawType === "once"
+      ? rawType
+      : undefined;
+  const rawEnabled = searchParams.get("enabled");
+  const initialEnabled =
+    rawEnabled === "true" || rawEnabled === "false" ? rawEnabled : undefined;
 
   return (
     <PageContainer title={false}>
@@ -521,6 +538,13 @@ export function PlaybookSchedulesPage() {
         columns={columns}
         scroll={{ x: "max-content" }}
         search={{ labelWidth: "auto" }}
+        form={{
+          initialValues: {
+            name: initialKeyword,
+            scheduleType: initialScheduleType,
+            enabled: initialEnabled,
+          },
+        }}
         pagination={{
           defaultCurrent: initialPage,
           defaultPageSize: initialPageSize,
@@ -545,7 +569,9 @@ export function PlaybookSchedulesPage() {
           const keyword =
             typeof params.name === "string" ? params.name.trim() : "";
           const scheduleType =
-            typeof params.scheduleType === "string"
+            params.scheduleType === "cron" ||
+            params.scheduleType === "interval" ||
+            params.scheduleType === "once"
               ? (params.scheduleType as ScheduleType)
               : undefined;
           const enabledRaw =
@@ -578,14 +604,21 @@ export function PlaybookSchedulesPage() {
           );
           setSearchParams(nextParams, { replace: true });
 
-          const res = await fetchPlaybookSchedules({
-            keyword: keyword || undefined,
-            scheduleType,
-            enabled,
-            page: params.current ?? 1,
-            pageSize: params.pageSize ?? 20,
-          });
-          return { data: res.items, total: res.total, success: true };
+          try {
+            const res = await fetchPlaybookSchedules({
+              keyword: keyword || undefined,
+              scheduleType,
+              enabled,
+              page: params.current ?? 1,
+              pageSize: params.pageSize ?? 20,
+            });
+            return { data: res.items, total: res.total, success: true };
+          } catch (error) {
+            message.error(
+              resolveApiErrorMessage(error, t, "schedules.saveFailed"),
+            );
+            return { data: [], total: 0, success: false };
+          }
         }}
       />
 
@@ -603,14 +636,14 @@ export function PlaybookSchedulesPage() {
             }}
           >
             <Form form={form} component={false}>
-              <Form.Item name="enabled" valuePropName="checked" noStyle>
-                <Space size={8}>
+              <Space size={8}>
+                <Form.Item name="enabled" valuePropName="checked" noStyle>
                   <Switch size="small" />
-                  <Typography.Text style={{ fontSize: 13 }}>
-                    {t("schedules.form.enabled")}
-                  </Typography.Text>
-                </Space>
-              </Form.Item>
+                </Form.Item>
+                <Typography.Text style={{ fontSize: 13 }}>
+                  {t("schedules.form.enabled")}
+                </Typography.Text>
+              </Space>
             </Form>
             <Space>
               <Button onClick={() => setDrawerOpen(false)}>
